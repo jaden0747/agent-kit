@@ -1,0 +1,11 @@
+node_modules/
+.DS_Store
+.env*
+*.tmp-*
+*.pem
+*.key
+auth.json
+credentials.json
+secrets.json
+settings.json
+sessions/

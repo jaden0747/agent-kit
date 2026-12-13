@@ -1,0 +1,21 @@
+{
+  "pi": "1.10.0",
+  "settings": {
+    "theme": "vscode-dark-modern",
+    "defaultProvider": "openai-codex",
+    "defaultModel": "gpt-6.1-terra",
+    "tuiMode": "fullscreen",
+    "quietStartup": true,
+    "compaction": {
+      "enabled": true
+    },
+    "hideThinkingBlock": true,
+    "showHardwareCursor": true,
+    "packages": [
+      "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
+      "npm:@juicesharp/rpiv-todo@2.16.0",
+      "npm:pi-context-usage@2.1.1",
+      "npm:pi-subagents@0.90.0"
+    ]
+  }
+}
