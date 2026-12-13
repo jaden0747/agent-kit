@@ -1,7 +1,7 @@
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Color, mixColors, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 
-export type Activity = "READY" | "THINKING" | "GENERATING" | "TOOLS" | "WAITING" | "ERROR";
+export type Activity = "BACKGROUND" | "READY" | "THINKING" | "GENERATING" | "TOOLS" | "WAITING" | "ERROR";
 type Mode = Activity | "COMPLETE" | "COMPACTING";
 
 // Mirrored color waves move from both edges toward the center every 2.8s.
@@ -28,8 +28,6 @@ export function installGlow(ctx: ExtensionContext) {
   // Cache terminal-specific colors, not full editor lines (which include live status).
   const ramp = (from: Color, to: Color) => Array.from({ length: 64 }, (_, i) =>
     theme.style("─", { fg: mixColors(from, to, i / 63, "srgb") }));
-  const violet = ramp(rgbColor(91, 72, 149), rgbColor(220, 177, 255));
-  const cyan = ramp(rgbColor(43, 108, 157), rgbColor(143, 255, 254));
   const mint = ramp(theme.colors.dim, rgbColor(115, 255, 195));
   const coral = ramp(theme.colors.dim, rgbColor(255, 116, 101));
   const stops = auroraStops;
@@ -61,15 +59,9 @@ export function installGlow(ctx: ExtensionContext) {
       return aurora[Math.floor(compressionPhase(x, started + elapsed) * aurora.length)]!;
     }
     const position = bottom ? 1 - x / 2 : x / 2;
-    if (mode === "GENERATING") {
+    if (isWorking(mode)) {
       const phase = (position + 1 - (elapsed % 6000) / 6000) % 1;
       return aurora[Math.floor(phase * aurora.length)]!;
-    }
-    if (mode === "TOOLS") {
-      return cyan[Math.round(63 * wave(position - elapsed / 2300 + 0.5) ** 6)]!;
-    }
-    if (mode === "THINKING") {
-      return violet[Math.round(42 * wave(elapsed / 2800) + 21 * wave(x))]!;
     }
     const pulse = mode === "ERROR" ? coral : mint;
     const progress = Math.max(0, (elapsed / pulseMs - Math.abs(x - 0.5) * 0.4) / 0.8);
@@ -94,7 +86,19 @@ export function installGlow(ctx: ExtensionContext) {
       // Reuse the glow clock; native Pi has a static star, not a looping loader.
       const index = Math.floor((performance.now() - submittedAt) / 100);
       const effort = theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off");
-      return this.glow(line.replace("✻", () => effort(frames[index] ?? "✻")), width, false);
+      const status = line.replace("✻", () => effort(frames[index] ?? "✻"));
+      // Sweep a soft highlight across the word without restarting the star.
+      const center = (elapsed % 1800) / 1800 * (word.length + 8) - 4;
+      const base = ({
+        off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
+        low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
+        high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
+      })[ctx.thinkingLevel ?? "off"];
+      const shaded = status.replace(word, () => Array.from(word, (char, i) => {
+        const brightness = Math.exp(-((i - center) ** 2) / 5);
+        return theme.style(char, { fg: mixColors(base, rgbColor(255, 255, 255), brightness * 0.85, "srgb") });
+      }).join(""));
+      return this.glow(shaded, width, false);
     }
 
     protected override renderBottomBorder(width: number, hidden: number) {
@@ -107,9 +111,19 @@ export function installGlow(ctx: ExtensionContext) {
     return new GlowEditor(tui, theme, kb, { embedWorkingStatus: true });
   });
 
+  function isWorking(state: Mode) {
+    return state === "THINKING" || state === "GENERATING" || state === "TOOLS" || state === "BACKGROUND";
+  }
+
   function setMode(next: Mode) {
     if (next === mode) return;
+    const continuous = isWorking(mode) && isWorking(next);
     mode = next;
+    if (continuous) {
+      // Change labels without resetting the aurora or shimmer clock.
+      updateWord();
+      return;
+    }
     clearInterval(timer);
     timer = undefined;
     elapsed = 0;

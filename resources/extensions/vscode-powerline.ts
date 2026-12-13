@@ -97,7 +97,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   const activeTools = new Set<string>();
 
   const updateActivity = () => {
-    const next = waiting ? "WAITING" : !running ? (failed ? "ERROR" : "READY")
+    const next = waiting ? "WAITING" : !running && subagents.size ? "BACKGROUND" : !running ? (failed ? "ERROR" : "READY")
       : activeTools.size ? "TOOLS" : generating ? "GENERATING" : "THINKING";
     if (activity === next) return;
     activity = next;
@@ -133,6 +133,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     const active = started ?? ("status" in data && data.status === "started");
     if (active) subagents.add(data.id);
     else subagents.delete(data.id);
+    updateActivity();
     requestRender?.();
   }
 
@@ -282,7 +283,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     if (event.aborted) failed = false;
     outcome = event.aborted ? "Stopped" : failed ? "Error" : "Done";
     updateActivity();
-    if (!event.aborted && !failed && !waiting && !compacting) glow?.("COMPLETE");
+    if (!event.aborted && !failed && !waiting && !compacting && !subagents.size) glow?.("COMPLETE");
     await refreshDirty();
   });
 
