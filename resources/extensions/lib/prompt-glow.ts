@@ -9,6 +9,11 @@ export function compressionPhase(x: number, now: number) {
   return (1 + Math.abs(2 * x - 1) * 0.8 + (now % 2800) / 2800) % 1;
 }
 const pulseMs = 900;
+const verbs = {
+  THINKING: ["Pondering", "Musing", "Percolating", "Imagining", "Contemplating", "Noodling"],
+  GENERATING: ["Conjuring", "Crafting", "Weaving", "Composing", "Sculpting", "Brewing"],
+  TOOLS: ["Tinkering", "Exploring", "Investigating", "Assembling", "Fiddling", "Untangling"],
+};
 const wave = (cycle: number) => (1 - Math.cos(2 * Math.PI * cycle)) / 2;
 
 export const auroraStops = [
@@ -29,6 +34,22 @@ export function installGlow(ctx: ExtensionContext) {
   const coral = ramp(theme.colors.dim, rgbColor(255, 116, 101));
   const stops = auroraStops;
   const aurora = stops.flatMap((color, i) => ramp(color, stops[(i + 1) % stops.length]!));
+  const frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
+  let submittedAt = -Infinity;
+  let word = "";
+  function refreshEffort() {
+    if (word) ctx.ui.setWorkingMessage(theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off")(word));
+  }
+  function updateWord() {
+    const list = mode === "THINKING" || mode === "GENERATING" || mode === "TOOLS" ? verbs[mode] : undefined;
+    if (!list && !word) return;
+    if (list) {
+      const choices = list.filter(verb => `${verb}…` !== word);
+      word = choices[Math.floor(Math.random() * choices.length)] + "…";
+    } else word = "";
+    if (word) refreshEffort();
+    else ctx.ui.setWorkingMessage();
+  }
   let mode: Mode = "READY";
   let started = 0;
   let elapsed = 0;
@@ -68,7 +89,12 @@ export function installGlow(ctx: ExtensionContext) {
     }
 
     protected override renderTopBorder(width: number, hidden: number) {
-      return this.glow(super.renderTopBorder(width, hidden), width, false);
+      const line = super.renderTopBorder(width, hidden);
+      if (!word) return this.glow(line, width, false);
+      // Reuse the glow clock; native Pi has a static star, not a looping loader.
+      const index = Math.floor((performance.now() - submittedAt) / 100);
+      const effort = theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off");
+      return this.glow(line.replace("✻", () => effort(frames[index] ?? "✻")), width, false);
     }
 
     protected override renderBottomBorder(width: number, hidden: number) {
@@ -86,9 +112,10 @@ export function installGlow(ctx: ExtensionContext) {
     mode = next;
     clearInterval(timer);
     timer = undefined;
+    elapsed = 0;
+    updateWord();
     if (mode !== "READY" && mode !== "WAITING") {
       started = performance.now();
-      elapsed = 0;
       timer = setInterval(() => {
         elapsed = performance.now() - started;
         if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) setMode("READY");
@@ -98,5 +125,8 @@ export function installGlow(ctx: ExtensionContext) {
     }
     repaint?.();
   }
-  return setMode;
+  return Object.assign(setMode, {
+    beginPrompt() { submittedAt = performance.now(); },
+    refreshEffort,
+  });
 }

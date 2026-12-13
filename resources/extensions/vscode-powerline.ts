@@ -6,7 +6,6 @@ import { type Activity, installGlow } from "./lib/prompt-glow.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { type Outcome, renderStatusline, type Totals } from "./lib/statusline.ts";
 
-const PULSE = ["·", "•", "●", "•"];
 
 function displayPath(cwd: string) {
   const fromHome = relative(homedir(), cwd).replaceAll("\\", "/");
@@ -151,10 +150,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     activeTools.clear();
     activity = "READY";
 
-    ctx.ui.setWorkingIndicator({
-      frames: PULSE.map((frame) => ctx.ui.theme.fg("accent", frame)),
-      intervalMs: 220,
-    });
+    if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
 
     ctx.ui.setFooter((tui, theme, footerData) => {
       // Avoid copying history and reading settings on every animation frame.
@@ -218,7 +214,10 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("agent_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
-    if (!running) metrics = new RunMetrics();
+    if (!running) {
+      metrics = new RunMetrics();
+      glow?.beginPrompt();
+    }
     outcome = undefined;
     running = true;
     failed = generating = false;
@@ -288,7 +287,10 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.on("model_select", async () => requestRender?.());
-  pi.on("thinking_level_select", async () => requestRender?.());
+  pi.on("thinking_level_select", () => {
+    glow?.refreshEffort();
+    requestRender?.();
+  });
   pi.on("session_info_changed", async () => requestRender?.());
 
   pi.on("session_shutdown", async () => {
