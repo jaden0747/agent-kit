@@ -42,8 +42,8 @@ export function installGlow(ctx: ExtensionContext) {
     const list = mode === "THINKING" || mode === "GENERATING" || mode === "TOOLS" ? verbs[mode] : undefined;
     if (!list && !word) return;
     if (list) {
-      const choices = list.filter(verb => `${verb}…` !== word);
-      word = choices[Math.floor(Math.random() * choices.length)] + "…";
+      const choices = list.filter(verb => `${verb}...` !== word);
+      word = choices[Math.floor(Math.random() * choices.length)] + "...";
     } else word = "";
     if (word) refreshEffort();
     else ctx.ui.setWorkingMessage();
@@ -87,16 +87,19 @@ export function installGlow(ctx: ExtensionContext) {
       const index = Math.floor((performance.now() - submittedAt) / 100);
       const effort = theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off");
       const status = line.replace("✻", () => effort(frames[index] ?? "✻"));
-      // Sweep a soft highlight across the word without restarting the star.
+      // Sweep a soft highlight across the word and lift the trailing dots like a wave.
       const center = (elapsed % 1800) / 1800 * (word.length + 8) - 4;
+      const dotsStart = word.endsWith("...") ? word.length - 3 : word.length;
       const base = ({
         off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
         low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
         high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
       })[ctx.thinkingLevel ?? "off"];
       const shaded = status.replace(word, () => Array.from(word, (char, i) => {
-        const brightness = Math.exp(-((i - center) ** 2) / 5);
-        return theme.style(char, { fg: mixColors(base, rgbColor(255, 255, 255), brightness * 0.85, "srgb") });
+        const distance = Math.abs(i - center);
+        const glyph = i >= dotsStart ? (distance < 0.65 ? "˙" : distance < 1.65 ? "·" : ".") : char;
+        const brightness = Math.exp(-(distance ** 2) / 5);
+        return theme.style(glyph, { fg: mixColors(base, rgbColor(255, 255, 255), brightness * 0.85, "srgb") });
       }).join(""));
       return this.glow(shaded, width, false);
     }

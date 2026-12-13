@@ -4,6 +4,13 @@ import { auroraStops, compressionPhase } from "./prompt-glow.ts";
 
 export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
 export type Outcome = "Done" | "Stopped" | "Error";
+export type IdleIndicator = {
+  text: string;
+  mediumText?: string;
+  shortText?: string;
+  tone: "muted" | "mint" | "amber" | "orange" | "aurora";
+  fraction?: number;
+};
 
 type State = {
   path: string;
@@ -17,7 +24,9 @@ type State = {
   agents?: number;
   sparkline?: string;
   outcome?: Outcome;
+  idle?: IdleIndicator;
   model: string;
+  provider?: string;
   thinking: NonNullable<ExtensionContext["thinkingLevel"]>;
   tokens?: number | null;
   maximum?: number;
@@ -26,6 +35,7 @@ type State = {
   autoOff: boolean;
   totals: Totals;
   tokenPulse?: { input?: number; output?: number };
+  tokenEstimated?: { input?: boolean; output?: boolean };
 };
 
 const surface = rgbColor(24, 24, 24);
@@ -34,9 +44,9 @@ const mint = rgbColor(113, 220, 181);
 const cyan = rgbColor(126, 214, 235);
 const amber = rgbColor(255, 200, 117);
 const coral = rgbColor(255, 119, 106);
-const white = rgbColor(255, 255, 255);
 
-const TOKEN_ANIM_MS = 650;
+const TOKEN_ROLL_MS = 1600;
+const TOKEN_PULSE_MS = 2000;
 
 export class TokenCounter {
   private initialized = false;
@@ -44,6 +54,19 @@ export class TokenCounter {
   private to = 0;
   private rollAt = -Infinity;
   private pulseAt = -Infinity;
+
+  private exact(now: number): number {
+    if (!Number.isFinite(this.rollAt)) return this.to;
+    const t = (now - this.rollAt) / TOKEN_ROLL_MS;
+    if (t >= 1) {
+      this.from = this.to;
+      this.rollAt = -Infinity;
+      return this.to;
+    }
+    const clamped = Math.max(0, t);
+    const eased = 1 - (1 - clamped) ** 2;
+    return this.from + (this.to - this.from) * eased;
+  }
 
   sync(target: number, now: number): boolean {
     const cleanTarget = Math.max(0, Math.round(target));
@@ -54,31 +77,22 @@ export class TokenCounter {
       return false;
     }
     if (cleanTarget === this.to) return false;
-    const current = this.value(now);
+    const current = this.exact(now);
     // Start slightly above zero on the first tokens so the counter appears and counts up smoothly.
-    this.from = current === 0 && cleanTarget > 0 ? Math.max(1, Math.round(cleanTarget * 0.15)) : current;
+    this.from = current === 0 && cleanTarget > 0 ? Math.max(1, cleanTarget * 0.15) : current;
     this.to = cleanTarget;
     this.rollAt = now;
-    // Let an in-progress shimmer sweep finish instead of pinning it to the first character during streaming.
-    if (!Number.isFinite(this.pulseAt) || now - this.pulseAt >= TOKEN_ANIM_MS) this.pulseAt = now;
+    this.pulseAt = now;
     return true;
   }
 
   value(now: number): number {
-    if (!Number.isFinite(this.rollAt)) return this.to;
-    const t = (now - this.rollAt) / TOKEN_ANIM_MS;
-    if (t >= 1) {
-      this.from = this.to;
-      this.rollAt = -Infinity;
-      return this.to;
-    }
-    const eased = 1 - (1 - Math.max(0, t)) ** 3;
-    return Math.round(this.from + (this.to - this.from) * eased);
+    return Math.round(this.exact(now));
   }
 
   pulse(now: number): number | undefined {
     if (!Number.isFinite(this.pulseAt)) return undefined;
-    const t = (now - this.pulseAt) / TOKEN_ANIM_MS;
+    const t = (now - this.pulseAt) / TOKEN_PULSE_MS;
     if (t >= 1) {
       this.pulseAt = -Infinity;
       return undefined;
@@ -87,8 +101,8 @@ export class TokenCounter {
   }
 
   active(now: number): boolean {
-    const rolling = Number.isFinite(this.rollAt) && now - this.rollAt < TOKEN_ANIM_MS;
-    const pulsing = Number.isFinite(this.pulseAt) && now - this.pulseAt < TOKEN_ANIM_MS;
+    const rolling = Number.isFinite(this.rollAt) && now - this.rollAt < TOKEN_ROLL_MS;
+    const pulsing = Number.isFinite(this.pulseAt) && now - this.pulseAt < TOKEN_PULSE_MS;
     return rolling || pulsing;
   }
 }
@@ -104,7 +118,7 @@ function tail(value: string, width: number) {
   return "…" + sliceByColumn(value, size - width + 1, width - 1, true);
 }
 
-function compact(n: number) {
+export function compact(n: number) {
   if (n < 1000) return String(n);
   const scale = n < 1e6 ? 1000 : 1e6;
   return `${Number((n / scale).toFixed(n < 10 * scale ? 1 : 0))}${scale === 1000 ? "k" : "M"}`;
@@ -138,6 +152,29 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   let right = paint(truncateToWidth(timing, room, ""), color);
   let available = Math.max(0, room - visibleWidth(right) - (right ? 2 : 0));
   const path = clean(state.path);
+  // Reserve a readable badge before optional Git details and throughput take the space.
+  const idle = state.idle;
+  let badge = "";
+  if (idle) {
+    const budget = available - Math.min(14, visibleWidth(path)) - 2;
+    const text = [idle.text, idle.mediumText, idle.shortText].find(s => s && visibleWidth(s) <= budget);
+    if (text) {
+      const colors = { muted, mint, amber, orange: rgbColor(255, 151, 80) };
+      const f = idle.fraction;
+      if (idle.tone === "aurora") badge = shimmer(text);
+      else if (f == null) badge = paint(text, colors[idle.tone]);
+      else badge = paint(text, f > 0.5 ? mixColors(amber, mint, 2 * f - 1, "srgb") : mixColors(coral, amber, 2 * f, "srgb"));
+      available -= visibleWidth(badge) + 2;
+    }
+  }
+  if (outcome === "Done" && timing.includes(" · ") && state.performance?.includes("tok/s")) {
+    const rate = state.performance.split(" · ")[0];
+    const rateWidth = visibleWidth(rate) + 3;
+    if (rateWidth + Math.min(14, visibleWidth(path)) <= available) {
+      right += paint(` · ${rate}`, cyan);
+      available -= rateWidth;
+    }
+  }
   const branch = clean(state.branch ?? "");
   let git = "";
   if (branch && available >= 14) {
@@ -172,14 +209,18 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
     const { added, removed } = state.diff;
     append([added ? paint(`+${added}`, mint) : "", removed ? paint(`−${removed}`, coral) : ""].filter(Boolean).join(space(1)));
   }
-  if (outcome === "Done" && timing.includes(" · ") && state.performance?.includes("tok/s")) {
-    const rate = state.performance.split(" · ")[0];
-    if (visibleWidth(rate) + 3 <= available) right += paint(` · ${rate}`, cyan);
-  } else if (!outcome && timing.includes("tok/s") && state.sparkline && available >= 9) {
-    right += paint(` ${state.sparkline}`, cyan);
+  if (!outcome && timing.includes("tok/s") && state.sparkline && available >= 9) {
+    const sparkWidth = visibleWidth(state.sparkline) + 1;
+    if (sparkWidth <= available) {
+      right += paint(` ${state.sparkline}`, cyan);
+      available -= sparkWidth;
+    }
   }
+  if (badge) right += (right ? space(2) : "") + badge;
 
   const name = modelName(state.model);
+  const provider = clean(state.provider ?? "");
+  const providerPrefix = provider ? `${truncateToWidth(provider, 24, "…")}/` : "";
   const level = state.thinking.replace(/^./, (c) => c.toUpperCase());
   const detail = level ? ` · ${level}` : "";
   const percent = state.percent;
@@ -203,11 +244,8 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
     const barRoom = budget - visibleWidth(value) - 1;
     const cells = barRoom >= 10 ? 10 : barRoom >= 4 ? Math.min(6, barRoom) : 0;
     if (cells) {
-      const units = Math.round(ratio * cells * 8);
-      const full = Math.floor(units / 8);
-      const part = units % 8;
-      meter = "█".repeat(full) + (part ? " ▏▎▍▌▋▊▉"[part] : "")
-        + "░".repeat(cells - full - (part ? 1 : 0)) + " ";
+      const filled = Math.min(cells, Math.max(0, Math.round(ratio * cells)));
+      meter = "█".repeat(filled) + "░".repeat(cells - filled) + " ";
     }
     // These labels are ASCII. Slice before styling so we never animate ANSI resets.
     const label = value.slice(0, room);
@@ -222,38 +260,49 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   }
   if (state.autoOff && room - visibleWidth(meter) >= 12) meter += paint("  󰅙", amber);
   const identityRoom = Math.max(0, room - (meter ? visibleWidth(meter) + 2 : 0));
-  let identity = accent(truncateToWidth(name, Math.min(36, identityRoom), "…"));
-  if (visibleWidth(identity) + visibleWidth(detail) <= identityRoom) identity += accent(detail);
+  const baseName = truncateToWidth(name, Math.min(36, identityRoom), "…");
+  const showDetail = visibleWidth(baseName) + visibleWidth(detail) <= identityRoom;
+  const showProvider = !!providerPrefix && visibleWidth(baseName) > 0 && (!detail || showDetail)
+    && visibleWidth(providerPrefix) + visibleWidth(baseName) + (showDetail ? visibleWidth(detail) : 0) <= identityRoom;
+  let identity = (showProvider ? paint(providerPrefix, muted) : "")
+    + accent(baseName)
+    + (showDetail ? accent(detail) : "");
 
   // Context and model come first. Add complete statistics, never clipped numbers.
-  function tokenStat(arrow: string, value: number, pulse: number | undefined, accentColor: Color) {
-    const text = `${arrow} ${compact(value)}`;
+  function tokenStat(
+    arrow: string,
+    value: number,
+    pulse: number | undefined,
+    accentColor: Color,
+    estimated?: boolean,
+  ) {
+    const text = `${arrow} ${estimated ? "~" : ""}${compact(value)}`;
     if (pulse === undefined || pulse >= 1) return paint(text, muted);
     const p = Math.max(0, Math.min(1, pulse));
-    const fade = (1 - p) ** 1.6;
-    const center = p * (text.length + 3) - 1.5;
-    const base = mixColors(muted, accentColor, fade, "srgb");
-    return Array.from(text, (char, i) => {
-      const gleam = Math.exp(-((i - center) ** 2) / 2.2) * (1 - p * 0.65);
-      const fg = mixColors(base, white, Math.min(1, gleam * 0.85 + (i === 0 ? fade * 0.35 : 0)), "srgb");
-      return paint(char, fg);
-    }).join("");
+    // Hold crisp accent color while the counter rolls, then ease smoothly back to muted.
+    const strength = p <= 0.55 ? 1 : (1 - (p - 0.55) / 0.45) ** 1.6;
+    return paint(text, mixColors(muted, accentColor, strength, "srgb"));
   }
   const stats: string[] = [];
-  const ioParts = [
-    totals.input > 0 && tokenStat("↑", totals.input, state.tokenPulse?.input, cyan),
-    totals.output > 0 && tokenStat("↓", totals.output, state.tokenPulse?.output, mint),
-  ].filter(Boolean) as string[];
-  if (ioParts.length) stats.push(ioParts.join(space(2)));
-  const hit = Math.round(totals.latestCacheHit ?? 0);
-  if (hit > 0) stats.push(paint(`⚡ ${hit}%`, muted));
+  const io = [
+    totals.input > 0 && tokenStat("↑", totals.input, state.tokenPulse?.input, cyan, state.tokenEstimated?.input),
+    totals.output > 0 && tokenStat("↓", totals.output, state.tokenPulse?.output, mint, state.tokenEstimated?.output),
+  ].filter(Boolean).join(space(2));
+  if (io) stats.push(io);
+  const hit = totals.latestCacheHit;
+  if (hit === 0) stats.push(paint("◇ Cache miss", amber));
+  else if (hit != null && hit > 0) {
+    const pct = hit < 1 ? "<1" : hit > 99 && hit < 100 ? ">99" : Math.round(hit);
+    stats.push(paint(`⚡ ${pct}%`, hit >= 80 ? mint : muted));
+  }
   if (totals.cost > 0) stats.push(paint(totals.cost < 0.01 ? "<$0.01" : `$${totals.cost.toFixed(2)}`, muted));
   const free = width < 60 ? 0 : room - visibleWidth(identity) - visibleWidth(meter) - (meter ? 4 : 2);
   while (stats.length && visibleWidth(stats.join(space(2))) > free) stats.pop();
   const usage = stats.join(space(2));
   const strength = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].indexOf(state.thinking);
   const remaining = free - visibleWidth(usage);
-  if (strength >= 0 && remaining >= 7 && visibleWidth(identity) >= visibleWidth(name + detail)) {
+  const fullName = visibleWidth(baseName) === visibleWidth(name);
+  if (strength >= 0 && remaining >= 7 && fullName && showDetail) {
     identity += accent(` ${"▰".repeat(strength)}${"▱".repeat(6 - strength)}`);
   }
   return [row(left, right), row(identity, meter, usage)];

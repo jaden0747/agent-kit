@@ -40,6 +40,14 @@ export class RunMetrics {
     return this.buckets.map(n => "▁▂▃▄▅▆▇█"[Math.round(7 * n / peak)]).join("");
   }
 
+  isStreaming() {
+    return this.requestStart !== undefined;
+  }
+
+  streamingTokens() {
+    return this.chars > 0 ? Math.max(1, Math.round(this.chars / 4)) : 0;
+  }
+
   finishRequest(message: AssistantMessage) {
     const measured = this.requestStart === undefined ? 0 : performance.now() - this.requestStart;
     this.modelMs += message.durationMs || measured;

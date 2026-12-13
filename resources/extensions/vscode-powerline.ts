@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
-import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
 import { type Activity, installGlow } from "./lib/prompt-glow.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
@@ -15,14 +16,10 @@ function displayPath(cwd: string) {
 
 function collectTotals(ctx: ExtensionContext): Totals {
   const totals: Totals = { input: 0, output: 0, cost: 0 };
-  for (const entry of ctx.sessionManager.getEntries()) {
+  const entries = ctx.sessionManager.getEntries();
+  for (const entry of entries) {
     let usage;
-    if (entry.type === "message" && entry.message.role === "assistant") {
-      usage = entry.message.usage;
-      const cached = usage?.cacheRead ?? 0;
-      const prompt = (usage?.input ?? 0) + cached + (usage?.cacheWrite ?? 0);
-      totals.latestCacheHit = prompt > 0 ? (cached / prompt) * 100 : undefined;
-    } else if (entry.type === "message" && entry.message.role === "toolResult") {
+    if (entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult")) {
       usage = entry.message.usage;
     } else if (entry.type === "branch_summary" || entry.type === "compaction") {
       usage = entry.usage;
@@ -31,6 +28,20 @@ function collectTotals(ctx: ExtensionContext): Totals {
     totals.input += usage.input ?? 0;
     totals.output += usage.output ?? 0;
     totals.cost += usage.cost?.total ?? 0;
+  }
+  // Only show reuse for the latest request on this branch and model. Some Pi
+  // adapters normalize missing cache fields to zero; a write corroborates a miss.
+  const branch = ctx.sessionManager.getBranch?.() ?? entries;
+  const last = branch.findLast(entry => entry.type === "compaction" ||
+    (entry.type === "message" && entry.message.role === "assistant"));
+  if (last?.type === "message" && last.message.role === "assistant" &&
+      last.message.provider === ctx.model?.provider && last.message.model === ctx.model?.id) {
+    const usage = last.message.usage;
+    const read = usage?.cacheRead;
+    const write = usage?.cacheWrite ?? 0;
+    if (read > 0 || (read === 0 && write > 0)) {
+      totals.latestCacheHit = 100 * read / ((usage.input ?? 0) + read + write);
+    }
   }
   return totals;
 }
@@ -68,6 +79,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let compacting: AbortSignal | undefined;
   let fallbackTimer: ReturnType<typeof setInterval> | undefined;
   let tokenTimer: ReturnType<typeof setInterval> | undefined;
+  let idleTimer: ReturnType<typeof setInterval> | undefined;
+  const idle = new CachepointIdleTracker();
+  let cachepointLoaded = false;
   let pendingInput = 0;
   let pendingOutput = 0;
 
@@ -77,6 +91,23 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     tokenTimer = undefined;
   }
 
+  function stopIdleTimer() {
+    if (!idleTimer) return;
+    clearInterval(idleTimer);
+    idleTimer = undefined;
+  }
+
+  function syncIdleTimer() {
+    if (idle.shouldTick(running, !!compacting) && requestRender) {
+      if (!idleTimer) {
+        idleTimer = setInterval(() => requestRender?.(), 1000);
+        idleTimer.unref();
+      }
+    } else {
+      stopIdleTimer();
+    }
+  }
+
   function stopCompaction() {
     if (!compacting) return;
     compacting.removeEventListener("abort", stopCompaction);
@@ -84,12 +115,14 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     clearInterval(fallbackTimer);
     fallbackTimer = undefined;
     glow?.(activity === "ERROR" ? "READY" : activity);
+    syncIdleTimer();
     requestRender?.();
   }
 
   pi.on("session_before_compact", ({ signal }, ctx) => {
     if (ctx.mode !== "tui" || signal.aborted) return;
     stopCompaction();
+    stopIdleTimer();
     compacting = signal;
     signal.addEventListener("abort", stopCompaction, { once: true });
     if (glow) glow("COMPACTING");
@@ -100,8 +133,25 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     }
     requestRender?.();
   });
-  pi.on("session_compact", stopCompaction);
-  pi.on("session_compact_failed", stopCompaction);
+  pi.on("session_compact", ({ compactionEntry }, ctx) => {
+    idle.clear();
+    const details = compactionEntry?.details;
+    if (details && typeof details === "object" && "extension" in details && details.extension === "pi-cachepoint") {
+      // Match Pi's own post-compaction estimate (not included in session_compact).
+      const messages = ctx.sessionManager.buildSessionProjection?.().messages;
+      const after = messages?.reduce((sum, message) => sum + estimateTokens(message), 0);
+      idle.onCompacted(compactionEntry.tokensBefore, after);
+      metrics = undefined;
+      outcome = undefined;
+    }
+    stopIdleTimer();
+    stopCompaction();
+    requestRender?.();
+  });
+  pi.on("session_compact_failed", () => {
+    idle.clear();
+    stopCompaction();
+  });
   let unsubscribeBranch: (() => void) | undefined;
   const activeTools = new Set<string>();
 
@@ -159,6 +209,13 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     running = waiting = generating = failed = false;
     pendingInput = pendingOutput = 0;
     stopTokenTimer();
+    stopIdleTimer();
+    idle.clear();
+    try {
+      cachepointLoaded = pi.getCommands?.().some((cmd) => cmd.name === "cachepoint-status") ?? false;
+    } catch {
+      cachepointLoaded = false;
+    }
     activeTools.clear();
     activity = "READY";
 
@@ -188,6 +245,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         },
         dispose() {
           stopTokenTimer();
+          stopIdleTimer();
           unsubscribeBranch?.();
           unsubscribeBranch = undefined;
           requestRender = undefined;
@@ -195,18 +253,23 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         render(width: number): string[] {
           const now = performance.now();
           const currentLeaf = ctx.sessionManager.getLeafId();
-          if (currentLeaf !== leaf || contextModel !== ctx.model || now - contextCheckedAt >= 1000) {
+          const modelChanged = contextModel !== ctx.model;
+          if (currentLeaf !== leaf || modelChanged || now - contextCheckedAt >= 1000) {
             context = ctx.getContextUsage();
             contextModel = ctx.model;
             contextCheckedAt = now;
           }
-          if (!totals || currentLeaf !== leaf) {
+          if (!totals || currentLeaf !== leaf || modelChanged) {
             totals = collectTotals(ctx);
             if (leaf !== undefined && currentLeaf !== leaf) pendingInput = pendingOutput = 0;
             leaf = currentLeaf;
           }
+          const streaming = running && !!metrics?.isStreaming();
+          const estimatedOutput = streaming && pendingOutput === 0 ? (metrics?.streamingTokens() ?? 0) : 0;
+          const liveOutput = pendingOutput || estimatedOutput;
+          const outputEstimated = pendingOutput === 0 && estimatedOutput > 0;
           inputCounter.sync(totals.input + pendingInput, now);
-          outputCounter.sync(totals.output + pendingOutput, now);
+          outputCounter.sync(totals.output + liveOutput, now);
           const animatingTokens = inputCounter.active(now) || outputCounter.active(now);
           if (animatingTokens && !tokenTimer) {
             tokenTimer = setInterval(() => tui.requestRender(), 50);
@@ -218,19 +281,33 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             autoOff = !compactionEnabled(ctx.cwd, ctx.isProjectTrusted());
             settingsCheckedAt = now;
           }
-          const statuses = [...footerData.getExtensionStatuses().entries()]
-            .filter(([key]) => key !== "vscode-powerline")
+          const extensionStatuses = footerData.getExtensionStatuses();
+          const cachepointStatus = extensionStatuses.get("cachepoint");
+          if (idleTimer && cachepointLoaded && !idle.shouldTick(running, !!compacting, ctx.model?.provider)) stopIdleTimer();
+          const statuses = [...extensionStatuses.entries()]
+            .filter(([key]) => key !== "vscode-powerline" && key !== "cachepoint")
             .sort(([left], [right]) => left.localeCompare(right))
             .map(([, value]) => value);
           return renderStatusline(width, theme, {
             path, branch: footerData.getGitBranch(), dirty, statuses,
             elapsed: metrics?.format(false), performance: metrics?.format(), outcome,
+            idle: idle.indicator({
+              installed: cachepointLoaded || !!cachepointStatus,
+              running,
+              compacting: !!compacting,
+              provider: ctx.model?.provider,
+              tokens: context?.tokens,
+              maximum: context?.contextWindow ?? ctx.model?.contextWindow,
+              maxOutput: ctx.model?.maxTokens,
+              cachepointStatus,
+            }),
             diff, tools: activeTools.size, agents: subagents.size, sparkline: metrics?.sparkline(),
-            model: ctx.model?.id ?? "No model", thinking: ctx.thinkingLevel ?? "off",
+            model: ctx.model?.id ?? "No model", provider: ctx.model?.provider, thinking: ctx.thinkingLevel ?? "off",
             tokens: context?.tokens, maximum: context?.contextWindow ?? ctx.model?.contextWindow,
             percent: context?.percent, compacting: !!compacting, autoOff,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
             tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
+            tokenEstimated: outputEstimated ? { output: true } : undefined,
           });
         },
       };
@@ -239,12 +316,42 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     await refreshDirty();
   });
 
+  function applyPendingUsage(usage?: { input?: number; output?: number }, exact = false): boolean {
+    if (!usage) return false;
+    const reportedIn = usage.input ?? 0;
+    const reportedOut = usage.output ?? 0;
+    const nextIn = exact && reportedIn > 0 ? reportedIn : Math.max(pendingInput, reportedIn);
+    const nextOut = exact && reportedOut > 0 ? reportedOut : Math.max(pendingOutput, reportedOut);
+    if (nextIn === pendingInput && nextOut === pendingOutput) return false;
+    pendingInput = nextIn;
+    pendingOutput = nextOut;
+    return true;
+  }
+
+  pi.on("input", (event) => {
+    if (event.source === "extension" || compacting) return;
+    idle.clear();
+    stopIdleTimer();
+    requestRender?.();
+  });
+
+  pi.on("before_provider_request", (_event, ctx) => {
+    idle.onProviderRequest(ctx.model?.provider, !!compacting);
+  });
+
+  pi.on("after_provider_response", (event, ctx) => {
+    idle.onProviderResponse(ctx, event.status, !!compacting);
+    syncIdleTimer();
+  });
+
   pi.on("agent_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     if (!running) {
       metrics = new RunMetrics();
       glow?.beginPrompt();
     }
+    idle.onAgentStart();
+    stopIdleTimer();
     outcome = undefined;
     running = true;
     failed = generating = false;
@@ -259,19 +366,22 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     updateActivity();
   });
 
-  pi.on("message_update", ({ assistantMessageEvent: chunk }) => {
+  pi.on("message_start", ({ message }) => {
+    if (!running || message.role !== "assistant") return;
+    if (applyPendingUsage(message.usage)) requestRender?.();
+  });
+
+  pi.on("message_update", ({ message, assistantMessageEvent: chunk }) => {
     if (!running) return;
     metrics?.update(chunk);
-    const usage = chunk.partial?.usage;
-    if (usage) {
-      const nextIn = Math.max(pendingInput, usage.input ?? 0);
-      const nextOut = Math.max(pendingOutput, usage.output ?? 0);
-      if (nextIn !== pendingInput || nextOut !== pendingOutput) {
-        pendingInput = nextIn;
-        pendingOutput = nextOut;
-        requestRender?.();
-      }
-    }
+    let tokenChanged = "delta" in chunk && chunk.delta.length > 0;
+    const usage =
+      ("partial" in chunk ? chunk.partial?.usage : undefined) ??
+      ("message" in chunk ? chunk.message?.usage : undefined) ??
+      ("error" in chunk ? chunk.error?.usage : undefined) ??
+      (message?.role === "assistant" ? message.usage : undefined);
+    if (applyPendingUsage(usage)) tokenChanged = true;
+    if (tokenChanged) requestRender?.();
     if (chunk.type === "thinking_start" || chunk.type === "thinking_delta") generating = false;
     else if (chunk.type === "text_delta" || chunk.type === "toolcall_delta") generating = true;
     else return;
@@ -305,15 +415,27 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     updateActivity();
   });
 
-  pi.on("message_end", ({ message }) => {
+  pi.on("message_end", ({ message }, ctx) => {
+    if (message.role === "toolResult") {
+      if (message.usage) requestRender?.();
+      return;
+    }
+    if (message.role === "assistant") {
+      idle.onAssistantMessageEnd(ctx, message, !!compacting);
+    }
     if (!running || message.role !== "assistant") return;
     metrics?.finishRequest(message);
+    applyPendingUsage(message.usage, true);
     // A successful retry or follow-up can recover from an earlier error.
     failed = message.stopReason === "error" || !!message.errorMessage;
     requestRender?.();
   });
 
-  pi.on("agent_settled", async (event) => {
+  pi.on("turn_end", () => {
+    requestRender?.();
+  });
+
+  pi.on("agent_settled", async (event, ctx) => {
     if (!running) return;
     metrics?.finish();
     running = false;
@@ -321,21 +443,35 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     activeTools.clear();
     if (event.aborted) failed = false;
     outcome = event.aborted ? "Stopped" : failed ? "Error" : "Done";
+    idle.onSettled(ctx, !event.aborted && !failed);
+    syncIdleTimer();
     updateActivity();
+    requestRender?.();
     if (!event.aborted && !failed && !waiting && !compacting && !subagents.size) glow?.("COMPLETE");
     await refreshDirty();
   });
 
-  pi.on("model_select", async () => requestRender?.());
+  pi.on("model_select", async () => {
+    idle.clear();
+    stopIdleTimer();
+    requestRender?.();
+  });
   pi.on("thinking_level_select", () => {
     glow?.refreshEffort();
     requestRender?.();
   });
   pi.on("session_info_changed", async () => requestRender?.());
+  pi.on("session_tree", async () => {
+    idle.clear();
+    stopIdleTimer();
+    requestRender?.();
+  });
 
   pi.on("session_shutdown", async () => {
     stopCompaction();
     stopTokenTimer();
+    stopIdleTimer();
+    idle.clear();
     pendingInput = pendingOutput = 0;
     ++gitRevision;
     for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
