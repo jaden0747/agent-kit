@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve } from "node:path";
 import { CONFIG_DIR_NAME, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Activity, installGlow } from "./lib/prompt-glow.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
-import { type Outcome, renderStatusline, type Totals } from "./lib/statusline.ts";
+import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
 
 
 function displayPath(cwd: string) {
@@ -67,6 +67,15 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let requestRender: (() => void) | undefined;
   let compacting: AbortSignal | undefined;
   let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+  let tokenTimer: ReturnType<typeof setInterval> | undefined;
+  let pendingInput = 0;
+  let pendingOutput = 0;
+
+  function stopTokenTimer() {
+    if (!tokenTimer) return;
+    clearInterval(tokenTimer);
+    tokenTimer = undefined;
+  }
 
   function stopCompaction() {
     if (!compacting) return;
@@ -148,6 +157,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     metrics = undefined;
     outcome = undefined;
     running = waiting = generating = failed = false;
+    pendingInput = pendingOutput = 0;
+    stopTokenTimer();
     activeTools.clear();
     activity = "READY";
 
@@ -156,6 +167,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     ctx.ui.setFooter((tui, theme, footerData) => {
       // Avoid copying history and reading settings on every animation frame.
       const path = displayPath(ctx.cwd);
+      const inputCounter = new TokenCounter();
+      const outputCounter = new TokenCounter();
       let leaf: string | null | undefined;
       let totals: Totals | undefined;
       let context: ReturnType<ExtensionContext["getContextUsage"]>;
@@ -174,6 +187,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
           tui.requestRender();
         },
         dispose() {
+          stopTokenTimer();
           unsubscribeBranch?.();
           unsubscribeBranch = undefined;
           requestRender = undefined;
@@ -188,7 +202,17 @@ export default function vscodePowerline(pi: ExtensionAPI) {
           }
           if (!totals || currentLeaf !== leaf) {
             totals = collectTotals(ctx);
+            if (leaf !== undefined && currentLeaf !== leaf) pendingInput = pendingOutput = 0;
             leaf = currentLeaf;
+          }
+          inputCounter.sync(totals.input + pendingInput, now);
+          outputCounter.sync(totals.output + pendingOutput, now);
+          const animatingTokens = inputCounter.active(now) || outputCounter.active(now);
+          if (animatingTokens && !tokenTimer) {
+            tokenTimer = setInterval(() => tui.requestRender(), 50);
+            tokenTimer.unref();
+          } else if (!animatingTokens) {
+            stopTokenTimer();
           }
           if (now - settingsCheckedAt >= 2000) {
             autoOff = !compactionEnabled(ctx.cwd, ctx.isProjectTrusted());
@@ -204,7 +228,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             diff, tools: activeTools.size, agents: subagents.size, sparkline: metrics?.sparkline(),
             model: ctx.model?.id ?? "No model", thinking: ctx.thinkingLevel ?? "off",
             tokens: context?.tokens, maximum: context?.contextWindow ?? ctx.model?.contextWindow,
-            percent: context?.percent, compacting: !!compacting, autoOff, totals,
+            percent: context?.percent, compacting: !!compacting, autoOff,
+            totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
+            tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
           });
         },
       };
@@ -228,6 +254,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   pi.on("turn_start", () => {
     if (!running) return;
     metrics?.beginRequest();
+    pendingInput = pendingOutput = 0;
     generating = false;
     updateActivity();
   });
@@ -235,6 +262,16 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   pi.on("message_update", ({ assistantMessageEvent: chunk }) => {
     if (!running) return;
     metrics?.update(chunk);
+    const usage = chunk.partial?.usage;
+    if (usage) {
+      const nextIn = Math.max(pendingInput, usage.input ?? 0);
+      const nextOut = Math.max(pendingOutput, usage.output ?? 0);
+      if (nextIn !== pendingInput || nextOut !== pendingOutput) {
+        pendingInput = nextIn;
+        pendingOutput = nextOut;
+        requestRender?.();
+      }
+    }
     if (chunk.type === "thinking_start" || chunk.type === "thinking_delta") generating = false;
     else if (chunk.type === "text_delta" || chunk.type === "toolcall_delta") generating = true;
     else return;
@@ -273,12 +310,14 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     metrics?.finishRequest(message);
     // A successful retry or follow-up can recover from an earlier error.
     failed = message.stopReason === "error" || !!message.errorMessage;
+    requestRender?.();
   });
 
   pi.on("agent_settled", async (event) => {
     if (!running) return;
     metrics?.finish();
     running = false;
+    pendingInput = pendingOutput = 0;
     activeTools.clear();
     if (event.aborted) failed = false;
     outcome = event.aborted ? "Stopped" : failed ? "Error" : "Done";
@@ -296,6 +335,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async () => {
     stopCompaction();
+    stopTokenTimer();
+    pendingInput = pendingOutput = 0;
     ++gitRevision;
     for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
     subagents.clear();

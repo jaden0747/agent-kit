@@ -12,18 +12,22 @@ gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && node "$HOME/agent-kit/kit
 
 Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. Some skills are explicitly manual: use `/skill:tdd`, for example. Orca features require the Orca app/CLI and its own permissions; install those separately. Terminal fonts are not installed.
 
-## Refresh a machine that already has this clone
+## Update a machine that already has this clone
 
 ```sh
-cd ~/agent-kit && git pull --ff-only && node kit.mjs install
+node ~/agent-kit/update.mjs
 ```
 
-The installer installs Pi if absent, keeps an existing Pi version, restores resources, merges settings and installs missing or mismatched plugins. Matching preferences, package specs and files in the kit take precedence. Other plugins, settings and files are left in place. Changed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement; copy them back to the corresponding home-relative paths to undo file changes. Package installations are not rolled back. After a network error, rerun `node kit.mjs install`.
+(Or directly `~/agent-kit/update.mjs`, or `node ~/agent-kit/kit.mjs update`.)
+
+This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling.
+
+The installer installs Pi if absent, keeps an existing Pi version, restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
 
 ## Save changes from the main machine
 
 ```sh
-cd ~/agent-kit && git pull --ff-only && node kit.mjs capture && git add kit.json resources && git diff --cached
+cd ~/agent-kit && git pull --ff-only && node update.mjs --capture && git add -A kit.json resources && git diff --cached
 ```
 
 Review new files for secrets and machine-specific paths **before** publishing. Then:
@@ -32,6 +36,6 @@ Review new files for secrets and machine-specific paths **before** publishing. T
 git commit -m 'Refresh Pi setup' && git push
 ```
 
-Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, plus selected settings and installed npm versions. It skips hidden files and node_modules, rejects symlinks inside resource trees and unsupported files, and does not prune deleted resources. Use `git rm` for retired files and remove those manually on other machines. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>`, then capture again.
+Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
 
 No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Keep it private. Only install revisions you trust: Pi extensions and npm packages execute code.

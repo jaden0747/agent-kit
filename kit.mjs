@@ -1,26 +1,54 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 
 const home = homedir();
 const repo = import.meta.dirname;
 const agent = join(home, '.pi/agent');
+const npmDir = join(agent, 'npm');
+const npmPackageJson = join(npmDir, 'package.json');
 const settings = join(agent, 'settings.json');
+const stateFile = join(home, '.agent-kit-state.json');
 const manifest = join(repo, 'kit.json');
 const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
+const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
 const json = path => JSON.parse(readFileSync(path, 'utf8'));
 const format = obj => Buffer.from(JSON.stringify(obj, null, 2) + '\n');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
+const normalize = path => path.replaceAll('\\', '/');
 const pkgName = spec => typeof spec === 'string' && /^npm:((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:@[^/]+)?$/.exec(spec)?.[1];
-const run = (bin, args) => execFileSync(bin, args, { cwd: home, stdio: 'inherit' });
+const run = (bin, args, cwd = home) => execFileSync(bin, args, { cwd, stdio: 'inherit' });
 const piVersion = () => execFileSync('pi', ['--version'], { cwd: home, encoding: 'utf8' }).trim();
-const pluginVersion = name => json(join(agent, 'npm/node_modules', name, 'package.json')).version;
+const pluginVersion = name => json(join(npmDir, 'node_modules', name, 'package.json')).version;
 const version = value => {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw Error(`Expected an exact version: ${value}`);
   return value;
 };
+const installedNpmDeps = () => new Set(existsSync(npmPackageJson) ? Object.keys(json(npmPackageJson).dependencies ?? {}) : []);
+
+function managedRootFor(rel) {
+  if (typeof rel !== 'string' || !rel || rel.includes('\0') || isAbsolute(rel)) return undefined;
+  const clean = normalize(rel);
+  if (clean.split('/').some(part => !part || part === '.' || part === '..')) return undefined;
+  return rootValues.find(root => clean.startsWith(`${root}/`));
+}
+
+function assertNoSymlink(path, stopAt = home) {
+  const stop = resolve(stopAt);
+  for (let p = resolve(path); p !== stop && p !== dirname(p); p = dirname(p)) {
+    if (stat(p)?.isSymbolicLink()) throw Error(`Refusing to modify through a link: ${p}`);
+  }
+}
+
+function removeEmptyDirs(dir, stopAt) {
+  const stop = resolve(stopAt);
+  for (let p = resolve(dir); p !== stop && p.startsWith(`${stop}/`); p = dirname(p)) {
+    if (!stat(p)?.isDirectory() || readdirSync(p).length > 0) break;
+    rmdirSync(p);
+  }
+}
 
 function* files(dir, prefix = '') {
   if (!stat(dir)) return;
@@ -43,6 +71,19 @@ function write(path, data, mode) {
 }
 
 function capture() {
+  const prevManifest = existsSync(manifest) ? json(manifest) : {};
+  const prevPackages = new Set((prevManifest.settings?.packages ?? []).map(pkgName).filter(Boolean));
+  const prevRemovedPackages = new Set((prevManifest.removed?.packages ?? []).map(pkgName).filter(Boolean));
+  const prevRemovedFiles = new Set((prevManifest.removed?.files ?? []).filter(rel => managedRootFor(rel)));
+
+  const prevFiles = new Map();
+  for (const [key, root] of Object.entries(roots)) {
+    const dir = join(repo, 'resources', key);
+    for (const file of files(dir)) {
+      prevFiles.set(normalize(join(root, file)), join(dir, file));
+    }
+  }
+
   const local = json(settings);
   const config = Object.fromEntries(preferences.filter(k => k in local).map(k => [k, local[k]]));
   config.packages = (local.packages ?? []).map(source => {
@@ -50,32 +91,100 @@ function capture() {
     if (!name) throw Error('Review non-npm or filtered packages manually before capture.');
     return `npm:${name}@${version(pluginVersion(name))}`;
   });
-  const snapshot = { pi: version(piVersion()), settings: config };
+
+  const currentFiles = new Set();
+  let filesAdded = 0;
+  let filesUpdated = 0;
   for (const [key, root] of Object.entries(roots)) {
     const src = join(home, root);
     for (const file of files(src)) {
       const path = join(src, file);
       const data = readFileSync(path);
-      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(file) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) throw Error(`Review sensitive file: ${path}`);
-      write(join(repo, 'resources', key, file), data, stat(path).mode & 0o777);
+      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(file) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) {
+        throw Error(`Review sensitive file: ${path}`);
+      }
+      const rel = normalize(join(root, file));
+      currentFiles.add(rel);
+      const dest = join(repo, 'resources', key, file);
+      const mode = stat(path).mode & 0o777;
+      const old = existsSync(dest) ? readFileSync(dest) : undefined;
+      if (!old) filesAdded++;
+      else if (!old.equals(data) || (stat(dest).mode & 0o777) !== mode) filesUpdated++;
+      if (!old || !old.equals(data) || (stat(dest).mode & 0o777) !== mode) write(dest, data, mode);
     }
   }
+
+  const prunedFiles = [];
+  for (const [rel, repoPath] of prevFiles) {
+    if (currentFiles.has(rel)) continue;
+    unlinkSync(repoPath);
+    removeEmptyDirs(dirname(repoPath), join(repo, 'resources'));
+    prunedFiles.push(rel);
+  }
+
+  const removedFiles = [...new Set([...prevRemovedFiles, ...prunedFiles])].filter(rel => !currentFiles.has(rel)).sort();
+  const currentPackageNames = new Set(config.packages.map(pkgName));
+  const newlyRemovedPackages = [...prevPackages].filter(name => !currentPackageNames.has(name));
+  const newlyAddedPackages = [...currentPackageNames].filter(name => !prevPackages.has(name));
+  const removedPackages = [...new Set([...prevRemovedPackages, ...newlyRemovedPackages])]
+    .filter(name => !currentPackageNames.has(name))
+    .sort()
+    .map(name => `npm:${name}`);
+
+  const removed = {};
+  if (removedFiles.length) removed.files = removedFiles;
+  if (removedPackages.length) removed.packages = removedPackages;
+  const snapshot = {
+    pi: version(piVersion()),
+    settings: config,
+    ...(Object.keys(removed).length ? { removed } : {}),
+  };
   write(manifest, format(snapshot), 0o600);
-  console.log('Snapshot ready. Review git status and diffs before pushing. Removed files are not pruned.');
+
+  console.log(
+    `Snapshot ready: ${filesAdded} files added, ${filesUpdated} updated, ${prunedFiles.length} pruned; ` +
+    `${newlyAddedPackages.length} plugins added, ${newlyRemovedPackages.length} removed (${config.packages.length} total).`
+  );
+  if (newlyAddedPackages.length) console.log(`  + plugins: ${newlyAddedPackages.join(', ')}`);
+  if (newlyRemovedPackages.length) console.log(`  - plugins: ${newlyRemovedPackages.join(', ')}`);
+  if (prunedFiles.length) console.log(`  - files: ${prunedFiles.join(', ')}`);
+  console.log('Review git status and diffs before pushing.');
 }
 
 function install() {
-  const { pi, settings: config } = json(manifest);
+  const { pi, settings: config, removed } = json(manifest);
+  for (const source of config.packages) {
+    const name = pkgName(source);
+    if (!name || !source.includes('@')) throw Error(`Invalid pinned package in kit.json: ${source}`);
+    version(source.slice(source.lastIndexOf('@') + 1));
+  }
+
+  const prevState = existsSync(stateFile) ? json(stateFile) : {};
   const local = existsSync(settings) ? json(settings) : {};
   const managed = new Set(config.packages.map(pkgName));
-  const extra = (local.packages ?? []).filter(p => !managed.has(pkgName(p.source ?? p)));
+
+  const retiredPackages = new Set();
+  for (const spec of [...(prevState.packages ?? []), ...(removed?.packages ?? [])]) {
+    const name = pkgName(spec);
+    if (!name) throw Error(`Invalid retired package spec: ${spec}`);
+    if (!managed.has(name)) retiredPackages.add(name);
+  }
+
+  const localPackageNames = new Set((local.packages ?? []).map(p => pkgName(p?.source ?? p)).filter(Boolean));
+  const npmDeps = installedNpmDeps();
+  const packagesToRemove = [...retiredPackages].filter(name => localPackageNames.has(name) || npmDeps.has(name)).sort();
+
+  const extra = (local.packages ?? []).filter(p => {
+    const name = pkgName(p?.source ?? p);
+    return !managed.has(name) && !retiredPackages.has(name);
+  });
   const merged = { ...local, ...config, compaction: { ...local.compaction, ...config.compaction }, packages: [...config.packages, ...extra] };
+
+  const currentFileSet = new Set();
   const changes = [];
   function plan(rel, data, mode) {
     const path = join(home, rel);
-    for (let p = path; p !== home; p = dirname(p)) {
-      if (stat(p)?.isSymbolicLink()) throw Error(`Refusing to overwrite through a link: ${p}`);
-    }
+    assertNoSymlink(path);
     const old = existsSync(path) ? readFileSync(path) : undefined;
     if (!old?.equals(data)) changes.push({ rel, path, data, old, mode });
   }
@@ -83,10 +192,26 @@ function install() {
     const dir = join(repo, 'resources', key);
     for (const file of files(dir)) {
       const path = join(dir, file);
-      plan(join(root, file), readFileSync(path), stat(path).mode & 0o777);
+      const rel = normalize(join(root, file));
+      currentFileSet.add(rel);
+      plan(rel, readFileSync(path), stat(path).mode & 0o777);
     }
   }
   plan('.pi/agent/settings.json', format(merged), 0o600);
+
+  const filesToRemove = [];
+  const retiredFiles = new Set([...(prevState.files ?? []), ...(removed?.files ?? [])]);
+  for (const rel of [...retiredFiles].sort()) {
+    if (currentFileSet.has(rel)) continue;
+    const root = managedRootFor(rel);
+    if (!root) throw Error(`Refusing to remove unmanaged path: ${rel}`);
+    const path = join(home, rel);
+    assertNoSymlink(path);
+    if (stat(path)?.isFile()) {
+      filesToRemove.push({ rel, path, old: readFileSync(path), rootDir: join(home, root) });
+    }
+  }
+
   try {
     const current = piVersion();
     if (current !== pi) console.warn(`Keeping existing Pi ${current}; snapshot used ${pi}.`);
@@ -95,22 +220,70 @@ function install() {
     run('npm', ['install', '--global', `@earendil-works/pi-coding-agent@${version(pi)}`]);
     piVersion();
   }
+
+  const backupEntries = [];
+  for (const c of changes) if (c.old) backupEntries.push({ rel: c.rel, old: c.old });
+  for (const f of filesToRemove) backupEntries.push({ rel: f.rel, old: f.old });
+  if (packagesToRemove.length && existsSync(settings) && !backupEntries.some(e => e.rel === '.pi/agent/settings.json')) {
+    backupEntries.push({ rel: '.pi/agent/settings.json', old: readFileSync(settings) });
+  }
+
   const backup = join(home, '.agent-kit-backups', new Date().toISOString().replaceAll(':', '-'));
-  if (changes.some(c => c.old)) console.log(`Backing up changed files to ${backup}`);
-  for (const c of changes) if (c.old) write(join(backup, c.rel), c.old, 0o600);
+  if (backupEntries.length) {
+    console.log(`Backing up changed/removed files to ${backup}`);
+    for (const entry of backupEntries) write(join(backup, entry.rel), entry.old, 0o600);
+  }
+
+  for (const name of packagesToRemove) {
+    if (localPackageNames.has(name)) run('pi', ['remove', `npm:${name}`, '--no-approve']);
+    else if (npmDeps.has(name)) run('npm', ['uninstall', name, '--prefix', npmDir]);
+  }
+
   for (const c of changes) write(c.path, c.data, c.mode);
+  for (const f of filesToRemove) {
+    unlinkSync(f.path);
+    removeEmptyDirs(dirname(f.path), f.rootDir);
+  }
+
   const missing = config.packages.filter(source => {
     try { return !source.endsWith('@' + pluginVersion(pkgName(source))); } catch { return true; }
   });
   // Pi skips pinned sources during update, even when not yet installed.
   for (const source of missing) run('pi', ['install', source, '--no-approve']);
+
   for (const source of config.packages) {
     if (!source.endsWith('@' + pluginVersion(pkgName(source)))) throw Error(`Check package: ${source}`);
   }
-  console.log(`Ready: ${changes.length} files changed; ${config.packages.length} plugins verified. Start pi and use /login if needed.`);
+  const finalSettingsPackages = new Set(((existsSync(settings) ? json(settings).packages : []) ?? []).map(p => pkgName(p?.source ?? p)).filter(Boolean));
+  const finalNpmDeps = installedNpmDeps();
+  for (const name of packagesToRemove) {
+    if (finalSettingsPackages.has(name) || finalNpmDeps.has(name)) throw Error(`Failed to remove package: npm:${name}`);
+  }
+
+  write(stateFile, format({
+    files: [...currentFileSet].sort(),
+    packages: [...managed].sort().map(name => `npm:${name}`),
+  }), 0o600);
+
+  console.log(
+    `Ready: ${changes.length} files changed, ${filesToRemove.length} files removed; ` +
+    `${missing.length} plugins installed/updated, ${packagesToRemove.length} removed, ${config.packages.length} verified. ` +
+    'Start pi and use /login if needed.'
+  );
+}
+
+function update(args) {
+  if (!args.includes('--no-pull')) {
+    run('git', ['-C', repo, 'pull', '--ff-only'], repo);
+  }
+  // Spawn a fresh process so any git-pulled updates to kit.mjs take effect immediately.
+  run(process.execPath, [join(repo, 'kit.mjs'), 'install']);
 }
 
 if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
-if (process.argv[2] === 'capture') capture();
-else if (process.argv[2] === 'install') install();
-else throw Error('Usage: node kit.mjs install|capture');
+const cmd = process.argv[2];
+const args = process.argv.slice(3);
+if (cmd === 'capture') capture();
+else if (cmd === 'install') install();
+else if (cmd === 'update') update(args);
+else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture');

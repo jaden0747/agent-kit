@@ -25,6 +25,7 @@ type State = {
   compacting?: boolean;
   autoOff: boolean;
   totals: Totals;
+  tokenPulse?: { input?: number; output?: number };
 };
 
 const surface = rgbColor(24, 24, 24);
@@ -33,6 +34,64 @@ const mint = rgbColor(113, 220, 181);
 const cyan = rgbColor(126, 214, 235);
 const amber = rgbColor(255, 200, 117);
 const coral = rgbColor(255, 119, 106);
+const white = rgbColor(255, 255, 255);
+
+const TOKEN_ANIM_MS = 650;
+
+export class TokenCounter {
+  private initialized = false;
+  private from = 0;
+  private to = 0;
+  private rollAt = -Infinity;
+  private pulseAt = -Infinity;
+
+  sync(target: number, now: number): boolean {
+    const cleanTarget = Math.max(0, Math.round(target));
+    if (!this.initialized) {
+      this.initialized = true;
+      this.from = this.to = cleanTarget;
+      this.rollAt = this.pulseAt = -Infinity;
+      return false;
+    }
+    if (cleanTarget === this.to) return false;
+    const current = this.value(now);
+    // Start slightly above zero on the first tokens so the counter appears and counts up smoothly.
+    this.from = current === 0 && cleanTarget > 0 ? Math.max(1, Math.round(cleanTarget * 0.15)) : current;
+    this.to = cleanTarget;
+    this.rollAt = now;
+    // Let an in-progress shimmer sweep finish instead of pinning it to the first character during streaming.
+    if (!Number.isFinite(this.pulseAt) || now - this.pulseAt >= TOKEN_ANIM_MS) this.pulseAt = now;
+    return true;
+  }
+
+  value(now: number): number {
+    if (!Number.isFinite(this.rollAt)) return this.to;
+    const t = (now - this.rollAt) / TOKEN_ANIM_MS;
+    if (t >= 1) {
+      this.from = this.to;
+      this.rollAt = -Infinity;
+      return this.to;
+    }
+    const eased = 1 - (1 - Math.max(0, t)) ** 3;
+    return Math.round(this.from + (this.to - this.from) * eased);
+  }
+
+  pulse(now: number): number | undefined {
+    if (!Number.isFinite(this.pulseAt)) return undefined;
+    const t = (now - this.pulseAt) / TOKEN_ANIM_MS;
+    if (t >= 1) {
+      this.pulseAt = -Infinity;
+      return undefined;
+    }
+    return Math.max(0, t);
+  }
+
+  active(now: number): boolean {
+    const rolling = Number.isFinite(this.rollAt) && now - this.rollAt < TOKEN_ANIM_MS;
+    const pulsing = Number.isFinite(this.pulseAt) && now - this.pulseAt < TOKEN_ANIM_MS;
+    return rolling || pulsing;
+  }
+}
 
 function clean(value: string) {
   return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
@@ -167,15 +226,31 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   if (visibleWidth(identity) + visibleWidth(detail) <= identityRoom) identity += accent(detail);
 
   // Context and model come first. Add complete statistics, never clipped numbers.
+  function tokenStat(arrow: string, value: number, pulse: number | undefined, accentColor: Color) {
+    const text = `${arrow} ${compact(value)}`;
+    if (pulse === undefined || pulse >= 1) return paint(text, muted);
+    const p = Math.max(0, Math.min(1, pulse));
+    const fade = (1 - p) ** 1.6;
+    const center = p * (text.length + 3) - 1.5;
+    const base = mixColors(muted, accentColor, fade, "srgb");
+    return Array.from(text, (char, i) => {
+      const gleam = Math.exp(-((i - center) ** 2) / 2.2) * (1 - p * 0.65);
+      const fg = mixColors(base, white, Math.min(1, gleam * 0.85 + (i === 0 ? fade * 0.35 : 0)), "srgb");
+      return paint(char, fg);
+    }).join("");
+  }
   const stats: string[] = [];
-  const io = [totals.input && `↑ ${compact(totals.input)}`, totals.output && `↓ ${compact(totals.output)}`].filter(Boolean).join("  ");
-  if (io) stats.push(io);
+  const ioParts = [
+    totals.input > 0 && tokenStat("↑", totals.input, state.tokenPulse?.input, cyan),
+    totals.output > 0 && tokenStat("↓", totals.output, state.tokenPulse?.output, mint),
+  ].filter(Boolean) as string[];
+  if (ioParts.length) stats.push(ioParts.join(space(2)));
   const hit = Math.round(totals.latestCacheHit ?? 0);
-  if (hit > 0) stats.push(`⚡ ${hit}%`);
-  if (totals.cost > 0) stats.push(totals.cost < 0.01 ? "<$0.01" : `$${totals.cost.toFixed(2)}`);
+  if (hit > 0) stats.push(paint(`⚡ ${hit}%`, muted));
+  if (totals.cost > 0) stats.push(paint(totals.cost < 0.01 ? "<$0.01" : `$${totals.cost.toFixed(2)}`, muted));
   const free = width < 60 ? 0 : room - visibleWidth(identity) - visibleWidth(meter) - (meter ? 4 : 2);
-  while (stats.length && visibleWidth(stats.join("  ")) > free) stats.pop();
-  const usage = paint(stats.join("  "), muted);
+  while (stats.length && visibleWidth(stats.join(space(2))) > free) stats.pop();
+  const usage = stats.join(space(2));
   const strength = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].indexOf(state.thinking);
   const remaining = free - visibleWidth(usage);
   if (strength >= 0 && remaining >= 7 && visibleWidth(identity) >= visibleWidth(name + detail)) {
