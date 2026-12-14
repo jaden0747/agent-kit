@@ -17,7 +17,8 @@
       "npm:pi-context-usage@2.1.1",
       "npm:pi-subagents@0.90.0",
       "npm:pi-cachepoint@0.1.1",
-      "npm:pi-antigravity-acp-provider@0.1.26"
+      "npm:pi-antigravity-acp-provider@0.1.26",
+      "npm:pi-web-access@0.48.0"
     ]
   }
 }
