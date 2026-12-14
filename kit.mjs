@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
@@ -70,7 +70,9 @@ function removeEmptyDirs(dir, stopAt) {
   }
 }
 
-function* files(dir, prefix = '') {
+const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|ya?ml)$/i.test(name);
+
+export function* files(dir, prefix = '') {
   if (!stat(dir)) return;
   if (!stat(dir).isDirectory()) throw Error(`Not a real directory: ${dir}`);
   for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -78,7 +80,7 @@ function* files(dir, prefix = '') {
     const path = join(dir, item.name);
     const rel = join(prefix, item.name);
     if (item.isDirectory()) yield* files(path, rel);
-    else if (item.isFile() && /\.(?:[cm]?[jt]s|json|md|sh|py|txt|ya?ml)$/i.test(item.name)) yield rel;
+    else if (item.isFile() && isSupportedFile(item.name)) yield rel;
     else throw Error(`Review unsupported file or symlink: ${path}`);
   }
 }
@@ -300,13 +302,16 @@ function update(args) {
   run(process.execPath, [join(repo, 'kit.mjs'), 'install']);
 }
 
-if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
-const cmd = process.argv[2];
-const args = process.argv.slice(3);
-if (cmd === 'capture') capture();
-else if (cmd === 'install') install();
-else if (cmd === 'update') update(args);
-else if (cmd === 'doctor') {
-  const { doctor } = await import('./doctor.mjs');
-  await doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion });
-} else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture|doctor [--keys]');
+const isMain = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
+if (isMain) {
+  if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
+  const cmd = process.argv[2];
+  const args = process.argv.slice(3);
+  if (cmd === 'capture') capture();
+  else if (cmd === 'install') install();
+  else if (cmd === 'update') update(args);
+  else if (cmd === 'doctor') {
+    const { doctor } = await import('./doctor.mjs');
+    await doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion });
+  } else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture|doctor [--keys]');
+}
