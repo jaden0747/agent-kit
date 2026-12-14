@@ -108,6 +108,8 @@ The kit disables Codex image generation. Install and update merge only `imageGen
 
 Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-search.json` and `~/.pi/agent/extensions/subagent/config.json`, preserving explicit choices. Restart Pi and start a fresh session. Only `web_enable` and `subagents_enable` load initially, even on models that normally load both full tool sets. First use can cost a prompt-cache miss. Set `"toolActivation": "auto"` in either file to restore model-dependent behavior.
 
+`resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.
+
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
 Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
