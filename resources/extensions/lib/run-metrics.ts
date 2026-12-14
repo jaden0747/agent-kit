@@ -6,6 +6,8 @@ export class RunMetrics {
   private readonly start = performance.now();
   private end?: number;
   private requestStart?: number;
+  private sentAt?: number;
+  firstTokenMs?: number;
   private modelMs = 0;
   private tokens = 0;
   private chars = 0;
@@ -15,13 +17,24 @@ export class RunMetrics {
 
   beginRequest() {
     this.requestStart = performance.now();
+    this.sentAt = this.requestStart;
+    this.firstTokenMs = undefined;
     this.chars = 0;
     this.buckets.length = 0;
     this.lastBucket = -1;
   }
 
+  providerRequest() {
+    if (this.requestStart !== undefined && this.firstTokenMs === undefined) this.sentAt = performance.now();
+  }
+
+  elapsedMs() {
+    return (this.end ?? performance.now()) - this.start;
+  }
+
   update(chunk: AssistantMessageEvent) {
-    if (!("delta" in chunk) || this.requestStart === undefined) return;
+    if (!("delta" in chunk) || !chunk.delta || this.requestStart === undefined) return;
+    this.firstTokenMs ??= performance.now() - (this.sentAt ?? this.requestStart);
     this.chars += chunk.delta.length;
     // Relative output volume in half-second windows, independent of render rate.
     const bucket = Math.floor((performance.now() - this.requestStart) / 500);

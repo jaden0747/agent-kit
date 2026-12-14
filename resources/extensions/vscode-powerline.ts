@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
-import { CONFIG_DIR_NAME, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { completionAlerts } from "./lib/completion.ts";
+import { dashboard } from "./lib/dashboard.ts";
 import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
 import { type Activity, installGlow, toolActivity } from "./lib/prompt-glow.ts";
 import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
+import { cacheSavings, forecast, recentGrowth } from "./lib/session-stats.ts";
 import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
 
 // Pi 1.10 may expose a synthetic model before the first provider login.
@@ -20,11 +23,36 @@ function displayPath(cwd: string) {
   return fromHome ? `~/${fromHome}` : "~";
 }
 
-function collectTotals(ctx: ExtensionContext): Totals {
+function collectTotals(ctx: ExtensionContext) {
   const totals: Totals = { input: 0, output: 0, cost: 0 };
+  let turns = 0, tools = 0, compactions = 0, timedOutput = 0, timedMs = 0;
+  let saved = 0, priced = 0, cached = 0;
+  let reads = 0, promptTokens = 0;
+  const model = selectedModel(ctx);
   const entries = ctx.sessionManager.getEntries();
   for (const entry of entries) {
     let usage;
+    if (entry.type === "compaction") compactions++;
+    if (entry.type === "message" && entry.message.role === "toolResult") tools++;
+    if (entry.type === "message" && entry.message.role === "assistant") {
+      const message = entry.message;
+      const u = message.usage;
+      turns++;
+      if (message.durationMs && u?.output > 0) {
+        timedOutput += u.output;
+        timedMs += message.durationMs;
+      }
+      if (u?.cacheRead > 0 || u?.cacheWrite > 0) {
+        cached++;
+        const price = u.input === 0 ? ctx.modelRegistry?.find?.(message.provider, message.model)?.cost : undefined;
+        const estimate = cacheSavings(u, price);
+        if (estimate !== undefined) { saved += estimate; priced++; }
+      }
+      if (u) {
+        reads += u.cacheRead ?? 0;
+        promptTokens += (u.input ?? 0) + (u.cacheRead ?? 0) + (u.cacheWrite ?? 0);
+      }
+    }
     if (entry.type === "message" && (entry.message.role === "assistant" || entry.message.role === "toolResult")) {
       usage = entry.message.usage;
     } else if (entry.type === "branch_summary" || entry.type === "compaction") {
@@ -49,14 +77,19 @@ function collectTotals(ctx: ExtensionContext): Totals {
       totals.latestCacheHit = 100 * read / ((usage.input ?? 0) + read + write);
     }
   }
-  return totals;
+  return {
+    ...totals, turns, tools, compactions, reads,
+    reuse: cached && promptTokens ? reads / promptTokens * 100 : undefined,
+    savings: priced && priced === cached ? saved : undefined,
+    speed: timedMs ? timedOutput * 1000 / timedMs : undefined,
+    growth: recentGrowth(branch, model?.provider, model?.id),
+  };
 }
 
-function compactionEnabled(cwd: string, projectTrusted: boolean): boolean {
-  const readSetting = (path: string): boolean | undefined => {
+function compactionSettings(cwd: string, projectTrusted: boolean) {
+  const readSetting = (path: string) => {
     try {
-      const parsed = JSON.parse(readFileSync(path, "utf8"));
-      return typeof parsed?.compaction?.enabled === "boolean" ? parsed.compaction.enabled : undefined;
+      return JSON.parse(readFileSync(path, "utf8"))?.compaction;
     } catch {
       return undefined;
     }
@@ -64,13 +97,16 @@ function compactionEnabled(cwd: string, projectTrusted: boolean): boolean {
   const configRoot = process.env.PI_CODING_AGENT_DIR || resolve(homedir(), ".pi", "agent");
   const globalValue = readSetting(resolve(configRoot, "settings.json"));
   const projectValue = projectTrusted ? readSetting(resolve(cwd, CONFIG_DIR_NAME, "settings.json")) : undefined;
-  return projectValue ?? globalValue ?? true;
+  const enabled = projectValue?.enabled ?? globalValue?.enabled;
+  const reserve = projectValue?.reserveTokens ?? globalValue?.reserveTokens;
+  return { enabled: enabled !== false, reserveTokens: Number.isInteger(reserve) && reserve >= 0 ? reserve : DEFAULT_COMPACTION_SETTINGS.reserveTokens };
 }
 
 export default function vscodePowerline(pi: ExtensionAPI) {
   let activity: Activity = "READY";
   let glow: ReturnType<typeof installGlow>;
   let metrics: RunMetrics | undefined;
+  let alerts: ReturnType<typeof completionAlerts>;
   let outcome: Outcome | undefined;
   let running = false;
   let waiting = false;
@@ -245,6 +281,22 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     requestRender?.();
   }
 
+  pi.registerCommand?.("dashboard", {
+    description: "Show session usage, timing, quota and context estimates",
+    handler: async (_args, ctx) => {
+      if (ctx.mode !== "tui") return;
+      const stats = collectTotals(ctx);
+      const model = selectedModel(ctx);
+      const settings = compactionSettings(ctx.cwd, ctx.isProjectTrusted());
+      await dashboard(ctx, {
+        model: model && `${model.provider}/${model.id}`, stats, diff, auto: settings.enabled,
+        turnsLeft: model && !compacting ? forecast(stats.growth, ctx.getContextUsage(), settings) : undefined,
+        firstTokenMs: metrics?.firstTokenMs,
+        quotas: model?.provider === quotaProvider ? quotas : [],
+      });
+    },
+  });
+
   function enableGlow(ctx: ExtensionContext) {
     if (ctx.mode !== "tui" || glow || !selectedModel(ctx)) return;
     glow = installGlow(ctx);
@@ -254,6 +306,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     clearQuota();
+    alerts?.dispose();
+    alerts = completionAlerts();
     // Keep Pi's native editor and submit handler untouched during initial login.
     enableGlow(ctx);
     subscriptions.push(
@@ -282,12 +336,12 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       const inputCounter = new TokenCounter();
       const outputCounter = new TokenCounter();
       let leaf: string | null | undefined;
-      let totals: Totals | undefined;
+      let totals: ReturnType<typeof collectTotals> | undefined;
       let context: ReturnType<ExtensionContext["getContextUsage"]>;
       let contextModel: ExtensionContext["model"];
       let contextCheckedAt = -Infinity;
       let settingsCheckedAt = -Infinity;
-      let autoOff = false;
+      let compaction = { enabled: true, reserveTokens: DEFAULT_COMPACTION_SETTINGS.reserveTokens };
       requestRender = () => tui.requestRender();
       unsubscribeBranch = footerData.onBranchChange(() => {
         void refreshDirty();
@@ -335,7 +389,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             stopTokenTimer();
           }
           if (now - settingsCheckedAt >= 2000) {
-            autoOff = !compactionEnabled(ctx.cwd, ctx.isProjectTrusted());
+            compaction = compactionSettings(ctx.cwd, ctx.isProjectTrusted());
             settingsCheckedAt = now;
           }
           const extensionStatuses = footerData.getExtensionStatuses();
@@ -361,7 +415,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             diff, tools: activeTools.size, agents: subagents.size, sparkline: metrics?.sparkline(),
             model: model?.id, provider: model?.provider, thinking: model ? ctx.thinkingLevel ?? "off" : "off",
             tokens: context?.tokens, maximum: context?.contextWindow ?? model?.contextWindow,
-            percent: context?.percent, compacting: !!compacting, autoOff,
+            percent: context?.percent, compacting: !!compacting, autoOff: !compaction.enabled,
+            turnsLeft: compacting ? undefined : forecast(totals.growth, context, compaction),
+            firstTokenMs: metrics?.firstTokenMs, savings: totals.savings,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
             quotas: model?.provider === quotaProvider ? quotas : undefined,
             tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
@@ -396,6 +452,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.on("before_provider_request", (_event, ctx) => {
+    if (running && !compacting) metrics?.providerRequest();
     idle.onProviderRequest(ctx.model?.provider, !!compacting);
   });
 
@@ -518,8 +575,13 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     syncIdleTimer();
     updateActivity();
     requestRender?.();
-    if (!event.aborted && !failed && !waiting && !compacting && !subagents.size) glow?.("COMPLETE");
+    const completed = !event.aborted && !failed && !waiting && !compacting && !subagents.size;
+    const finished = metrics;
+    if (completed) glow?.("COMPLETE");
     await refreshDirty();
+    if (completed && finished && metrics === finished && !running && !compacting && !subagents.size) {
+      alerts?.completed(finished.elapsedMs(), diff);
+    }
   });
 
   pi.on("model_select", (_event, ctx) => {
@@ -541,6 +603,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", async () => {
+    alerts?.dispose();
+    alerts = undefined;
     stopCompaction();
     clearQuota();
     stopTokenTimer();

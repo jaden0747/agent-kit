@@ -49,6 +49,31 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 - The kit observes normal OpenAI Codex HTTP headers or `codex.rate_limits` stream events and Anthropic unified usage headers. No extra API requests. If the transport or provider supplies no usable data, no quota is invented. Snapshots stay in memory only, expire after 30 minutes or at the reported reset, and clear on model change. Activity in other clients may make the last report out of date.
 - **Tool activity:** The editor border shows `Reading settings.json...`, `Editing app.ts...`, `Running tests...` or a parallel count. Only shortened filenames and fixed action labels are shown, never raw commands, full paths or file contents. Unknown tools get a generic label.
 
+## Session dashboard and estimates
+
+Use `/dashboard` for a snapshot. Scroll with ↑/↓ or Page Up/Page Down; close with Esc, Enter or `q`. It also works before login. Session totals cover stored entries across branches. Turns are assistant responses (including tool turns), tools are recorded results, and average speed uses only responses with measured durations and token counts. Git changes are tracked differences against HEAD, not changes attributed to Pi. Session age includes inactive time.
+
+Extra footer hints use spare columns only:
+
+- `↯ 1.2s` measures the latest request to its first nonempty streaming delta, including reasoning or tool-call output. It falls back to turn start if the provider hook is unavailable. Not reconstructed from history.
+- `~18 turns` estimates how many assistant turns remain before Pi's **context threshold**, not Cachepoint's idle deadline. Uses the median of up to six recent token increases on the active branch, requiring at least three. Model changes, compaction and context decreases break the sample. Hidden if automatic compaction is disabled or data is insufficient. Large prompts and tool results can change the forecast quickly.
+- `~$2.84 saved` estimates the difference between normal input pricing and the recorded cost of cache reads **and writes** on assistant responses. It's a price comparison, not a subscription refund or confirmed bill. Missing pricing suppresses the estimate; a net cache premium is shown only in the dashboard. Dashboard cache reuse is weighted across session prompt tokens; the footer percentage is for the last response.
+
+### Optional background completion notifications
+
+Off by default. Set a minimum run duration in seconds **before starting Pi**. For example, to notify only after a minute:
+
+```sh
+PI_KIT_NOTIFY_AFTER=60 pi
+```
+
+```powershell
+$env:PI_KIT_NOTIFY_AFTER = '60'
+pi.cmd
+```
+
+Unset the variable or set it to `0` to disable. Only successful, settled tasks without active subagents qualify, and only when Pi observes a terminal focus-out report. Use fullscreen mode with a terminal that reports focus; unsupported or unknown focus stays quiet. Notifications contain elapsed time and optional tracked Git totals only. Delivery is best effort via macOS `osascript`, Linux `notify-send`, or Windows PowerShell toasts (also WSL). OS notification permissions and availability of the helper apply.
+
 ## Update a machine that already has this clone
 
 ```sh

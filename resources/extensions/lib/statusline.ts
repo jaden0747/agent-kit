@@ -1,6 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Color, mixColors, rgbColor, sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { quotaLabel, type Quota } from "./quota.ts";
+import { dollars, latency } from "./session-stats.ts";
 import { auroraStops, compressionPhase } from "./prompt-glow.ts";
 
 export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
@@ -36,6 +37,9 @@ type State = {
   autoOff: boolean;
   totals: Totals;
   quotas?: Quota[];
+  turnsLeft?: number;
+  firstTokenMs?: number;
+  savings?: number;
   tokenPulse?: { input?: number; output?: number };
   tokenEstimated?: { input?: boolean; output?: boolean };
 };
@@ -218,6 +222,10 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
       available -= sparkWidth;
     }
   }
+  if (state.firstTokenMs != null && right && (!outcome || outcome === "Done")) {
+    const delay = `↯ ${latency(state.firstTokenMs)}`;
+    if (visibleWidth(delay) + 2 <= available) right += space(2) + paint(delay, muted);
+  }
   if (badge) right += (right ? space(2) : "") + badge;
 
   if (!state.model) {
@@ -301,7 +309,7 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
     const pct = hit < 1 ? "<1" : hit > 99 && hit < 100 ? ">99" : Math.round(hit);
     stats.push(paint(`⚡ ${pct}%`, hit >= 80 ? mint : muted));
   }
-  if (totals.cost > 0) stats.push(paint(totals.cost < 0.01 ? "<$0.01" : `$${totals.cost.toFixed(2)}`, muted));
+  if (totals.cost > 0) stats.push(paint(dollars(totals.cost), muted));
   const free = width < 60 ? 0 : room - visibleWidth(identity) - visibleWidth(meter) - (meter ? 4 : 2);
   while (stats.length && visibleWidth(stats.join(space(2))) > free) stats.pop();
   const usage = stats.join(space(2));
@@ -330,5 +338,20 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
       }
     }
   }
-  return [row(left, right), row(identity, meter, usage, quota)];
+  // Never displace existing usage or quota fields just to show an estimate.
+  const parts = [identity, meter, usage, quota].filter(Boolean);
+  let spare = room - visibleWidth(parts.join("  "));
+  if (state.turnsLeft && meter && width >= 60) {
+    const turns = ` · ~${state.turnsLeft} turn${state.turnsLeft === 1 ? "" : "s"}`;
+    if (visibleWidth(turns) <= spare) {
+      meter += paint(turns, state.turnsLeft <= 3 ? amber : muted);
+      spare -= visibleWidth(turns);
+    }
+  }
+  let statsLine = usage;
+  if (state.savings != null && state.savings >= 0.01 && usage) {
+    const saved = `  ~${dollars(state.savings)} saved`;
+    if (visibleWidth(saved) <= spare) statsLine += paint(saved, mint);
+  }
+  return [row(left, right), row(identity, meter, statsLine, quota)];
 }
