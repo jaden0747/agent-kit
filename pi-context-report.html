@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pi startup context · Optimization report</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f5f5ef; color: #182f31; font: 16px/1.5 system-ui, sans-serif }
+  main { max-width: 930px; margin: auto; padding: clamp(18px,5vw,54px) 20px }
+  header, footer, .row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap }
+  header, .label, small { font: bold 12px/1.6 ui-monospace, monospace; text-transform: uppercase; letter-spacing: .09em }
+  header { border-bottom: 1px solid #bfcac4; padding-bottom: 12px }
+  h1 { font-size: clamp(32px,6vw,54px); letter-spacing: -.05em; line-height: 1.1; margin: 30px 0 22px }
+  h2 { font-size: 23px; letter-spacing: -.03em; margin: 28px 0 12px }
+  p { margin: 4px 0 }
+  figure { margin: 0; border-radius: 18px; background: #12383a; color: white; padding: clamp(20px,4vw,36px); print-color-adjust: exact }
+  .chart { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; align-items: center }
+  .metric { display: block; color: #a5efbb; font-size: clamp(60px,9vw,86px); letter-spacing: -.06em; line-height: 1.15 }
+  .track { background: #315355; border-radius: 4px; margin: 6px 0 16px; overflow: hidden }
+  .bar { height: 16px; background: #b6cbd0 }
+  .after { background: #a5efbb; width: 28.65% }
+  figcaption { border-top: 1px solid #507072; padding-top: 14px; margin-top: 20px; color: #daebeb; font-size: 14px }
+  .stats { display: grid; grid-template-columns: repeat(3,1fr); gap: 10px; margin-top: 12px }
+  .stats div { background: white; padding: 16px; border: 1px solid #d6dfd8; border-radius: 12px }
+  .stats b { display: block; font-size: 22px; font-variant-numeric: tabular-nums }
+  .label, small, a { color: #12634f }
+  ol { padding: 0; list-style: none; counter-reset: change }
+  li { counter-increment: change; display: grid; grid-template-columns: 32px 1fr auto; gap: 10px; padding: 14px 0; border-top: 1px solid #ccd6cf }
+  li::before { content: "0" counter(change); font: bold 15px/1.6 monospace; color: #12634f }
+  li p, footer, aside { color: #43595a; font-size: 14px }
+  small { white-space: nowrap }
+  aside { padding: 15px 18px; background: #e6ede6; border-radius: 10px }
+  footer { margin-top: 20px }
+  code { overflow-wrap: anywhere }
+  @media(max-width:620px) {
+    .chart, .stats { grid-template-columns: 1fr }
+    .stats div { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px }
+    .stats b { font-size: 18px }
+    li { grid-template-columns: 24px 1fr }
+    small { grid-column: 2 }
+  }
+  @media print {
+    main { padding: 0 }
+    h1 { font-size: 32px; margin: 14px 0 }
+    figure { padding: 18px }
+    li { padding: 7px 0; break-inside: avoid }
+    h2 { margin: 14px 0 0 }
+  }
+</style>
+<main>
+  <header><span>Agent Kit / Performance report</span><span>Pi 1.10.0 · GPT-6.3 Astra</span></header>
+  <h1>Pi startup context</h1>
+  <figure>
+    <div class="chart">
+      <div><strong class="metric">71.4%</strong>fewer first-request input tokens</div>
+      <div>
+        <div class="row"><span>Before</span><b>6,434 tokens</b></div>
+        <div class="track"><div class="bar"></div></div>
+        <div class="row"><span>After</span><b>1,843 tokens</b></div>
+        <div class="track"><div class="bar after"></div></div>
+      </div>
+    </div>
+    <figcaption>Both requests used the same model with zero cached input. The second prompt was shorter (“Reply only OK.”), so the measured difference includes a small change in user text.</figcaption>
+  </figure>
+  <div class="stats">
+    <div><span class="label">Token difference</span><b>4,591 fewer</b></div>
+    <div><span class="label">Startup tools</span><b>9 → 6</b></div>
+    <div><span class="label">272K window used</span><b>2.37% → 0.68%</b></div>
+  </div>
+  <h2>What changed</h2>
+  <ol>
+    <li><div><b>Made skills manual</b><p>Pi no longer lists every skill in the prompt. Run an installed skill with <code>/skill:name</code>.</p></div><small>Kit</small></li>
+    <li><div><b>Removed the todo plugin</b><p>Pi no longer loads the task tracker’s tool definition or mandatory tracking rules.</p></div><small>Kit</small></li>
+    <li><div><b>Removed the question plugin</b><p>Pi can still ask clarifying questions in chat, without loading a questionnaire tool.</p></div><small>Kit</small></li>
+    <li><div><b>Made Ponytail opt-in</b><p>Run <code>/skill:ponytail</code> when needed. The plugin and its always-on instructions stay disabled.</p></div><small>Kit</small></li>
+    <li><div><b>Disabled image generation</b><p>Kit installs and updates set <code>imageGeneration</code> to <code>false</code> while preserving other Codex preferences.</p></div><small>Kit</small></li>
+  </ol>
+  <aside>
+    <p><b>Still available:</b> code editing, terminal commands, Codex integration, web access, subagents and UI extensions.</p>
+    <p><b>Check your setup:</b> Start a fresh Pi session, send a short message, then run <code>/context details</code>. Existing chats retain their history.</p>
+  </aside>
+  <footer><span>Verified with a fresh request</span>
+    <a href="https://github.com/jaden0747/agent-kit">Agent Kit repository ↗</a>
+  </footer>
+</main>
+</html>

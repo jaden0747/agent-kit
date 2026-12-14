@@ -1,5 +1,6 @@
 {
   "pi": "1.10.0",
+  "imageGeneration": false,
   "settings": {
     "theme": "vscode-dark-modern",
     "defaultProvider": "openai-codex",

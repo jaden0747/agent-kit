@@ -100,6 +100,10 @@ Review new files for secrets and machine-specific paths **before** publishing. T
 git commit -m 'Refresh Pi setup' && git push
 ```
 
+Run `/skill:ponytail` to activate the [standalone Ponytail skill](https://github.com/DietrichGebert/ponytail/blob/main/skills/ponytail/SKILL.md). It defaults to `full`; use `/skill:ponytail lite` or `/skill:ponytail ultra` to change levels. The plugin and automatic startup instructions stay disabled.
+
+The kit disables Codex image generation. Install and update merge only `imageGeneration` into `~/.pi/agent/openai-codex-compat.json`. Capture reads just that boolean and keeps the previous kit value if absent. Project or environment overrides can still take precedence.
+
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
 Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.

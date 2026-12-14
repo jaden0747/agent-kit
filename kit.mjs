@@ -9,6 +9,7 @@ const agent = join(home, '.pi/agent');
 const npmDir = join(agent, 'npm');
 const npmPackageJson = join(npmDir, 'package.json');
 const settings = join(agent, 'settings.json');
+const codexRel = '.pi/agent/openai-codex-compat.json';
 const stateFile = join(home, '.agent-kit-state.json');
 const manifest = join(repo, 'kit.json');
 const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
@@ -98,8 +99,18 @@ function write(path, data, mode) {
   renameSync(tmp, path);
 }
 
+function codexSettings() {
+  const path = join(home, codexRel);
+  assertNoSymlink(path);
+  const config = existsSync(path) ? json(path) : {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error(`Expected a JSON object: ${path}`);
+  return config;
+}
+
 function capture() {
   const prevManifest = existsSync(manifest) ? json(manifest) : {};
+  const { imageGeneration = prevManifest.imageGeneration } = codexSettings();
+  if (imageGeneration !== undefined && typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration');
   const prevPackages = new Set((prevManifest.settings?.packages ?? []).map(pkgName).filter(Boolean));
   const prevRemovedPackages = new Set((prevManifest.removed?.packages ?? []).map(pkgName).filter(Boolean));
   const prevRemovedFiles = new Set((prevManifest.removed?.files ?? []).filter(rel => managedRootFor(rel)));
@@ -164,6 +175,7 @@ function capture() {
   if (removedPackages.length) removed.packages = removedPackages;
   const snapshot = {
     pi: version(piVersion()),
+    imageGeneration,
     settings: config,
     ...(Object.keys(removed).length ? { removed } : {}),
   };
@@ -180,7 +192,7 @@ function capture() {
 }
 
 function install() {
-  const { pi, settings: config, removed } = json(manifest);
+  const { pi, imageGeneration, settings: config, removed } = json(manifest);
   for (const source of config.packages) {
     const name = pkgName(source);
     if (!name || !source.includes('@')) throw Error(`Invalid pinned package in kit.json: ${source}`);
@@ -226,6 +238,11 @@ function install() {
     }
   }
   plan('.pi/agent/settings.json', format(merged), 0o600);
+  if (imageGeneration !== undefined) {
+    if (typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration in kit.json');
+    const codex = codexSettings();
+    if (codex.imageGeneration !== imageGeneration) plan(codexRel, format({ ...codex, imageGeneration }), 0o600);
+  }
 
   const filesToRemove = [];
   const retiredFiles = new Set([...(prevState.files ?? []), ...(removed?.files ?? [])]);

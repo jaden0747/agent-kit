@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { files } from '../kit.mjs';
 
@@ -10,6 +11,28 @@ function makeTempDir(t) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('syncs only imageGeneration between kit and local Codex settings', t => {
+  const home = makeTempDir(t);
+  const kit = join(home, 'kit.mjs');
+  const manifest = join(home, 'kit.json');
+  const codex = join(home, '.pi/agent/openai-codex-compat.json');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  const win = process.platform === 'win32';
+  writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
+  const read = path => JSON.parse(readFileSync(path, 'utf8'));
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', imageGeneration: false, settings: { packages: [] } }));
+  run('install');
+  assert.deepEqual(read(codex), { imageGeneration: false });
+  writeFileSync(codex, JSON.stringify({ imageGeneration: true, speed: 'fast' }));
+  run('update', '--no-pull');
+  assert.deepEqual(read(codex), { imageGeneration: false, speed: 'fast' });
+  run('capture');
+  assert.equal(read(manifest).imageGeneration, false);
+  assert.ok(!readFileSync(manifest, 'utf8').includes('fast'));
+});
 
 test('collects supported resource extensions and pre-commit hooks while skipping dotfiles and node_modules', t => {
   const root = makeTempDir(t);
