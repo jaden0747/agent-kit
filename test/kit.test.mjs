@@ -12,7 +12,7 @@ function makeTempDir(t) {
   return dir;
 }
 
-test('syncs only imageGeneration between kit and local Codex settings', t => {
+test('syncs imageGeneration and defaults optional tools to dynamic without capturing private settings', t => {
   const home = makeTempDir(t);
   const kit = join(home, 'kit.mjs');
   const manifest = join(home, 'kit.json');
@@ -23,13 +23,28 @@ test('syncs only imageGeneration between kit and local Codex settings', t => {
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
   const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
   const read = path => JSON.parse(readFileSync(path, 'utf8'));
-  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', imageGeneration: false, settings: { packages: [] } }));
+  const agent = join(home, '.pi/agent');
+  const web = join(agent, 'web-search.json');
+  const sub = join(agent, 'extensions/subagent/config.json');
+  const packages = ['pi-web-access', 'pi-subagents'].map(name => {
+    const dir = join(agent, 'npm/node_modules', name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'package.json'), '{"version":"1.0.0"}');
+    return `npm:${name}@1.0.0`;
+  });
+  writeFileSync(web, '{"localOnly":true}');
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', imageGeneration: false, settings: { packages } }));
   run('install');
+  assert.deepEqual(read(web), { localOnly: true, toolActivation: 'dynamic' });
+  assert.deepEqual(read(sub), { toolActivation: 'dynamic' });
+  writeFileSync(sub, '{"toolActivation":"auto","localOnly":true}');
   assert.deepEqual(read(codex), { imageGeneration: false });
   writeFileSync(codex, JSON.stringify({ imageGeneration: true, speed: 'fast' }));
   run('update', '--no-pull');
+  assert.deepEqual(read(sub), { toolActivation: 'auto', localOnly: true });
   assert.deepEqual(read(codex), { imageGeneration: false, speed: 'fast' });
   run('capture');
+  assert.deepEqual([...files(join(home, 'resources/extensions'))], []);
   assert.equal(read(manifest).imageGeneration, false);
   assert.ok(!readFileSync(manifest, 'utf8').includes('fast'));
 });

@@ -10,6 +10,11 @@ const npmDir = join(agent, 'npm');
 const npmPackageJson = join(npmDir, 'package.json');
 const settings = join(agent, 'settings.json');
 const codexRel = '.pi/agent/openai-codex-compat.json';
+const subagentRel = '.pi/agent/extensions/subagent/config.json';
+const activationConfigs = [
+  ['pi-subagents', subagentRel],
+  ['pi-web-access', '.pi/agent/web-search.json'],
+];
 const stateFile = join(home, '.agent-kit-state.json');
 const manifest = join(repo, 'kit.json');
 const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
@@ -86,6 +91,8 @@ export function* files(dir, root, prefix = '') {
     if (!prefix && isOrcaSkill(root, item.name)) continue;
     const path = join(dir, item.name);
     const rel = join(prefix, item.name);
+    // Package settings may contain private values. Never snapshot them as resources.
+    if (root === roots.extensions && normalize(join(root, rel)) === subagentRel) continue;
     if (item.isDirectory()) yield* files(path, root, rel);
     else if (item.isFile() && isSupportedFile(item.name)) yield rel;
     else throw Error(`Review unsupported file or symlink: ${path}`);
@@ -99,8 +106,8 @@ function write(path, data, mode) {
   renameSync(tmp, path);
 }
 
-function codexSettings() {
-  const path = join(home, codexRel);
+function packageSettings(rel) {
+  const path = join(home, rel);
   assertNoSymlink(path);
   const config = existsSync(path) ? json(path) : {};
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw Error(`Expected a JSON object: ${path}`);
@@ -109,7 +116,7 @@ function codexSettings() {
 
 function capture() {
   const prevManifest = existsSync(manifest) ? json(manifest) : {};
-  const { imageGeneration = prevManifest.imageGeneration } = codexSettings();
+  const { imageGeneration = prevManifest.imageGeneration } = packageSettings(codexRel);
   if (imageGeneration !== undefined && typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration');
   const prevPackages = new Set((prevManifest.settings?.packages ?? []).map(pkgName).filter(Boolean));
   const prevRemovedPackages = new Set((prevManifest.removed?.packages ?? []).map(pkgName).filter(Boolean));
@@ -240,14 +247,21 @@ function install() {
   plan('.pi/agent/settings.json', format(merged), 0o600);
   if (imageGeneration !== undefined) {
     if (typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration in kit.json');
-    const codex = codexSettings();
+    const codex = packageSettings(codexRel);
     if (codex.imageGeneration !== imageGeneration) plan(codexRel, format({ ...codex, imageGeneration }), 0o600);
+  }
+  for (const [name, rel] of activationConfigs) {
+    if (!managed.has(name)) continue;
+    const options = packageSettings(rel);
+    if (!Object.hasOwn(options, 'toolActivation')) {
+      plan(rel, format({ ...options, toolActivation: 'dynamic' }), 0o600);
+    }
   }
 
   const filesToRemove = [];
   const retiredFiles = new Set([...(prevState.files ?? []), ...(removed?.files ?? [])]);
   for (const rel of [...retiredFiles].sort()) {
-    if (currentFileSet.has(rel)) continue;
+    if (currentFileSet.has(rel) || normalize(rel) === subagentRel) continue;
     const root = managedRootFor(rel);
     if (!root) throw Error(`Refusing to remove unmanaged path: ${rel}`);
     // Older installs tracked Orca skills; relinquish ownership without deleting them.
