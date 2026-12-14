@@ -1,14 +1,10 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { compact, type IdleIndicator } from "./statusline.ts";
+import { IdleCompaction, isCachepointProvider } from "./idle-compaction.ts";
 
-const SUPPORTED_PROVIDERS = new Set(["openai", "openai-codex", "anthropic", "kimi-coding"]);
 const MINUTE = 60_000;
 const DEFAULT_MIN_TOKENS = 50_000;
 export type CacheRetentionMode = "short" | "long";
-
-export function isCachepointProvider(provider: string | undefined): boolean {
-  return provider !== undefined && SUPPORTED_PROVIDERS.has(provider);
-}
 
 // Pi restricts getFlag() to the extension that registered the flag.
 function numericFlag(name: string, fallback: number, minimum: number, argv = process.argv) {
@@ -55,6 +51,7 @@ function countdown(ms: number) {
 }
 
 export class CachepointIdleTracker {
+  readonly fallback = new IdleCompaction();
   private requestStartedAt?: number;
   private cacheActivityAt?: number;
   private idleSince?: number;
@@ -71,6 +68,7 @@ export class CachepointIdleTracker {
   }
 
   clear() {
+    this.fallback.cancel();
     this.version++;
     this.requestStartedAt = this.cacheActivityAt = this.idleSince = undefined;
     this.result = undefined;
@@ -104,10 +102,13 @@ export class CachepointIdleTracker {
     this.requestStartedAt = undefined;
   }
 
-  onSettled(ctx: ExtensionContext, ok: boolean, now = Date.now()) {
+  onSettled(ctx: ExtensionContext, ok: boolean, canCompact: () => boolean, keepRecentTokens: number) {
     if (!ok) this.completed = false;
     if (this.cacheActivityAt !== undefined) this.syncRetention(ctx);
-    else if (ok && !this.result) this.idleSince = now;
+    else if (ok && !this.result) {
+      this.idleSince = Date.now();
+      if (this.completed) this.fallback.schedule(ctx, canCompact, keepRecentTokens);
+    }
   }
 
   onCompacted(before: number, after?: number) {
@@ -157,7 +158,12 @@ export class CachepointIdleTracker {
     if (this.result && !options.running && !options.compacting) return this.result;
     if (status && /summariz/i.test(status)) return { text: "✻ Compacting...", tone: "aurora" };
     if (options.compacting || options.running) return undefined;
+    if (this.fallback.tooSmall) return { text: "◇ Too small to compact", shortText: "◇ Too small", tone: "muted" };
     const now = options.now ?? Date.now();
+    if (this.fallback.deadline !== undefined) {
+      const time = countdown(Math.max(0, this.fallback.deadline - now));
+      return { text: ` Compact in ${time}`, shortText: ` ${time}`, tone: "mint" };
+    }
     const elapsed = this.cacheActivityAt == null ? undefined : Math.max(0, now - this.cacheActivityAt);
     const { ttlMs, deadlineMs } = cachepointWindow(options.provider, this.retention);
     const remaining = elapsed == null ? 0 : deadlineMs - elapsed;

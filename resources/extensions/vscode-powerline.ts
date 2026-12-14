@@ -99,7 +99,12 @@ function compactionSettings(cwd: string, projectTrusted: boolean) {
   const projectValue = projectTrusted ? readSetting(resolve(cwd, CONFIG_DIR_NAME, "settings.json")) : undefined;
   const enabled = projectValue?.enabled ?? globalValue?.enabled;
   const reserve = projectValue?.reserveTokens ?? globalValue?.reserveTokens;
-  return { enabled: enabled !== false, reserveTokens: Number.isInteger(reserve) && reserve >= 0 ? reserve : DEFAULT_COMPACTION_SETTINGS.reserveTokens };
+  const keep = projectValue?.keepRecentTokens ?? globalValue?.keepRecentTokens;
+  return {
+    enabled: enabled !== false,
+    reserveTokens: Number.isInteger(reserve) && reserve >= 0 ? reserve : DEFAULT_COMPACTION_SETTINGS.reserveTokens,
+    keepRecentTokens: Number.isInteger(keep) && keep >= 0 ? keep : DEFAULT_COMPACTION_SETTINGS.keepRecentTokens,
+  };
 }
 
 export default function vscodePowerline(pi: ExtensionAPI) {
@@ -196,6 +201,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_before_compact", ({ signal }, ctx) => {
     if (ctx.mode !== "tui" || signal.aborted) return;
+    idle.fallback.cancel();
     stopCompaction();
     stopIdleTimer();
     compacting = signal;
@@ -288,6 +294,16 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       showQuota = !showQuota;
       requestRender?.();
       ctx.ui.notify(`Footer quotas ${showQuota ? "enabled" : "hidden"}`, "info");
+    },
+  });
+
+  pi.registerCommand?.("auto-compact", {
+    description: "Toggle five-minute idle compaction for providers outside Cachepoint (on/off, this session)",
+    async handler(args, ctx) {
+      const enabled = idle.fallback.toggle(args.trim().toLowerCase());
+      if (enabled === undefined) return ctx.ui.notify("Usage: /auto-compact [on|off]", "warning");
+      requestRender?.();
+      ctx.ui.notify(`Five-minute idle fallback ${enabled ? "on for future replies" : "off"} · Cachepoint and Pi thresholds unchanged`, "info");
     },
   });
 
@@ -584,7 +600,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     syncToolLabel();
     if (event.aborted) failed = false;
     outcome = event.aborted ? "Stopped" : failed ? "Error" : "Done";
-    idle.onSettled(ctx, !event.aborted && !failed);
+    const settings = compactionSettings(ctx.cwd, ctx.isProjectTrusted());
+    idle.onSettled(ctx, !event.aborted && !failed, () =>
+      !running && !waiting && !compacting && !subagents.size && settings.enabled, settings.keepRecentTokens);
     syncIdleTimer();
     updateActivity();
     requestRender?.();
