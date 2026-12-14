@@ -330,6 +330,14 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     activeTools.clear();
     activity = "READY";
 
+    // Git status is optional; never hold up first-login input waiting for it.
+    if (!selectedModel(ctx)) void refreshDirty();
+    else return refreshDirty();
+  });
+
+  // Other extensions install their own footers at session_start.
+  pi.on("resources_discover", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
     ctx.ui.setFooter((tui, theme, footerData) => {
       // Avoid copying history and reading settings on every animation frame.
       const path = displayPath(ctx.cwd);
@@ -426,10 +434,6 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         },
       };
     });
-
-    // Git status is optional; never hold up first-login input waiting for it.
-    if (!selectedModel(ctx)) void refreshDirty();
-    else return refreshDirty();
   });
 
   function applyPendingUsage(usage?: { input?: number; output?: number }, exact = false): boolean {
