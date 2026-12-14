@@ -12,9 +12,6 @@
     "hideThinkingBlock": true,
     "showHardwareCursor": true,
     "packages": [
-      "npm:@dietrichgebert/ponytail@5.4.0",
-      "npm:@juicesharp/rpiv-ask-user-question@2.16.0",
-      "npm:@juicesharp/rpiv-todo@2.16.0",
       "npm:pi-context-usage@2.1.1",
       "npm:pi-subagents@0.90.0",
       "npm:pi-cachepoint@0.1.1",
@@ -22,6 +19,13 @@
       "npm:pi-openai-codex-compat@0.0.44",
       "npm:pi-antigravity-acp-provider@0.1.26",
       "npm:pi-web-access@0.48.0"
+    ]
+  },
+  "removed": {
+    "packages": [
+      "npm:@dietrichgebert/ponytail",
+      "npm:@juicesharp/rpiv-ask-user-question",
+      "npm:@juicesharp/rpiv-todo"
     ]
   }
 }
