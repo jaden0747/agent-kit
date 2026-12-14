@@ -7,6 +7,11 @@ import { type Activity, installGlow } from "./lib/prompt-glow.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
 
+// Pi 1.10 may expose a synthetic model before the first provider login.
+function selectedModel(ctx: ExtensionContext) {
+  const model = ctx.model;
+  return model?.provider === "unknown" && model.id === "unknown" && model.api === "unknown" ? undefined : model;
+}
 
 function displayPath(cwd: string) {
   const fromHome = relative(homedir(), cwd).replaceAll("\\", "/");
@@ -196,9 +201,16 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     requestRender?.();
   }
 
-  pi.on("session_start", async (_event, ctx) => {
-    if (ctx.mode !== "tui") return;
+  function enableGlow(ctx: ExtensionContext) {
+    if (ctx.mode !== "tui" || glow || !selectedModel(ctx)) return;
     glow = installGlow(ctx);
+    if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
+  }
+
+  pi.on("session_start", (_event, ctx) => {
+    if (ctx.mode !== "tui") return;
+    // Keep Pi's native editor and submit handler untouched during initial login.
+    enableGlow(ctx);
     subscriptions.push(
       pi.events.on("task:subagent:lifecycle", data => trackRun(data)),
       pi.events.on("subagent:async-started", data => trackRun(data, true)),
@@ -218,8 +230,6 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     }
     activeTools.clear();
     activity = "READY";
-
-    if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
 
     ctx.ui.setFooter((tui, theme, footerData) => {
       // Avoid copying history and reading settings on every animation frame.
@@ -253,10 +263,11 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         render(width: number): string[] {
           const now = performance.now();
           const currentLeaf = ctx.sessionManager.getLeafId();
-          const modelChanged = contextModel !== ctx.model;
+          const model = selectedModel(ctx);
+          const modelChanged = contextModel !== model;
           if (currentLeaf !== leaf || modelChanged || now - contextCheckedAt >= 1000) {
-            context = ctx.getContextUsage();
-            contextModel = ctx.model;
+            context = model ? ctx.getContextUsage() : undefined;
+            contextModel = model;
             contextCheckedAt = now;
           }
           if (!totals || currentLeaf !== leaf || modelChanged) {
@@ -291,19 +302,19 @@ export default function vscodePowerline(pi: ExtensionAPI) {
           return renderStatusline(width, theme, {
             path, branch: footerData.getGitBranch(), dirty, statuses,
             elapsed: metrics?.format(false), performance: metrics?.format(), outcome,
-            idle: idle.indicator({
+            idle: model && idle.indicator({
               installed: cachepointLoaded || !!cachepointStatus,
               running,
               compacting: !!compacting,
-              provider: ctx.model?.provider,
+              provider: model.provider,
               tokens: context?.tokens,
-              maximum: context?.contextWindow ?? ctx.model?.contextWindow,
-              maxOutput: ctx.model?.maxTokens,
+              maximum: context?.contextWindow ?? model.contextWindow,
+              maxOutput: model.maxTokens,
               cachepointStatus,
             }),
             diff, tools: activeTools.size, agents: subagents.size, sparkline: metrics?.sparkline(),
-            model: ctx.model?.id ?? "No model", provider: ctx.model?.provider, thinking: ctx.thinkingLevel ?? "off",
-            tokens: context?.tokens, maximum: context?.contextWindow ?? ctx.model?.contextWindow,
+            model: model?.id, provider: model?.provider, thinking: model ? ctx.thinkingLevel ?? "off" : "off",
+            tokens: context?.tokens, maximum: context?.contextWindow ?? model?.contextWindow,
             percent: context?.percent, compacting: !!compacting, autoOff,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
             tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
@@ -313,7 +324,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       };
     });
 
-    await refreshDirty();
+    // Git status is optional; never hold up first-login input waiting for it.
+    if (!selectedModel(ctx)) void refreshDirty();
+    else return refreshDirty();
   });
 
   function applyPendingUsage(usage?: { input?: number; output?: number }, exact = false): boolean {
@@ -451,7 +464,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     await refreshDirty();
   });
 
-  pi.on("model_select", async () => {
+  pi.on("model_select", (_event, ctx) => {
+    enableGlow(ctx);
     idle.clear();
     stopIdleTimer();
     requestRender?.();

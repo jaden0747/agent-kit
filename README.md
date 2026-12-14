@@ -1,6 +1,6 @@
 # Agent Kit
 
-My private Pi setup for macOS and Linux. Includes the animated prompt and two-row footer, Orca integrations, VS Code Dark Modern theme, shared skills, portable preferences and pinned npm plugins. See `kit.json` for exact versions.
+My private Pi setup for macOS, Linux (including WSL), and native Windows PowerShell (experimental). Includes the animated prompt and two-row footer, Orca integrations, VS Code Dark Modern theme, shared skills, portable preferences and pinned npm plugins. See `kit.json` for exact versions.
 
 ## New machine
 
@@ -11,6 +11,26 @@ gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && node "$HOME/agent-kit/kit
 ```
 
 Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. Some skills are explicitly manual: use `/skill:tdd`, for example. Orca features require the Orca app/CLI and its own permissions; install those separately. Terminal fonts are not installed.
+
+### Native Windows PowerShell
+
+Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. Run these commands in the Windows shell, not in WSL:
+
+```powershell
+gh repo clone jaden0747/agent-kit "$HOME/agent-kit"
+node "$HOME/agent-kit/kit.mjs" install
+```
+
+If the footer says `No model`, run `/login` in Pi and select a provider, then `/model` if needed. Before a model is selected the kit leaves Pi's native editor in place. A normal prompt needs a configured model. If Enter is not working in Pi, exit and sign in from PowerShell instead (example for OpenAI Codex):
+
+```powershell
+pi.cmd auth login openai-codex
+pi.cmd
+```
+
+For a native `pi.exe` install use `pi.exe` instead. To test input independently of extensions and startup downloads, run `pi.cmd --offline --no-extensions --no-session` and try `/login` once startup finishes. If it still fails, retry with `--tui-mode regular`. If only the regular mode works, check your terminal host. A temporary `0.0%/0 (auto) unknown` before the kit loads is Pi's own startup footer.
+
+To update from PowerShell, run `node "$HOME/agent-kit/update.mjs"`.
 
 ## Update a machine that already has this clone
 

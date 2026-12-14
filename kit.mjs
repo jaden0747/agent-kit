@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 const home = homedir();
 const repo = import.meta.dirname;
@@ -14,13 +14,33 @@ const manifest = join(repo, 'kit.json');
 const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
 const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
-const json = path => JSON.parse(readFileSync(path, 'utf8'));
+const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
 const format = obj => Buffer.from(JSON.stringify(obj, null, 2) + '\n');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 const normalize = path => path.replaceAll('\\', '/');
 const pkgName = spec => typeof spec === 'string' && /^npm:((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:@[^/]+)?$/.exec(spec)?.[1];
-const run = (bin, args, cwd = home) => execFileSync(bin, args, { cwd, stdio: 'inherit' });
-const piVersion = () => execFileSync('pi', ['--version'], { cwd: home, encoding: 'utf8' }).trim();
+function exec(bin, args, options) {
+  if (process.platform !== 'win32' || (bin !== 'pi' && bin !== 'npm')) return execFileSync(bin, args, options);
+  // Windows npm and managed Pi installs use .cmd launchers. Look only on PATH,
+  // not in the current directory, and preserve ENOENT for first-time Pi installs.
+  for (const entry of (process.env.PATH ?? '').split(delimiter)) {
+    const dir = entry.replace(/^"(.*)"$/, '$1');
+    if (!isAbsolute(dir)) continue;
+    const exe = join(dir, `${bin}.exe`);
+    if (existsSync(exe)) return execFileSync(exe, args, options);
+    const shim = join(dir, `${bin}.cmd`);
+    if (!existsSync(shim)) continue;
+    // Only fixed flags and validated package specs go into the command line.
+    // Pass the shim path through the environment so spaces and % stay literal.
+    if (args.some(arg => !/^[\w@./:+-]+$/.test(arg))) throw Error(`Invalid ${bin} argument`);
+    return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', `""%AGENT_KIT_SHIM%" ${args.join(' ')}"`], {
+      ...options, windowsVerbatimArguments: true, env: { ...process.env, AGENT_KIT_SHIM: shim },
+    });
+  }
+  throw Object.assign(Error(`${bin} not found on PATH`), { code: 'ENOENT' });
+}
+const run = (bin, args, cwd = home) => exec(bin, args, { cwd, stdio: 'inherit' });
+const piVersion = () => exec('pi', ['--version'], { cwd: home, encoding: 'utf8' }).trim();
 const pluginVersion = name => json(join(npmDir, 'node_modules', name, 'package.json')).version;
 const version = value => {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw Error(`Expected an exact version: ${value}`);
@@ -44,7 +64,7 @@ function assertNoSymlink(path, stopAt = home) {
 
 function removeEmptyDirs(dir, stopAt) {
   const stop = resolve(stopAt);
-  for (let p = resolve(dir); p !== stop && p.startsWith(`${stop}/`); p = dirname(p)) {
+  for (let p = resolve(dir); p !== stop && p.startsWith(`${stop}${sep}`); p = dirname(p)) {
     if (!stat(p)?.isDirectory() || readdirSync(p).length > 0) break;
     rmdirSync(p);
   }
@@ -100,7 +120,7 @@ function capture() {
     for (const file of files(src)) {
       const path = join(src, file);
       const data = readFileSync(path);
-      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(file) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) {
+      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(normalize(file)) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) {
         throw Error(`Review sensitive file: ${path}`);
       }
       const rel = normalize(join(root, file));
@@ -236,7 +256,7 @@ function install() {
 
   for (const name of packagesToRemove) {
     if (localPackageNames.has(name)) run('pi', ['remove', `npm:${name}`, '--no-approve']);
-    else if (npmDeps.has(name)) run('npm', ['uninstall', name, '--prefix', npmDir]);
+    else if (npmDeps.has(name)) run('npm', ['uninstall', name, '--prefix', '.'], npmDir);
   }
 
   for (const c of changes) write(c.path, c.data, c.mode);

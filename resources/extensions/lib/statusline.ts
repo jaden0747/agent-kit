@@ -25,7 +25,7 @@ type State = {
   sparkline?: string;
   outcome?: Outcome;
   idle?: IdleIndicator;
-  model: string;
+  model?: string;
   provider?: string;
   thinking: NonNullable<ExtensionContext["thinkingLevel"]>;
   tokens?: number | null;
@@ -218,6 +218,10 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   }
   if (badge) right += (right ? space(2) : "") + badge;
 
+  if (!state.model) {
+    const hint = room >= 26 ? "No model · /login or /model" : room >= 17 ? "No model · /login" : "/login";
+    return [row(left, right), row(paint(truncateToWidth(hint, room, ""), amber))];
+  }
   const name = modelName(state.model);
   const provider = clean(state.provider ?? "");
   const providerPrefix = provider ? `${truncateToWidth(provider, 24, "…")}/` : "";
