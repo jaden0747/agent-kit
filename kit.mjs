@@ -72,14 +72,20 @@ function removeEmptyDirs(dir, stopAt) {
 
 const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|ya?ml)$/i.test(name);
 
-export function* files(dir, prefix = '') {
+function isOrcaSkill(root, name) {
+  return (root === roots.skills || root === roots.piSkills) &&
+    (name.startsWith('orca-') || name === 'orchestration');
+}
+
+export function* files(dir, root, prefix = '') {
   if (!stat(dir)) return;
   if (!stat(dir).isDirectory()) throw Error(`Not a real directory: ${dir}`);
   for (const item of readdirSync(dir, { withFileTypes: true })) {
     if (item.name.startsWith('.') || item.name === 'node_modules') continue;
+    if (!prefix && isOrcaSkill(root, item.name)) continue;
     const path = join(dir, item.name);
     const rel = join(prefix, item.name);
-    if (item.isDirectory()) yield* files(path, rel);
+    if (item.isDirectory()) yield* files(path, root, rel);
     else if (item.isFile() && isSupportedFile(item.name)) yield rel;
     else throw Error(`Review unsupported file or symlink: ${path}`);
   }
@@ -101,7 +107,7 @@ function capture() {
   const prevFiles = new Map();
   for (const [key, root] of Object.entries(roots)) {
     const dir = join(repo, 'resources', key);
-    for (const file of files(dir)) {
+    for (const file of files(dir, root)) {
       prevFiles.set(normalize(join(root, file)), join(dir, file));
     }
   }
@@ -119,7 +125,7 @@ function capture() {
   let filesUpdated = 0;
   for (const [key, root] of Object.entries(roots)) {
     const src = join(home, root);
-    for (const file of files(src)) {
+    for (const file of files(src, root)) {
       const path = join(src, file);
       const data = readFileSync(path);
       if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(normalize(file)) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) {
@@ -212,7 +218,7 @@ function install() {
   }
   for (const [key, root] of Object.entries(roots)) {
     const dir = join(repo, 'resources', key);
-    for (const file of files(dir)) {
+    for (const file of files(dir, root)) {
       const path = join(dir, file);
       const rel = normalize(join(root, file));
       currentFileSet.add(rel);
@@ -227,6 +233,8 @@ function install() {
     if (currentFileSet.has(rel)) continue;
     const root = managedRootFor(rel);
     if (!root) throw Error(`Refusing to remove unmanaged path: ${rel}`);
+    // Older installs tracked Orca skills; relinquish ownership without deleting them.
+    if (isOrcaSkill(root, normalize(rel).slice(root.length + 1).split('/')[0])) continue;
     const path = join(home, rel);
     assertNoSymlink(path);
     if (stat(path)?.isFile()) {

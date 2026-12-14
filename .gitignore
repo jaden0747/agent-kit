@@ -9,3 +9,7 @@ credentials.json
 secrets.json
 settings.json
 sessions/
+/resources/skills/orca-*
+/resources/skills/orchestration
+/resources/piSkills/orca-*
+/resources/piSkills/orchestration

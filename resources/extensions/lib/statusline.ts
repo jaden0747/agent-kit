@@ -8,10 +8,8 @@ export type Totals = { input: number; output: number; cost: number; latestCacheH
 export type Outcome = "Done" | "Stopped" | "Error";
 export type IdleIndicator = {
   text: string;
-  mediumText?: string;
   shortText?: string;
   tone: "muted" | "mint" | "amber" | "orange" | "aurora";
-  fraction?: number;
 };
 
 type State = {
@@ -37,9 +35,7 @@ type State = {
   autoOff: boolean;
   totals: Totals;
   quotas?: Quota[];
-  turnsLeft?: number;
   firstTokenMs?: number;
-  savings?: number;
   tokenPulse?: { input?: number; output?: number };
   tokenEstimated?: { input?: boolean; output?: boolean };
 };
@@ -163,13 +159,10 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   let badge = "";
   if (idle) {
     const budget = available - Math.min(14, visibleWidth(path)) - 2;
-    const text = [idle.text, idle.mediumText, idle.shortText].find(s => s && visibleWidth(s) <= budget);
+    const text = [idle.text, idle.shortText].find(s => s && visibleWidth(s) <= budget);
     if (text) {
       const colors = { muted, mint, amber, orange: rgbColor(255, 151, 80) };
-      const f = idle.fraction;
-      if (idle.tone === "aurora") badge = shimmer(text);
-      else if (f == null) badge = paint(text, colors[idle.tone]);
-      else badge = paint(text, f > 0.5 ? mixColors(amber, mint, 2 * f - 1, "srgb") : mixColors(coral, amber, 2 * f, "srgb"));
+      badge = idle.tone === "aurora" ? shimmer(text) : paint(text, colors[idle.tone]);
       available -= visibleWidth(badge) + 2;
     }
   }
@@ -338,20 +331,5 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
       }
     }
   }
-  // Never displace existing usage or quota fields just to show an estimate.
-  const parts = [identity, meter, usage, quota].filter(Boolean);
-  let spare = room - visibleWidth(parts.join("  "));
-  if (state.turnsLeft && meter && width >= 60) {
-    const turns = ` · ~${state.turnsLeft} turn${state.turnsLeft === 1 ? "" : "s"}`;
-    if (visibleWidth(turns) <= spare) {
-      meter += paint(turns, state.turnsLeft <= 3 ? amber : muted);
-      spare -= visibleWidth(turns);
-    }
-  }
-  let statsLine = usage;
-  if (state.savings != null && state.savings >= 0.01 && usage) {
-    const saved = `  ~${dollars(state.savings)} saved`;
-    if (visibleWidth(saved) <= spare) statsLine += paint(saved, mint);
-  }
-  return [row(left, right), row(identity, meter, statsLine, quota)];
+  return [row(left, right), row(identity, meter, usage, quota)];
 }

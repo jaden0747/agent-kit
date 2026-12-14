@@ -45,6 +45,8 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 
 ## Live statusline
 
+- `/toggle-quota` hides or shows all provider quota windows in the footer until reload or restart. Quotas remain available in `/dashboard`.
+- The compress icon marks Cachepoint status. Its countdown is for compaction, not cache expiry.
 - **Quota left:** Row 2 can show `Left 5h ▰▰▰▰▱ 82%  7d ▰▰▰▱▱ 61%`. This is remaining allowance, not context usage or cache reuse. Colors change at 25% and 10% left. At 20% or below, `↻` shows time to reset if reported and space permits. Compact layouts drop bars and secondary details first, then hide quotas rather than clipping the existing stats.
 - The kit observes normal OpenAI Codex HTTP headers or `codex.rate_limits` stream events and Anthropic unified usage headers. No extra API requests. If the transport or provider supplies no usable data, no quota is invented. Snapshots stay in memory only, expire after 30 minutes or at the reported reset, and clear on model change. Activity in other clients may make the last report out of date.
 - **Tool activity:** The editor border shows `Reading settings.json...`, `Editing app.ts...`, `Running tests...` or a parallel count. Only shortened filenames and fixed action labels are shown, never raw commands, full paths or file contents. Unknown tools get a generic label.
@@ -53,11 +55,11 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 
 Use `/dashboard` for a snapshot. Scroll with ↑/↓ or Page Up/Page Down; close with Esc, Enter or `q`. It also works before login. Session totals cover stored entries across branches. Turns are assistant responses (including tool turns), tools are recorded results, and average speed uses only responses with measured durations and token counts. Git changes are tracked differences against HEAD, not changes attributed to Pi. Session age includes inactive time.
 
-Extra footer hints use spare columns only:
+The footer shows first-token latency when space permits. The two estimates below are dashboard-only:
 
 - `↯ 1.2s` measures the latest request to its first nonempty streaming delta, including reasoning or tool-call output. It falls back to turn start if the provider hook is unavailable. Not reconstructed from history.
 - `~18 turns` estimates how many assistant turns remain before Pi's **context threshold**, not Cachepoint's idle deadline. Uses the median of up to six recent token increases on the active branch, requiring at least three. Model changes, compaction and context decreases break the sample. Hidden if automatic compaction is disabled or data is insufficient. Large prompts and tool results can change the forecast quickly.
-- `~$2.84 saved` estimates the difference between normal input pricing and the recorded cost of cache reads **and writes** on assistant responses. It's a price comparison, not a subscription refund or confirmed bill. Missing pricing suppresses the estimate; a net cache premium is shown only in the dashboard. Dashboard cache reuse is weighted across session prompt tokens; the footer percentage is for the last response.
+- Cache savings estimates the difference between normal input pricing and the recorded cost of cache reads **and writes** on assistant responses. It's a price comparison, not a subscription refund or confirmed bill. Missing pricing suppresses the estimate. Dashboard cache reuse is weighted across session prompt tokens; the footer percentage is for the last response.
 
 ### Optional background completion notifications
 
@@ -97,6 +99,8 @@ Review new files for secrets and machine-specific paths **before** publishing. T
 ```sh
 git commit -m 'Refresh Pi setup' && git push
 ```
+
+Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
 Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
 

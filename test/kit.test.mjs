@@ -29,6 +29,19 @@ test('collects supported resource extensions and pre-commit hooks while skipping
   ]);
 });
 
+test('skips Orca skills in both skill roots but keeps Orca extensions', t => {
+  const dir = makeTempDir(t);
+  for (const name of ['orca-cli', 'orca-future', 'orchestration', 'tdd']) {
+    mkdirSync(join(dir, name));
+    writeFileSync(join(dir, name, 'SKILL.md'), '');
+  }
+  for (const root of ['.agents/skills', '.pi/agent/skills']) {
+    assert.deepEqual([...files(dir, root)], [join('tdd', 'SKILL.md')]);
+  }
+  writeFileSync(join(dir, 'orca-prefill.ts'), '');
+  assert.ok([...files(dir, '.pi/agent/extensions')].includes('orca-prefill.ts'));
+});
+
 test('rejects unsupported files and symlinks inside resource trees', t => {
   const withBinary = makeTempDir(t);
   writeFileSync(join(withBinary, 'archive.tar'), '');

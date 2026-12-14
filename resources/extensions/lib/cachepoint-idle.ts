@@ -170,7 +170,7 @@ export class CachepointIdleTracker {
     if (!noRoom && (native || (eligible && remaining > 0 && remaining <= MINUTE))) {
       const time = native ?? countdown(remaining);
       const urgent = /^(?:[0-9]|10)s$/.test(time);
-      return { text: `◷ Compact in ${time}`, shortText: `◷ ${time}`, tone: urgent ? "orange" : "amber" };
+      return { text: ` Compact in ${time}`, shortText: ` ${time}`, tone: urgent ? "orange" : "amber" };
     }
     if (!options.installed || !isCachepointProvider(options.provider)) {
       const start = this.idleSince ?? this.cacheActivityAt;
@@ -179,22 +179,12 @@ export class CachepointIdleTracker {
     if (elapsed == null) return { text: "◇ Cachepoint ready", shortText: "◇ Ready", tone: "muted" };
     if (elapsed >= ttlMs) return { text: "◇ Cache may have expired", shortText: "◇ Cache uncertain", tone: "amber" };
 
-    const fraction = (ttlMs - elapsed) / ttlMs;
-    const filled = Math.ceil(8 * fraction);
-    const bar = "█".repeat(filled) + "░".repeat(8 - filled);
-    const window = `~${countdown(ttlMs - elapsed)}`;
     let detail = "";
     if (tokens != null && tokens < this.minTokens) {
       const target = compact(this.minTokens);
       detail = compact(tokens) === target ? `Cachepoint <${target}` : `Cachepoint ${compact(tokens)}/${target}`;
     } else if (noRoom) detail = "No summary room";
     else if (eligible && remaining > 0) detail = `Compact ~${countdown(remaining)}`;
-    const suffix = detail ? ` · ${detail}` : "";
-    return {
-      text: `⚡ ${bar} ${window}${suffix}`,
-      mediumText: `⚡ Cache ${window}${suffix}`,
-      shortText: eligible && remaining > 0 ? `◷ ${detail}` : `⚡ Cache ${window}`,
-      tone: "mint", fraction,
-    };
+    return { text: detail ? ` ${detail}` : "", shortText: "", tone: "mint" };
   }
 }

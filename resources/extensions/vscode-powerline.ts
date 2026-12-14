@@ -124,6 +124,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let idleTimer: ReturnType<typeof setInterval> | undefined;
   let quotaTimer: ReturnType<typeof setTimeout> | undefined;
   let quotas: Quota[] = [];
+  let showQuota = true;
   let quotaProvider: string | undefined;
 
   function clearQuota() {
@@ -281,6 +282,15 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     requestRender?.();
   }
 
+  pi.registerCommand?.("toggle-quota", {
+    description: "Show or hide provider quota windows in the footer",
+    async handler(_args, ctx) {
+      showQuota = !showQuota;
+      requestRender?.();
+      ctx.ui.notify(`Footer quotas ${showQuota ? "enabled" : "hidden"}`, "info");
+    },
+  });
+
   pi.registerCommand?.("dashboard", {
     description: "Show session usage, timing, quota and context estimates",
     handler: async (_args, ctx) => {
@@ -424,10 +434,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             model: model?.id, provider: model?.provider, thinking: model ? ctx.thinkingLevel ?? "off" : "off",
             tokens: context?.tokens, maximum: context?.contextWindow ?? model?.contextWindow,
             percent: context?.percent, compacting: !!compacting, autoOff: !compaction.enabled,
-            turnsLeft: compacting ? undefined : forecast(totals.growth, context, compaction),
-            firstTokenMs: metrics?.firstTokenMs, savings: totals.savings,
+            firstTokenMs: metrics?.firstTokenMs,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
-            quotas: model?.provider === quotaProvider ? quotas : undefined,
+            quotas: showQuota && model?.provider === quotaProvider ? quotas : undefined,
             tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
             tokenEstimated: outputEstimated ? { output: true } : undefined,
           });
