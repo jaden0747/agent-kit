@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
 import { CONFIG_DIR_NAME, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
-import { type Activity, installGlow } from "./lib/prompt-glow.ts";
+import { type Activity, installGlow, toolActivity } from "./lib/prompt-glow.ts";
+import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
 
@@ -85,6 +86,38 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let fallbackTimer: ReturnType<typeof setInterval> | undefined;
   let tokenTimer: ReturnType<typeof setInterval> | undefined;
   let idleTimer: ReturnType<typeof setInterval> | undefined;
+  let quotaTimer: ReturnType<typeof setTimeout> | undefined;
+  let quotas: Quota[] = [];
+  let quotaProvider: string | undefined;
+
+  function clearQuota() {
+    clearTimeout(quotaTimer);
+    quotaTimer = undefined;
+    quotas = [];
+    quotaProvider = undefined;
+  }
+
+  function updateQuota(provider: string | undefined, windows: Quota[]) {
+    if (!windows.length || !requestRender) return;
+    clearQuota();
+    quotaProvider = provider;
+    quotas = windows;
+    // Drop old snapshots, never infer a refill when the reset time passes.
+    const stale = Date.now() + 30 * 60000;
+    function tick() {
+      const now = Date.now();
+      quotas = quotas.filter(q => now < Math.min(stale, q.reset ?? Infinity));
+      if (!quotas.length) clearQuota();
+      else {
+        const next = Math.min(stale, ...quotas.map(q => q.reset ?? Infinity),
+          ...quotas.filter(q => q.reset && q.left <= 20).map(q => now + ((q.reset! - now) % 60000 || 60000)));
+        quotaTimer = setTimeout(tick, next - now);
+        quotaTimer.unref();
+      }
+      requestRender?.();
+    }
+    tick();
+  }
   const idle = new CachepointIdleTracker();
   let cachepointLoaded = false;
   let pendingInput = 0;
@@ -158,7 +191,18 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     stopCompaction();
   });
   let unsubscribeBranch: (() => void) | undefined;
-  const activeTools = new Set<string>();
+  const activeTools = new Map<string, string>();
+
+  function syncToolLabel() {
+    const labels = [...activeTools.values()];
+    let label = labels[0] ?? "";
+    if (labels.length > 1) {
+      const action = label.match(/^(Reading|Editing|Writing) /)?.[1];
+      label = action && labels.every(s => s.startsWith(`${action} `))
+        ? `${action} ${labels.length} files` : `Running ${labels.length} tools`;
+    }
+    glow?.setToolLabel(label);
+  }
 
   const updateActivity = () => {
     const next = waiting ? "WAITING" : !running && subagents.size ? "BACKGROUND" : !running ? (failed ? "ERROR" : "READY")
@@ -209,6 +253,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
+    clearQuota();
     // Keep Pi's native editor and submit handler untouched during initial login.
     enableGlow(ctx);
     subscriptions.push(
@@ -256,6 +301,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         dispose() {
           stopTokenTimer();
           stopIdleTimer();
+          clearQuota();
           unsubscribeBranch?.();
           unsubscribeBranch = undefined;
           requestRender = undefined;
@@ -317,6 +363,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             tokens: context?.tokens, maximum: context?.contextWindow ?? model?.contextWindow,
             percent: context?.percent, compacting: !!compacting, autoOff,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },
+            quotas: model?.provider === quotaProvider ? quotas : undefined,
             tokenPulse: { input: inputCounter.pulse(now), output: outputCounter.pulse(now) },
             tokenEstimated: outputEstimated ? { output: true } : undefined,
           });
@@ -353,8 +400,16 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.on("after_provider_response", (event, ctx) => {
+    const provider = ctx.model?.provider;
+    if (ctx.mode === "tui") updateQuota(provider, headerQuota(provider, event.headers));
     idle.onProviderResponse(ctx, event.status, !!compacting);
     syncIdleTimer();
+  });
+
+  pi.on("provider_stream_event", (event, ctx) => {
+    if (ctx.mode === "tui" && event.provider === "openai-codex" && event.provider === ctx.model?.provider) {
+      updateQuota(event.provider, streamQuota(event.data));
+    }
   });
 
   pi.on("agent_start", (_event, ctx) => {
@@ -403,7 +458,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("tool_execution_start", (event) => {
     if (!running) return;
-    activeTools.add(event.toolCallId);
+    activeTools.set(event.toolCallId, toolActivity(event.toolName, event.args));
+    syncToolLabel();
     requestRender?.();
     generating = false;
     updateActivity();
@@ -412,6 +468,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   pi.on("tool_execution_end", (event) => {
     if (!running) return;
     activeTools.delete(event.toolCallId);
+    syncToolLabel();
     requestRender?.();
     if (event.isError) failed = true;
     updateActivity();
@@ -454,6 +511,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     running = false;
     pendingInput = pendingOutput = 0;
     activeTools.clear();
+    syncToolLabel();
     if (event.aborted) failed = false;
     outcome = event.aborted ? "Stopped" : failed ? "Error" : "Done";
     idle.onSettled(ctx, !event.aborted && !failed);
@@ -466,6 +524,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("model_select", (_event, ctx) => {
     enableGlow(ctx);
+    clearQuota();
     idle.clear();
     stopIdleTimer();
     requestRender?.();
@@ -483,6 +542,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async () => {
     stopCompaction();
+    clearQuota();
     stopTokenTimer();
     stopIdleTimer();
     idle.clear();

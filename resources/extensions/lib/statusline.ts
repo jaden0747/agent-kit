@@ -1,5 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Color, mixColors, rgbColor, sliceByColumn, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { quotaLabel, type Quota } from "./quota.ts";
 import { auroraStops, compressionPhase } from "./prompt-glow.ts";
 
 export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
@@ -34,6 +35,7 @@ type State = {
   compacting?: boolean;
   autoOff: boolean;
   totals: Totals;
+  quotas?: Quota[];
   tokenPulse?: { input?: number; output?: number };
   tokenEstimated?: { input?: boolean; output?: boolean };
 };
@@ -309,5 +311,24 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   if (strength >= 0 && remaining >= 7 && fullName && showDetail) {
     identity += accent(` ${"▰".repeat(strength)}${"▱".repeat(6 - strength)}`);
   }
-  return [row(left, right), row(identity, meter, usage)];
+  // Quotas only use spare columns; preserve token pairs and the effort meter.
+  let quota = "";
+  if (state.quotas?.length && width >= 60) {
+    const now = Date.now();
+    const windows = state.quotas.filter(q => !q.reset || q.reset > now).sort((a, b) => a.left - b.left);
+    const budget = room - visibleWidth(identity + meter + usage) - 2 * [identity, meter, usage].filter(Boolean).length;
+    for (let count = windows.length; count > 0 && !quota; count--) {
+      const chosen = windows.slice(0, count).sort((a, b) => a.minutes - b.minutes);
+      for (const style of ["bar", "reset", "compact"]) {
+        const labels = chosen.map(q => {
+          const { duration, bar, value, reset } = quotaLabel(q, now);
+          const label = `${duration} ${style === "bar" ? bar + " " : ""}${value}${style === "compact" ? "" : reset}`;
+          return paint(label, q.left <= 10 ? coral : q.left <= 25 ? amber : mint);
+        });
+        const text = paint("Left ", muted) + labels.join(space(2));
+        if (visibleWidth(text) <= budget) { quota = text; break; }
+      }
+    }
+  }
+  return [row(left, right), row(identity, meter, usage, quota)];
 }

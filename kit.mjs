@@ -34,7 +34,7 @@ function exec(bin, args, options) {
     // Pass the shim path through the environment so spaces and % stay literal.
     if (args.some(arg => !/^[\w@./:+-]+$/.test(arg))) throw Error(`Invalid ${bin} argument`);
     return execFileSync(process.env.ComSpec || 'cmd.exe', ['/d', '/v:off', '/s', '/c', `""%AGENT_KIT_SHIM%" ${args.join(' ')}"`], {
-      ...options, windowsVerbatimArguments: true, env: { ...process.env, AGENT_KIT_SHIM: shim },
+      ...options, windowsVerbatimArguments: true, env: { ...(options.env ?? process.env), AGENT_KIT_SHIM: shim },
     });
   }
   throw Object.assign(Error(`${bin} not found on PATH`), { code: 'ENOENT' });
@@ -306,4 +306,7 @@ const args = process.argv.slice(3);
 if (cmd === 'capture') capture();
 else if (cmd === 'install') install();
 else if (cmd === 'update') update(args);
-else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture');
+else if (cmd === 'doctor') {
+  const { doctor } = await import('./doctor.mjs');
+  await doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion });
+} else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture|doctor [--keys]');

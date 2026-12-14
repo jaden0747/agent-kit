@@ -32,6 +32,23 @@ For a native `pi.exe` install use `pi.exe` instead. To test input independently 
 
 To update from PowerShell, run `node "$HOME/agent-kit/update.mjs"`.
 
+## Check an installation
+
+```sh
+node "$HOME/agent-kit/kit.mjs" doctor
+node "$HOME/agent-kit/kit.mjs" doctor --keys
+```
+
+Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, settings, installed extension/theme files and pinned plugin versions. It runs `pi auth check --no-refresh` for the default provider only; it does not print credentials, log in, or send model prompts. Readiness is not proof of model access. File checks do not execute the installed extensions to test startup. Failures return exit code 1; warnings alone do not. Doctor does not install or repair files.
+
+`--keys` additionally asks you to press Enter once within 15 seconds. It tests what Node receives outside Pi, not Pi's own shortcuts. If the key is correct but Pi doesn't submit, compare `pi --offline --no-extensions --no-session` and check `/hotkeys` in Pi.
+
+## Live statusline
+
+- **Quota left:** Row 2 can show `Left 5h ▰▰▰▰▱ 82%  7d ▰▰▰▱▱ 61%`. This is remaining allowance, not context usage or cache reuse. Colors change at 25% and 10% left. At 20% or below, `↻` shows time to reset if reported and space permits. Compact layouts drop bars and secondary details first, then hide quotas rather than clipping the existing stats.
+- The kit observes normal OpenAI Codex HTTP headers or `codex.rate_limits` stream events and Anthropic unified usage headers. No extra API requests. If the transport or provider supplies no usable data, no quota is invented. Snapshots stay in memory only, expire after 30 minutes or at the reported reset, and clear on model change. Activity in other clients may make the last report out of date.
+- **Tool activity:** The editor border shows `Reading settings.json...`, `Editing app.ts...`, `Running tests...` or a parallel count. Only shortened filenames and fixed action labels are shown, never raw commands, full paths or file contents. Unknown tools get a generic label.
+
 ## Update a machine that already has this clone
 
 ```sh

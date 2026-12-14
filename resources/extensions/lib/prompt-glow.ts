@@ -1,5 +1,6 @@
+import { stripVTControlCharacters } from "node:util";
 import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type Color, mixColors, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
+import { type Color, mixColors, rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export type Activity = "BACKGROUND" | "READY" | "THINKING" | "GENERATING" | "TOOLS" | "WAITING" | "ERROR";
 type Mode = Activity | "COMPLETE" | "COMPACTING";
@@ -22,6 +23,28 @@ export const auroraStops = [
   rgbColor(255, 132, 167), rgbColor(164, 109, 255),
 ];
 
+// Keep raw arguments, commands and directory names out of the prompt border.
+export function toolActivity(name: string, args?: { path?: unknown; command?: unknown }) {
+  const action = name === "read" ? "Reading" : name === "write" ? "Writing" : name === "edit" ? "Editing" : undefined;
+  if (action) {
+    const file = typeof args?.path === "string" ? stripVTControlCharacters(args.path).split(/[\\/]/).pop()?.normalize().replace(/[^\p{L}\p{N} ._()-]/gu, "").trim() : "";
+    // truncateToWidth inserts ANSI resets; never animate those as individual characters.
+    return `${action} ${file ? stripVTControlCharacters(truncateToWidth(file, 26, "…")) : "file"}`;
+  }
+  if (name === "bash" || name === "powershell") {
+    const cmd = typeof args?.command === "string" ? args.command.trim() : "";
+    if (/^(?:(?:npm|pnpm|yarn|bun)(?: run)? (?:test|vitest|jest)|(?:npx )?(?:vitest|jest|pytest)|python3? -m pytest|(?:go|cargo|dotnet) test|node --test)\b/.test(cmd)) return "Running tests";
+    if (/^git (?:status|diff|log|show)\b/.test(cmd)) return "Checking Git";
+    if (/^(?:rg|grep|find|fd)\b/.test(cmd)) return "Searching files";
+    if (/^(?:(?:npm|pnpm|yarn|bun)(?: run)?|cargo|go|dotnet) build\b/.test(cmd)) return "Building project";
+    return "Running command";
+  }
+  if (name === "grep" || name === "find") return "Searching files";
+  if (name === "ls") return "Listing files";
+  if (name === "subagent") return "Delegating";
+  return "Running tool";
+}
+
 export function installGlow(ctx: ExtensionContext) {
   if (ctx.mode !== "tui" || ctx.ui.getEditorComponent()) return;
   const { theme } = ctx.ui;
@@ -35,13 +58,15 @@ export function installGlow(ctx: ExtensionContext) {
   const frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
   let submittedAt = -Infinity;
   let word = "";
+  let toolLabel = "";
   function refreshEffort() {
     if (word) ctx.ui.setWorkingMessage(theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off")(word));
   }
   function updateWord() {
     const list = mode === "THINKING" || mode === "GENERATING" || mode === "TOOLS" ? verbs[mode] : undefined;
     if (!list && !word) return;
-    if (list) {
+    if (mode === "TOOLS" && toolLabel) word = `${toolLabel}...`;
+    else if (list) {
       const choices = list.filter(verb => `${verb}...` !== word);
       word = choices[Math.floor(Math.random() * choices.length)] + "...";
     } else word = "";
@@ -88,14 +113,15 @@ export function installGlow(ctx: ExtensionContext) {
       const effort = theme.getThinkingBorderColor(ctx.thinkingLevel ?? "off");
       const status = line.replace("✻", () => effort(frames[index] ?? "✻"));
       // Sweep a soft highlight across the word and lift the trailing dots like a wave.
-      const center = (elapsed % 1800) / 1800 * (word.length + 8) - 4;
-      const dotsStart = word.endsWith("...") ? word.length - 3 : word.length;
+      const letters = Array.from(word);
+      const center = (elapsed % 1800) / 1800 * (letters.length + 8) - 4;
+      const dotsStart = word.endsWith("...") ? letters.length - 3 : letters.length;
       const base = ({
         off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
         low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
         high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
       })[ctx.thinkingLevel ?? "off"];
-      const shaded = status.replace(word, () => Array.from(word, (char, i) => {
+      const shaded = status.replace(word, () => letters.map((char, i) => {
         const distance = Math.abs(i - center);
         const glyph = i >= dotsStart ? (distance < 0.65 ? "˙" : distance < 1.65 ? "·" : ".") : char;
         const brightness = Math.exp(-(distance ** 2) / 5);
@@ -144,6 +170,11 @@ export function installGlow(ctx: ExtensionContext) {
   }
   return Object.assign(setMode, {
     beginPrompt() { submittedAt = performance.now(); },
+    setToolLabel(label: string) {
+      if (toolLabel === label) return;
+      toolLabel = label;
+      if (mode === "TOOLS" && label) updateWord();
+    },
     refreshEffort,
   });
 }
