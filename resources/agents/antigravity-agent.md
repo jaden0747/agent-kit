@@ -7,6 +7,8 @@ runner:
   args:
     - --mode
     - plan
+    - --model
+    - gemini-4-neon-high
     - --input-format
     - text
     - --output-format

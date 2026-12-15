@@ -111,7 +111,7 @@ Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-s
 
 `resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.
 
-`resources/agents/` installs user-level `pi-subagents` profiles (`antigravity-agent` for read-only `agy --mode plan` analysis and `antigravity-agent-writer` for `agy --mode accept-edits` file edits) into `~/.pi/agent/agents/`. Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
+`resources/agents/` installs user-level `pi-subagents` profiles (`antigravity-agent` for read-only `agy --mode plan --model gemini-4-neon-high` analysis and `antigravity-agent-writer` for `agy --mode accept-edits` file edits) into `~/.pi/agent/agents/`. Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
 
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
