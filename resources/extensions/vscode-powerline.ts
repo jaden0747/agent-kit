@@ -288,6 +288,20 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     requestRender?.();
   }
 
+  const glowRates = { low: 12.5, high: 20 };
+  let glowRate: keyof typeof glowRates = process.platform === "win32" || process.platform === "linux" ? "low" : "high";
+  pi.registerCommand?.("glow-fps", {
+    description: "Show or set prompt glow FPS (low or high, until reload)",
+    async handler(args, ctx) {
+      const rate = args.trim().toLowerCase();
+      if (rate === "low" || rate === "high") {
+        glowRate = rate;
+        glow?.setFps(glowRates[rate]);
+      } else if (rate) return ctx.ui.notify("Usage: /glow-fps [low|high]", "warning");
+      ctx.ui.notify(`Prompt glow: ${glowRate} (${glowRates[glowRate]} FPS)`, "info");
+    },
+  });
+
   pi.registerCommand?.("toggle-quota", {
     description: "Show or hide provider quota windows in the footer",
     async handler(_args, ctx) {
@@ -325,7 +339,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   function enableGlow(ctx: ExtensionContext) {
     if (ctx.mode !== "tui" || glow || !selectedModel(ctx)) return;
-    glow = installGlow(ctx);
+    glow = installGlow(ctx, glowRates[glowRate]);
     if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
   }
 

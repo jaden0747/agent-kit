@@ -46,7 +46,7 @@ export function toolActivity(name: string, args?: { path?: unknown; command?: un
   return "Running tool";
 }
 
-export function installGlow(ctx: ExtensionContext) {
+export function installGlow(ctx: ExtensionContext, fps: number) {
   if (ctx.mode !== "tui" || ctx.ui.getEditorComponent()) return;
   const { theme } = ctx.ui;
   // Cache terminal-specific colors, not full editor lines (which include live status).
@@ -155,6 +155,15 @@ export function installGlow(ctx: ExtensionContext) {
     return state === "THINKING" || state === "GENERATING" || state === "TOOLS" || state === "BACKGROUND";
   }
 
+  function startTimer() {
+    timer = setInterval(() => {
+      elapsed = performance.now() - started;
+      if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) setMode("READY");
+      else repaint?.();
+    }, 1000 / fps);
+    timer.unref();
+  }
+
   function setMode(next: Mode) {
     if (next === mode) return;
     const continuous = isWorking(mode) && isWorking(next);
@@ -170,16 +179,19 @@ export function installGlow(ctx: ExtensionContext) {
     updateWord();
     if (mode !== "READY" && mode !== "WAITING") {
       started = performance.now();
-      timer = setInterval(() => {
-        elapsed = performance.now() - started;
-        if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) setMode("READY");
-        else repaint?.();
-      }, reduceRedraws ? 80 : 50);
-      timer.unref();
+      startTimer();
     }
     repaint?.();
   }
   return Object.assign(setMode, {
+    setFps(next: number) {
+      if (fps === next) return;
+      fps = next;
+      if (timer) {
+        clearInterval(timer);
+        startTimer();
+      }
+    },
     beginPrompt() { submittedAt = performance.now(); },
     setToolLabel(label: string) {
       if (toolLabel === label) return;
