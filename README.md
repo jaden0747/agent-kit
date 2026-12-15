@@ -45,7 +45,7 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 
 ## Live statusline
 
-- `/glow-fps` shows the current prompt glow rate. Use `/glow-fps low` (12.5 FPS, default on Windows and Linux) or `/glow-fps high` (20 FPS, default elsewhere) until reload or restart.
+- `/glow-fps` shows the current prompt glow rate. Use `/glow-fps low` (12.5 FPS) or `/glow-fps high` (20 FPS, default) until reload or restart.
 - `/toggle-quota` hides or shows all provider quota windows in the footer until reload or restart. Quotas remain available in `/dashboard`.
 - The compress icon marks Cachepoint status. Its countdown is for compaction, not cache expiry.
 - For providers outside Cachepoint’s list (including GitHub Copilot), the TUI requests normal Pi compaction after five idle minutes following a successful reply. This may cost a model request. At or below `compaction.keepRecentTokens` (20,000 by default), the footer shows `Too small to compact` instead: Pi keeps those recent messages intact. Even larger chats can lack a valid split point; Pi skips those too. New input, changing models or branches, and manual compaction cancel the countdown. Set `compaction.enabled` to `false` to disable this fallback.

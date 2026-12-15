@@ -289,7 +289,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   }
 
   const glowRates = { low: 12.5, high: 20 };
-  let glowRate: keyof typeof glowRates = process.platform === "win32" || process.platform === "linux" ? "low" : "high";
+  let glowRate: keyof typeof glowRates = "high";
   pi.registerCommand?.("glow-fps", {
     description: "Show or set prompt glow FPS (low or high, until reload)",
     async handler(args, ctx) {
