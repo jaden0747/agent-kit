@@ -10,6 +10,7 @@ export function compressionPhase(x: number, now: number) {
   return (1 + Math.abs(2 * x - 1) * 0.8 + (now % 2800) / 2800) % 1;
 }
 const pulseMs = 900;
+const reduceRedraws = process.platform === "win32" || process.platform === "linux";
 const verbs = {
   THINKING: ["Pondering", "Musing", "Percolating", "Imagining", "Contemplating", "Noodling"],
   GENERATING: ["Conjuring", "Crafting", "Weaving", "Composing", "Sculpting", "Brewing"],
@@ -100,7 +101,17 @@ export function installGlow(ctx: ExtensionContext) {
       return line.replace(/─+/g, (rule, offset) => {
         const start = visibleWidth(line.slice(0, offset));
         let result = "";
-        for (let i = 0; i < rule.length; i++) result += cell((start + i + 0.5) / width, bottom);
+        // Limit terminal output. Anchor color runs to columns so
+        // changing status labels don't shift the rest of the gradient.
+        const step = reduceRedraws ? Math.ceil(width / 32) : 1;
+        for (let col = start; col < start + rule.length;) {
+          const left = col - col % step;
+          const right = Math.min(left + step, width);
+          const count = Math.min(left + step - col, start + rule.length - col);
+          const color = cell((left + right) / (2 * width), bottom);
+          result += count === 1 ? color : color.replace("─", "─".repeat(count));
+          col += count;
+        }
         return result;
       });
     }
@@ -163,7 +174,7 @@ export function installGlow(ctx: ExtensionContext) {
         elapsed = performance.now() - started;
         if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) setMode("READY");
         else repaint?.();
-      }, 50);
+      }, reduceRedraws ? 80 : 50);
       timer.unref();
     }
     repaint?.();
