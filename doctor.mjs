@@ -73,7 +73,7 @@ export async function doctor({ args, repo, home, agent, exec, json, files, pkgNa
     settings = {};
     report('FAIL', 'Missing or invalid ~/.pi/agent/settings.json. Check JSON before reinstalling.');
   }
-  for (const key of ['extensions', 'themes']) {
+  for (const key of ['extensions', 'themes', 'agents']) {
     const root = join(repo, 'resources', key);
     const expected = [...files(root)];
     const changed = expected.filter(file => {

@@ -17,7 +17,7 @@ const activationConfigs = [
 ];
 const stateFile = join(home, '.agent-kit-state.json');
 const manifest = join(repo, 'kit.json');
-const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
+const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', agents: '.pi/agent/agents', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
 const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));

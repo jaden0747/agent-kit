@@ -39,7 +39,7 @@ node "$HOME/agent-kit/kit.mjs" doctor
 node "$HOME/agent-kit/kit.mjs" doctor --keys
 ```
 
-Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, settings, installed extension/theme files and pinned plugin versions. It runs `pi auth check --no-refresh` for the default provider only; it does not print credentials, log in, or send model prompts. Readiness is not proof of model access. File checks do not execute the installed extensions to test startup. Failures return exit code 1; warnings alone do not. Doctor does not install or repair files.
+Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, settings, installed extension/theme/agent files and pinned plugin versions. It runs `pi auth check --no-refresh` for the default provider only; it does not print credentials, log in, or send model prompts. Readiness is not proof of model access. File checks do not execute the installed extensions to test startup. Failures return exit code 1; warnings alone do not. Doctor does not install or repair files.
 
 `--keys` additionally asks you to press Enter once within 15 seconds. It tests what Node receives outside Pi, not Pi's own shortcuts. If the key is correct but Pi doesn't submit, compare `pi --offline --no-extensions --no-session` and check `/hotkeys` in Pi.
 
@@ -87,7 +87,7 @@ node ~/agent-kit/update.mjs
 
 (Or directly `~/agent-kit/update.mjs`, or `node ~/agent-kit/kit.mjs update`.)
 
-This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling.
+This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling.
 
 The installer installs Pi if absent, keeps an existing Pi version, restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
 
@@ -111,8 +111,10 @@ Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-s
 
 `resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.
 
+`resources/agents/` installs user-level `pi-subagents` profiles (`antigravity-agent` for read-only `agy --mode plan` analysis and `antigravity-agent-writer` for `agy --mode accept-edits` file edits) into `~/.pi/agent/agents/`. Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
+
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
-Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
+Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,agents,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
 
 No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Keep it private. Only install revisions you trust: Pi extensions and npm packages execute code.

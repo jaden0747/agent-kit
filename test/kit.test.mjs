@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
@@ -98,4 +98,61 @@ test('returns empty for missing directories and rejects non-directory roots', t 
   const filePath = join(root, 'SKILL.md');
   writeFileSync(filePath, '');
   assert.throws(() => [...files(filePath)], /Not a real directory/);
+});
+
+test('installs, captures, and prunes subagent profiles under ~/.pi/agent/agents', t => {
+  const home = makeTempDir(t);
+  const kit = join(home, 'kit.mjs');
+  const manifest = join(home, 'kit.json');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  const win = process.platform === 'win32';
+  writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
+  const repoAgents = join(home, 'resources/agents');
+  const installedAgents = join(home, '.pi/agent/agents');
+  mkdirSync(repoAgents, { recursive: true });
+  writeFileSync(join(repoAgents, 'antigravity-agent.md'), '---\nname: antigravity-agent\n---\nRead-only.\n');
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', settings: { packages: [] } }));
+
+  run('install');
+  assert.equal(readFileSync(join(installedAgents, 'antigravity-agent.md'), 'utf8'), '---\nname: antigravity-agent\n---\nRead-only.\n');
+
+  writeFileSync(join(installedAgents, 'antigravity-agent-writer.md'), '---\nname: antigravity-agent-writer\n---\nWriter.\n');
+  run('capture');
+  assert.equal(readFileSync(join(repoAgents, 'antigravity-agent-writer.md'), 'utf8'), '---\nname: antigravity-agent-writer\n---\nWriter.\n');
+
+  unlinkSync(join(installedAgents, 'antigravity-agent-writer.md'));
+  run('capture');
+  assert.equal(existsSync(join(repoAgents, 'antigravity-agent-writer.md')), false);
+  const captured = JSON.parse(readFileSync(manifest, 'utf8'));
+  assert.deepEqual(captured.removed?.files, ['.pi/agent/agents/antigravity-agent-writer.md']);
+
+  writeFileSync(join(installedAgents, 'antigravity-agent-writer.md'), 'stale');
+  run('install');
+  assert.equal(existsSync(join(installedAgents, 'antigravity-agent-writer.md')), false);
+});
+
+test('bundles read-only and writer Antigravity CLI subagent profiles', () => {
+  const readOnly = readFileSync(new URL('../resources/agents/antigravity-agent.md', import.meta.url), 'utf8');
+  const writer = readFileSync(new URL('../resources/agents/antigravity-agent-writer.md', import.meta.url), 'utf8');
+
+  for (const [name, content, mode] of [
+    ['antigravity-agent', readOnly, 'plan'],
+    ['antigravity-agent-writer', writer, 'accept-edits'],
+  ]) {
+    assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
+    assert.match(content, /^  type: external-cli$/m);
+    assert.match(content, /^  command: agy$/m);
+    assert.match(content, new RegExp(`^    - --mode\\r?\\n    - ${mode}$`, 'm'));
+    assert.match(content, /^    - --input-format\r?\n    - text$/m);
+    assert.match(content, /^    - --output-format\r?\n    - text$/m);
+    assert.match(content, /^  promptDelivery: stdin$/m);
+    assert.match(content, /^async: true$/m);
+    assert.match(content, /^systemPromptMode: replace$/m);
+    assert.match(content, /^inheritProjectContext: true$/m);
+    assert.match(content, /^inheritSkills: false$/m);
+  }
+  assert.doesNotMatch(readOnly, /^acceptanceRole:/m);
+  assert.match(writer, /^acceptanceRole: writer$/m);
 });
