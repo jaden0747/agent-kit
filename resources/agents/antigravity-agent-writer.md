@@ -8,6 +8,8 @@ runner:
   args:
     - --mode
     - accept-edits
+    - --model
+    - gemini-4-hydrogen-high
     - --input-format
     - text
     - --output-format

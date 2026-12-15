@@ -154,7 +154,7 @@ test('bundles read-only and writer Antigravity CLI subagent profiles', () => {
     assert.match(content, /^inheritSkills: false$/m);
   }
   assert.match(readOnly, /^    - --model\r?\n    - gemini-4-neon-high$/m);
-  assert.doesNotMatch(writer, /^    - --model$/m);
+  assert.match(writer, /^    - --model\r?\n    - gemini-4-hydrogen-high$/m);
   assert.doesNotMatch(readOnly, /^acceptanceRole:/m);
   assert.match(writer, /^acceptanceRole: writer$/m);
 });
