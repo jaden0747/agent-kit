@@ -4,15 +4,18 @@ set -e
 REPO_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 NVM_VERSION="v0.42.0"
 NVM_INSTALL_URL="https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh"
+NVM_INSTALL_SHA256="0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80"
 
 ENSURE_NPM_ONLY=0
+RUN_DOCTOR=1
 BIN_DIR_FILE=""
 SETUP_INSTALLED_NVM=0
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./setup.sh [kit args...]              Ensure nvm and npm are installed (if npm is missing), then run kit.mjs install
+  ./setup.sh [kit args...]              Ensure nvm and npm are installed (if npm is missing), run kit.mjs install, and run doctor
+  ./setup.sh --no-doctor [kit args...]  Skip running kit.mjs doctor after install
   ./setup.sh --ensure-npm               Only ensure nvm and npm are installed if npm is missing
   ./setup.sh --write-bin-dir <path>     Write the directory containing npm to <path>
 EOF
@@ -26,6 +29,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --ensure-npm)
       ENSURE_NPM_ONLY=1
+      shift
+      ;;
+    --no-doctor)
+      RUN_DOCTOR=0
       shift
       ;;
     --write-bin-dir)
@@ -102,6 +109,22 @@ load_nvm() {
   return "$nvm_status"
 }
 
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    out=$(sha256sum "$1") || return 1
+    printf '%s\n' "${out%% *}"
+  elif command -v shasum >/dev/null 2>&1; then
+    out=$(shasum -a 256 "$1") || return 1
+    printf '%s\n' "${out%% *}"
+  elif command -v openssl >/dev/null 2>&1; then
+    out=$(openssl dgst -sha256 "$1") || return 1
+    printf '%s\n' "${out##* }"
+  else
+    echo "Error: sha256sum, shasum, or openssl is required to verify the nvm installer checksum." >&2
+    return 1
+  fi
+}
+
 install_nvm() {
   if ! command -v bash >/dev/null 2>&1; then
     echo "Error: bash is required to install nvm." >&2
@@ -127,6 +150,14 @@ install_nvm() {
   else
     rm -f "$tmp_installer"
     echo "Error: curl or wget is required to install nvm." >&2
+    exit 1
+  fi
+
+  expected_sha256="${AGENT_KIT_NVM_INSTALL_SHA256:-$NVM_INSTALL_SHA256}"
+  actual_sha256=$(file_sha256 "$tmp_installer") || { rm -f "$tmp_installer"; exit 1; }
+  if [ "$actual_sha256" != "$expected_sha256" ]; then
+    rm -f "$tmp_installer"
+    echo "Error: nvm installer SHA-256 mismatch (expected ${expected_sha256}, got ${actual_sha256})." >&2
     exit 1
   fi
 
@@ -213,9 +244,25 @@ fi
 
 if [ "$#" -eq 0 ]; then
   set -- install
+else
+  case "$1" in
+    -*) set -- install "$@" ;;
+  esac
 fi
 
 node "$REPO_DIR/kit.mjs" "$@"
+
+if [ "$RUN_DOCTOR" -eq 1 ] && [ "$1" = "install" ]; then
+  if ! command -v pi >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+    npm_prefix=$(npm prefix -g 2>/dev/null || true)
+    if [ -n "$npm_prefix" ] && [ -d "$npm_prefix/bin" ]; then
+      PATH="$npm_prefix/bin:$PATH"
+      export PATH
+    fi
+  fi
+  echo ""
+  node "$REPO_DIR/kit.mjs" doctor
+fi
 
 if [ "$SETUP_INSTALLED_NVM" -eq 1 ]; then
   echo "Note: Open a new terminal (or source your shell profile) to use nvm, node, and npm in future shells."

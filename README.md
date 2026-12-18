@@ -4,7 +4,7 @@ My personal Pi setup for macOS, Linux (including WSL), and native Windows PowerS
 
 ## New machine
 
-Requires Git. If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically, then installs Pi if absent or updates it via `pi update --self` if an update is available. Close Pi before installing.
+Requires Git. If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) downloads `nvm` (verified by pinned SHA-256 checksum) and installs Node.js LTS (with `npm`), then installs Pi if absent or updates it via `pi update --self` if an update is available, and finishes with `kit.mjs doctor` (pass `--no-doctor` to skip). Close Pi before installing.
 
 ```sh
 git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit" && "$HOME/agent-kit/setup.sh"
@@ -14,7 +14,7 @@ Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. 
 
 ### Native Windows PowerShell
 
-Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. If `npm` is not installed, `setup.ps1` installs NVM for Windows (`winget`) and Node.js LTS (with `npm`) before running `kit.mjs install`. Run these commands in the Windows shell, not in WSL:
+Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. If `npm` is not installed, `setup.ps1` installs NVM for Windows (`winget`) and Node.js LTS (with `npm`) before running `kit.mjs install` and `kit.mjs doctor` (pass `-NoDoctor` to skip). Run these commands in the Windows shell, not in WSL:
 
 ```powershell
 git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
@@ -87,9 +87,9 @@ node ~/agent-kit/update.mjs
 
 (Or directly `~/agent-kit/update.mjs`, or `node ~/agent-kit/kit.mjs update`.)
 
-This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling.
+This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling, `--no-pi-update` to skip `pi update --self`, or `--offline` to skip both.
 
-The installer ensures npm is installed (bootstrapping nvm + Node.js LTS if absent), installs Pi if absent or updates an existing Pi install via `pi update --self --no-approve` (skipped when `PI_OFFLINE=1`), restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
+The installer ensures npm is installed (bootstrapping nvm + Node.js LTS if absent), installs Pi if absent or updates an existing Pi install via `pi update --self --no-approve` (skipped with `--no-pi-update`, `--offline`, or `PI_OFFLINE=1`; if an update check fails, it warns and continues with the existing Pi), restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
 
 ## Save changes from the main machine
 

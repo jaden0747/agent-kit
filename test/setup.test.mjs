@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,14 +20,19 @@ function findHostBin(name) {
     const candidate = join(dir, name);
     if (existsSync(candidate)) return candidate;
   }
-  throw Error(`Required host binary not found: ${name}`);
+  return null;
 }
 
-function makeHermeticBin(t, names = ['dirname', 'mktemp', 'rm', 'mkdir', 'bash', 'cat', 'chmod']) {
+function makeHermeticBin(t, names = ['dirname', 'mktemp', 'rm', 'mkdir', 'bash', 'cat', 'chmod', 'git']) {
   const binDir = makeTempDir(t);
   for (const name of names) {
-    symlinkSync(findHostBin(name), join(binDir, name));
+    const bin = findHostBin(name);
+    if (!bin) throw Error(`Required host binary not found: ${name}`);
+    symlinkSync(bin, join(binDir, name));
   }
+  const hasher = ['sha256sum', 'shasum', 'openssl'].find(name => findHostBin(name));
+  if (!hasher) throw Error('Required host hash binary (sha256sum, shasum, or openssl) not found');
+  symlinkSync(findHostBin(hasher), join(binDir, hasher));
   return binDir;
 }
 
@@ -37,41 +43,29 @@ function writeExecutable(path, content) {
 
 function makeFakeRepo(t) {
   const repo = makeTempDir(t);
-  copyFileSync(new URL('./kit.mjs', repoRoot), join(repo, 'kit.mjs'));
-  copyFileSync(new URL('./setup.sh', repoRoot), join(repo, 'setup.sh'));
-  copyFileSync(new URL('./setup.ps1', repoRoot), join(repo, 'setup.ps1'));
+  for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs', 'setup.sh', 'setup.ps1']) {
+    copyFileSync(new URL(`./${file}`, repoRoot), join(repo, file));
+  }
   if (!isWin) chmodSync(join(repo, 'setup.sh'), 0o755);
   writeFileSync(join(repo, 'kit.json'), JSON.stringify({ pi: '1.10.0', settings: { packages: [] } }));
   return repo;
 }
 
-function writeMockCurlAndNvm(binDir, logFile, { failDownload = false } = {}) {
+function writeMockCurlAndNvm(binDir, logFile, { failDownload = false, profileCheck = '$HOME/.zshrc' } = {}) {
   const nodeExec = process.execPath;
   if (failDownload) {
     writeExecutable(join(binDir, 'curl'), `#!/bin/sh
 echo "curl $*" >> "${logFile}"
 exit 22
 `);
-    return;
+    return { sha256: '' };
   }
 
-  writeExecutable(join(binDir, 'curl'), `#!/bin/sh
-echo "curl $*" >> "${logFile}"
-out=""
-while [ "$#" -gt 0 ]; do
-  if [ "$1" = "-o" ]; then
-    out="$2"
-    shift 2
-  else
-    shift
-  fi
-done
-cat > "$out" <<'INSTALLER'
-#!/usr/bin/env bash
+  const installerBody = `#!/usr/bin/env bash
 set -e
 echo "nvm-installer NVM_DIR=$NVM_DIR" >> "${logFile}"
-if [ -f "$HOME/.zshrc" ]; then
-  echo "profile-ready:$HOME/.zshrc" >> "${logFile}"
+if [ -f "${profileCheck}" ]; then
+  echo "profile-ready:${profileCheck}" >> "${logFile}"
 fi
 mkdir -p "$NVM_DIR"
 cat > "$NVM_DIR/nvm.sh" <<'NVMSH'
@@ -120,11 +114,27 @@ NPMEOF
   esac
 }
 NVMSH
-INSTALLER
+`;
+  const sha256 = createHash('sha256').update(installerBody).digest('hex');
+
+  writeExecutable(join(binDir, 'curl'), `#!/bin/sh
+echo "curl $*" >> "${logFile}"
+out=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-o" ]; then
+    out="$2"
+    shift 2
+  else
+    shift
+  fi
+done
+cat > "$out" <<'INSTALLER'
+${installerBody}INSTALLER
 `);
+  return { sha256, installerBody };
 }
 
-test('setup.sh skips nvm installation when npm is already installed and updates existing pi', { skip: isWin }, t => {
+test('setup.sh skips nvm installation when npm is already installed, updates existing pi, and runs doctor', { skip: isWin }, t => {
   const home = makeTempDir(t);
   const repo = makeFakeRepo(t);
   const binDir = makeHermeticBin(t);
@@ -157,6 +167,8 @@ cat "${piVerFile}"
   const log = readFileSync(logFile, 'utf8');
   assert.match(out, /Updated pi from 1\.9\.0 to 1\.10\.0/);
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
+  assert.match(out, /0 failures,/);
   assert.doesNotMatch(out, /Open a new terminal/);
   assert.equal(existsSync(join(home, '.nvm')), false);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
@@ -164,13 +176,82 @@ cat "${piVerFile}"
   assert.equal(readFileSync(piVerFile, 'utf8').trim(), '1.10.0');
   assert.ok(!log.includes('curl-should-not-run'));
 
-  // Offline mode skips pi update --self
+  // --no-doctor skips doctor and --no-pi-update skips pi update --self
   writeFileSync(logFile, '');
-  execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env: { ...env, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  const noDocOut = execFileSync('/bin/sh', [join(repo, 'setup.sh'), '--no-doctor', '--no-pi-update'], { env, encoding: 'utf8' });
+  assert.match(noDocOut, /Ready:/);
+  assert.doesNotMatch(noDocOut, /Agent Kit Doctor/);
+  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
+
+  // update.mjs --offline skips git pull and pi update --self
+  writeFileSync(logFile, '');
+  execFileSync(process.execPath, [join(repo, 'update.mjs'), '--offline'], { env, encoding: 'utf8' });
   assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
 });
 
+test('kit.mjs install warns and continues with existing pi when pi update --self fails', { skip: isWin }, t => {
+  const home = makeTempDir(t);
+  const repo = makeFakeRepo(t);
+  const binDir = makeHermeticBin(t);
+
+  writeExecutable(join(binDir, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+  writeExecutable(join(binDir, 'npm'), '#!/bin/sh\necho "10.9.0"\n');
+  writeExecutable(join(binDir, 'pi'), `#!/bin/sh
+if [ "$1" = "update" ]; then
+  echo "Error: Could not determine latest pi version." >&2
+  exit 1
+fi
+echo "1.10.0"
+`);
+
+  const env = {
+    HOME: home,
+    PATH: binDir,
+    SHELL: '/bin/zsh',
+    TMPDIR: tmpdir(),
+    PI_CODING_AGENT_DIR: '',
+  };
+
+  const out = execFileSync(process.execPath, [join(repo, 'kit.mjs'), 'install'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.match(out, /Ready:/);
+  assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
+});
+
 test('setup.sh installs nvm and Node LTS with npm when npm is missing', { skip: isWin }, t => {
+  const home = makeTempDir(t);
+  const repo = makeFakeRepo(t);
+  const binDir = makeHermeticBin(t);
+  const logFile = join(home, 'calls.log');
+
+  const { sha256 } = writeMockCurlAndNvm(binDir, logFile);
+
+  const env = {
+    HOME: home,
+    PATH: binDir,
+    SHELL: '/bin/zsh',
+    TMPDIR: tmpdir(),
+    PI_CODING_AGENT_DIR: '',
+    AGENT_KIT_NVM_INSTALL_SHA256: sha256,
+  };
+
+  const out = execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
+  const log = readFileSync(logFile, 'utf8');
+
+  assert.match(log, /curl .*https:\/\/raw\.githubusercontent\.com\/nvm-sh\/nvm\/v0\.42\.0\/install\.sh/);
+  assert.match(log, new RegExp(`nvm-installer NVM_DIR=${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.nvm`));
+  assert.match(log, new RegExp(`profile-ready:${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.zshrc`));
+  assert.match(log, /^nvm install --lts$/m);
+  assert.match(log, /^nvm alias default v22\.19\.0$/m);
+  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest$/m);
+  assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
+  assert.match(out, /0 failures,/);
+  assert.match(out, /Open a new terminal/);
+  assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
+  assert.equal(existsSync(join(home, '.agent-kit-state.json')), true);
+});
+
+test('setup.sh refuses to run nvm installer when SHA-256 checksum does not match', { skip: isWin }, t => {
   const home = makeTempDir(t);
   const repo = makeFakeRepo(t);
   const binDir = makeHermeticBin(t);
@@ -186,19 +267,12 @@ test('setup.sh installs nvm and Node LTS with npm when npm is missing', { skip: 
     PI_CODING_AGENT_DIR: '',
   };
 
-  const out = execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
-  const log = readFileSync(logFile, 'utf8');
-
-  assert.match(log, /curl .*https:\/\/raw\.githubusercontent\.com\/nvm-sh\/nvm\/v0\.42\.0\/install\.sh/);
-  assert.match(log, new RegExp(`nvm-installer NVM_DIR=${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.nvm`));
-  assert.match(log, new RegExp(`profile-ready:${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.zshrc`));
-  assert.match(log, /^nvm install --lts$/m);
-  assert.match(log, /^nvm alias default v22\.19\.0$/m);
-  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest$/m);
-  assert.match(out, /Ready:/);
-  assert.match(out, /Open a new terminal/);
-  assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
-  assert.equal(existsSync(join(home, '.agent-kit-state.json')), true);
+  assert.throws(
+    () => execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, stdio: 'pipe', encoding: 'utf8' }),
+    err => err.status !== 0 && /SHA-256 mismatch/.test(err.stderr)
+  );
+  assert.equal(existsSync(join(home, '.nvm/nvm.sh')), false);
+  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /nvm-installer/);
 });
 
 test('setup.sh loads existing nvm without reinstalling it when nvm already has npm', { skip: isWin }, t => {
@@ -226,6 +300,7 @@ test('setup.sh loads existing nvm without reinstalling it when nvm already has n
 
   const out = execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
   assert.doesNotMatch(out, /Open a new terminal/);
   assert.equal(existsSync(logFile), false);
 });
@@ -236,7 +311,7 @@ test('node kit.mjs install bootstraps nvm and npm when npm is missing from PATH'
   const binDir = makeHermeticBin(t);
   const logFile = join(home, 'calls.log');
 
-  writeMockCurlAndNvm(binDir, logFile);
+  const { sha256 } = writeMockCurlAndNvm(binDir, logFile);
 
   const env = {
     HOME: home,
@@ -244,6 +319,7 @@ test('node kit.mjs install bootstraps nvm and npm when npm is missing from PATH'
     SHELL: '/bin/zsh',
     TMPDIR: tmpdir(),
     PI_CODING_AGENT_DIR: '',
+    AGENT_KIT_NVM_INSTALL_SHA256: sha256,
   };
 
   const out = execFileSync(process.execPath, [join(repo, 'kit.mjs'), 'install'], { env, encoding: 'utf8' });
@@ -286,14 +362,13 @@ test('setup.sh works with bash profile, XDG_CONFIG_HOME, and wget fallback (dash
   const binDir = makeHermeticBin(t);
   const logFile = join(home, 'calls.log');
 
-  writeMockCurlAndNvm(binDir, logFile);
+  const { sha256 } = writeMockCurlAndNvm(binDir, logFile, { profileCheck: '$HOME/.bashrc' });
   // Replace curl with wget to exercise Linux wget fallback
   const curlScript = readFileSync(join(binDir, 'curl'), 'utf8');
   rmSync(join(binDir, 'curl'));
   writeExecutable(join(binDir, 'wget'), curlScript
     .replace('echo "curl $*"', 'echo "wget $*"')
     .replace('"$1" = "-o"', '"$1" = "-qO"')
-    .replace('if [ -f "$HOME/.zshrc" ]; then\n  echo "profile-ready:$HOME/.zshrc"', 'if [ -f "$HOME/.bashrc" ]; then\n  echo "profile-ready:$HOME/.bashrc"')
   );
 
   const env = {
@@ -303,6 +378,7 @@ test('setup.sh works with bash profile, XDG_CONFIG_HOME, and wget fallback (dash
     SHELL: '/bin/bash',
     TMPDIR: tmpdir(),
     PI_CODING_AGENT_DIR: '',
+    AGENT_KIT_NVM_INSTALL_SHA256: sha256,
   };
 
   const shell = existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh';
@@ -313,6 +389,7 @@ test('setup.sh works with bash profile, XDG_CONFIG_HOME, and wget fallback (dash
   assert.match(log, new RegExp(`nvm-installer NVM_DIR=${xdg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/nvm`));
   assert.match(log, new RegExp(`profile-ready:${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.bashrc`));
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
 });
 
 test('setup.sh ignores Windows npm.cmd shims under WSL and installs Linux nvm + npm', { skip: isWin }, t => {
@@ -324,7 +401,7 @@ test('setup.sh ignores Windows npm.cmd shims under WSL and installs Linux nvm + 
 
   writeExecutable(join(winNodeDir, 'npm'), '#!/bin/sh\necho "win-npm"\n');
   writeFileSync(join(winNodeDir, 'npm.cmd'), '@echo win-npm\r\n');
-  writeMockCurlAndNvm(binDir, logFile);
+  const { sha256 } = writeMockCurlAndNvm(binDir, logFile, { profileCheck: '$HOME/.bashrc' });
 
   const env = {
     HOME: home,
@@ -333,6 +410,7 @@ test('setup.sh ignores Windows npm.cmd shims under WSL and installs Linux nvm + 
     SHELL: '/bin/bash',
     TMPDIR: tmpdir(),
     PI_CODING_AGENT_DIR: '',
+    AGENT_KIT_NVM_INSTALL_SHA256: sha256,
   };
 
   const out = execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
@@ -340,11 +418,13 @@ test('setup.sh ignores Windows npm.cmd shims under WSL and installs Linux nvm + 
 
   assert.match(log, /^nvm install --lts$/m);
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
 });
 
 test('setup.ps1 installs NVM for Windows and LTS Node/npm only when npm is missing', () => {
   const ps1 = readFileSync(new URL('./setup.ps1', repoRoot), 'utf8');
   assert.match(ps1, /\[switch\]\$EnsureNpmOnly/);
+  assert.match(ps1, /\[switch\]\$NoDoctor/);
   assert.match(ps1, /\[string\]\$BinDirFile/);
   assert.match(ps1, /if \(Find-App 'npm'\) \{ return \}/);
   assert.match(ps1, /\$script:InstalledNvm = \$false/);
@@ -354,8 +434,21 @@ test('setup.ps1 installs NVM for Windows and LTS Node/npm only when npm is missi
   assert.match(ps1, /UTF8Encoding\]::new\(\$false\)/);
 });
 
+function findCleanWinGitDir() {
+  for (const raw of (process.env.PATH ?? '').split(';')) {
+    const dir = raw.trim().replace(/^"(.*)"$/, '$1');
+    if (!dir || !existsSync(join(dir, 'git.exe'))) continue;
+    const hasConflict = ['node.exe', 'npm.cmd', 'npm.exe', 'winget.exe', 'pi.cmd', 'pi.exe'].some(f => existsSync(join(dir, f)));
+    if (!hasConflict) return dir;
+  }
+  return null;
+}
+
 function makeWinEnv(home, localAppData, binDir, extra = {}) {
   const sysRoot = process.env.SystemRoot || 'C:\\Windows';
+  const gitDir = findCleanWinGitDir();
+  const pathEntries = [binDir, `${sysRoot}\\System32`, `${sysRoot}\\System32\\WindowsPowerShell\\v1.0`];
+  if (gitDir) pathEntries.push(gitDir);
   return {
     ...process.env,
     HOME: home,
@@ -365,7 +458,7 @@ function makeWinEnv(home, localAppData, binDir, extra = {}) {
     NVM_SYMLINK: '',
     PI_CODING_AGENT_DIR: '',
     AGENT_KIT_SKIP_REGISTRY_PATH: '1',
-    PATH: [binDir, `${sysRoot}\\System32`, `${sysRoot}\\System32\\WindowsPowerShell\\v1.0`].join(';'),
+    PATH: pathEntries.join(';'),
     ...extra,
   };
 }
@@ -404,7 +497,7 @@ function makeWinMocks(t, logFile) {
   return { nodeSrc, npmSrc, nvmSrc };
 }
 
-test('setup.ps1 skips nvm when npm is already on PATH and updates existing pi (Windows)', { skip: !isWin }, t => {
+test('setup.ps1 skips nvm when npm is already on PATH, updates existing pi, and runs doctor (Windows)', { skip: !isWin }, t => {
   const home = makeTempDir(t);
   const localAppData = makeTempDir(t);
   const repo = makeFakeRepo(t);
@@ -434,16 +527,49 @@ test('setup.ps1 skips nvm when npm is already on PATH and updates existing pi (W
 
   assert.match(out, /Updated pi from 1\.9\.0 to 1\.10\.0/);
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
+  assert.match(out, /0 failures,/);
   assert.doesNotMatch(out, /Open a new PowerShell window/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
   assert.match(log, /^pi update --self --no-approve\r?$/m);
   assert.equal(readFileSync(piVerFile, 'utf8').trim(), '1.10.0');
   assert.ok(!log.includes('winget-should-not-run'));
 
-  // Offline mode skips pi update --self
+  // -NoDoctor skips doctor and --no-pi-update skips pi update --self
   writeFileSync(logFile, '');
-  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(repo, 'setup.ps1')], { env: { ...env, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  const noDocOut = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(repo, 'setup.ps1'), '-NoDoctor', '--no-pi-update'], { env, encoding: 'utf8' });
+  assert.match(noDocOut, /Ready:/);
+  assert.doesNotMatch(noDocOut, /Agent Kit Doctor/);
   assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
+
+  // update.mjs --offline skips git pull and pi update --self
+  writeFileSync(logFile, '');
+  execFileSync(process.execPath, [join(repo, 'update.mjs'), '--offline'], { env, encoding: 'utf8' });
+  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
+});
+
+test('kit.mjs install warns and continues when pi update --self fails (Windows)', { skip: !isWin }, t => {
+  const home = makeTempDir(t);
+  const localAppData = makeTempDir(t);
+  const repo = makeFakeRepo(t);
+  const binDir = makeTempDir(t);
+
+  writeFileSync(join(binDir, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
+  writeFileSync(join(binDir, 'npm.cmd'), '@echo 10.9.0\r\n');
+  writeFileSync(join(binDir, 'pi.cmd'), [
+    '@echo off',
+    'if "%~1"=="update" (',
+    '  echo Error: Could not determine latest pi version. 1>&2',
+    '  exit /b 1',
+    ')',
+    'echo 1.10.0',
+    '',
+  ].join('\r\n'));
+
+  const env = makeWinEnv(home, localAppData, binDir);
+  const out = execFileSync(process.execPath, [join(repo, 'kit.mjs'), 'install'], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  assert.match(out, /Ready:/);
+  assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
 });
 
 test('setup.ps1 installs NVM for Windows and Node LTS when npm is missing (Windows)', { skip: !isWin }, t => {
@@ -472,6 +598,8 @@ test('setup.ps1 installs NVM for Windows and Node LTS when npm is missing (Windo
   assert.match(log, /^nvm use lts\r?$/m);
   assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest\r?$/m);
   assert.match(out, /Ready:/);
+  assert.match(out, /Agent Kit Doctor/);
+  assert.match(out, /0 failures,/);
   assert.match(out, /Open a new PowerShell window/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
 });

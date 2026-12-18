@@ -91,7 +91,7 @@ function ensurePiOnPath() {
     return piVersion();
   }
 }
-function ensurePi(snapshotPi) {
+function ensurePi(snapshotPi, { skipUpdate = false } = {}) {
   let installed = false;
   try {
     piVersion();
@@ -107,8 +107,12 @@ function ensurePi(snapshotPi) {
     return;
   }
 
-  if (process.env.PI_OFFLINE !== '1') {
-    run('pi', ['update', '--self', '--no-approve']);
+  if (!skipUpdate) {
+    try {
+      run('pi', ['update', '--self', '--no-approve']);
+    } catch (e) {
+      console.warn(`Warning: pi self-update failed (${e.message}); continuing with existing Pi.`);
+    }
   }
   const current = piVersion();
   if (current !== snapshotPi) console.warn(`Pi is ${current}; snapshot used ${snapshotPi}.`);
@@ -264,7 +268,8 @@ function capture() {
   console.log('Review git status and diffs before pushing.');
 }
 
-function install() {
+function install(args = []) {
+  const skipPiUpdate = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-pi-update');
   const { pi, imageGeneration, settings: config, removed } = json(manifest);
   for (const source of config.packages) {
     const name = pkgName(source);
@@ -340,7 +345,7 @@ function install() {
   }
 
   const installedNpm = ensureNpm();
-  ensurePi(pi);
+  ensurePi(pi, { skipUpdate: skipPiUpdate });
 
   const backupEntries = [];
   for (const c of changes) if (c.old) backupEntries.push({ rel: c.rel, old: c.old });
@@ -401,11 +406,12 @@ function install() {
 }
 
 function update(args) {
-  if (!args.includes('--no-pull')) {
+  if (!args.includes('--no-pull') && !args.includes('--offline')) {
     run('git', ['-C', repo, 'pull', '--ff-only'], repo);
   }
+  const installArgs = args.filter(a => a === '--no-pi-update' || a === '--offline');
   // Spawn a fresh process so any git-pulled updates to kit.mjs take effect immediately.
-  run(process.execPath, [join(repo, 'kit.mjs'), 'install']);
+  run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
 }
 
 const isMain = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
@@ -414,10 +420,10 @@ if (isMain) {
   const cmd = process.argv[2];
   const args = process.argv.slice(3);
   if (cmd === 'capture') capture();
-  else if (cmd === 'install') install();
+  else if (cmd === 'install') install(args);
   else if (cmd === 'update') update(args);
   else if (cmd === 'doctor') {
     const { doctor } = await import('./doctor.mjs');
     await doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion });
-  } else throw Error('Usage: node kit.mjs install|update [--no-pull]|capture|doctor [--keys]');
+  } else throw Error('Usage: node kit.mjs install [--no-pi-update|--offline]|update [--no-pull|--no-pi-update|--offline]|capture|doctor [--keys]');
 }

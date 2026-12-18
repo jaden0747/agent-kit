@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
   [switch]$EnsureNpmOnly,
+  [switch]$NoDoctor,
   [string]$BinDirFile,
   [Parameter(ValueFromRemainingArguments = $true)]
   [string[]]$KitArgs
@@ -125,6 +126,9 @@ if (-not $nodeCmd) {
 
 $nodeArgs = @((Join-Path $RepoDir 'kit.mjs'))
 if ($KitArgs -and $KitArgs.Count -gt 0) {
+  if ($KitArgs[0].StartsWith('-')) {
+    $nodeArgs += 'install'
+  }
   $nodeArgs += $KitArgs
 } else {
   $nodeArgs += 'install'
@@ -132,6 +136,26 @@ if ($KitArgs -and $KitArgs.Count -gt 0) {
 & $nodeCmd.Source @nodeArgs
 if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE
+}
+
+if (-not $NoDoctor -and $nodeArgs.Count -ge 2 -and $nodeArgs[1] -eq 'install') {
+  if (-not (Find-App 'pi')) {
+    $npmCmd = Find-App 'npm'
+    if ($npmCmd) {
+      $npmPrefix = (& $npmCmd.Source prefix -g 2>$null | Select-Object -First 1)
+      if ($npmPrefix) {
+        $npmPrefix = $npmPrefix.Trim()
+        if ($npmPrefix -and (Test-Path -LiteralPath $npmPrefix)) {
+          $env:PATH = "$npmPrefix;$env:PATH"
+        }
+      }
+    }
+  }
+  Write-Host ''
+  & $nodeCmd.Source (Join-Path $RepoDir 'kit.mjs') 'doctor'
+  if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+  }
 }
 
 if ($script:InstalledNvm) {
