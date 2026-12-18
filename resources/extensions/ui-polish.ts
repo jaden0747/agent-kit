@@ -28,6 +28,7 @@ import {
   formatDuration,
   formatHeaderMetadata,
   formatThinkingTokens,
+  getThinkboxShortcutConfig,
   loadUiPolishPrefs,
   matchThinkingBoxFallbackInput,
   parseThinkingCommandArgs,
@@ -530,9 +531,7 @@ function buildThinkingBoxComponent(
       const out = [topLine];
       let hintCandidates: string[];
 
-      const isMac = process.platform === "darwin";
-      const toggleHint = isMac ? "⌃⇧T" : "Alt+T";
-      const scrollHint = isMac ? "⌃⇧J/K" : "Alt+J/K";
+      const { toggleHint, scrollHint } = getThinkboxShortcutConfig();
 
       if (!hasText) {
         scroll.offset = 0;
@@ -1224,7 +1223,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     scrollThinkingBox(-3);
   };
 
-  pi.registerShortcut("ctrl+shift+t", {
+  const thinkboxShortcuts = getThinkboxShortcutConfig();
+  pi.registerShortcut(thinkboxShortcuts.togglePrimaryKey, {
     description: "Toggle the model thinking box",
     handler: toggleShortcutHandler,
   });
@@ -1256,7 +1256,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     getArgumentCompletions(prefix: string) {
       const p = prefix.trim().toLowerCase();
       if (p.includes(" ")) return null;
-      const shortcutLabel = process.platform === "darwin" ? "⌃⇧T / ⌥T" : "Ctrl+Shift+T / Alt+T";
+      const shortcutLabel = thinkboxShortcuts.toggleCommandLabel;
       const items = [
         { value: "toggle", label: "toggle", description: `Show or hide the thinking box (${shortcutLabel})` },
         { value: "on", label: "on", description: "Show the live thinking box" },

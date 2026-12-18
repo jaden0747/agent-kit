@@ -12,6 +12,7 @@ import {
   formatHeaderMetadata,
   formatThinkingTokens,
   formatZenFooterParts,
+  getThinkboxShortcutConfig,
   loadUiPolishPrefs,
   matchThinkingBoxFallbackInput,
   parseDiffStats,
@@ -305,6 +306,24 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("˚", { platform: "darwin", matchesKey: legacyMatcher }), "scrollUp");
   assert.equal(matchThinkingBoxFallbackInput("∆", { platform: "darwin", matchesKey: legacyMatcher }), "scrollDown");
   assert.equal(matchThinkingBoxFallbackInput("†", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+});
+
+test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ctrl+Shift+T elsewhere", () => {
+  assert.deepEqual(getThinkboxShortcutConfig("darwin"), {
+    togglePrimaryKey: "super+shift+t",
+    toggleHint: "⌘⇧T",
+    toggleCommandLabel: "⌘⇧T / ⌥T",
+    scrollHint: "⌃⇧J/K",
+  });
+
+  for (const platform of ["linux", "win32"]) {
+    assert.deepEqual(getThinkboxShortcutConfig(platform), {
+      togglePrimaryKey: "ctrl+shift+t",
+      toggleHint: "Alt+T",
+      toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
+      scrollHint: "Alt+J/K",
+    });
+  }
 });
 
 

@@ -529,6 +529,30 @@ export function formatZenFooterParts(snapshot: ZenFooterSnapshot): { left: strin
 
 // --- Thinking Box Helpers ---
 
+export interface ThinkboxShortcutConfig {
+  togglePrimaryKey: "super+shift+t" | "ctrl+shift+t";
+  toggleHint: string;
+  toggleCommandLabel: string;
+  scrollHint: string;
+}
+
+export function getThinkboxShortcutConfig(platform: NodeJS.Platform = process.platform): ThinkboxShortcutConfig {
+  if (platform === "darwin") {
+    return {
+      togglePrimaryKey: "super+shift+t",
+      toggleHint: "⌘⇧T",
+      toggleCommandLabel: "⌘⇧T / ⌥T",
+      scrollHint: "⌃⇧J/K",
+    };
+  }
+  return {
+    togglePrimaryKey: "ctrl+shift+t",
+    toggleHint: "Alt+T",
+    toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
+    scrollHint: "Alt+J/K",
+  };
+}
+
 export type ThinkingBoxCommand = "on" | "off" | "toggle" | "full" | "clear";
 
 export function parseThinkingCommandArgs(rawArgs: string): ThinkingBoxCommand | undefined {
