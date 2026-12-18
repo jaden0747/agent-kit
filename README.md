@@ -1,13 +1,13 @@
 # Agent Kit
 
-My private Pi setup for macOS, Linux (including WSL), and native Windows PowerShell (experimental). Includes the animated prompt and two-row footer, Orca integrations, VS Code Dark Modern theme, shared skills, portable preferences and pinned npm plugins. See `kit.json` for exact versions.
+My personal Pi setup for macOS, Linux (including WSL), and native Windows PowerShell (experimental). Includes the animated prompt and two-row footer, Orca integrations, VS Code Dark Modern theme, shared skills, portable preferences and pinned npm plugins. See `kit.json` for exact versions.
 
 ## New machine
 
-Requires Git and GitHub CLI signed in to the private repo (`gh auth login`). If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically, then installs Pi if absent or updates it via `pi update --self` if an update is available. Close Pi before installing.
+Requires Git. If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically, then installs Pi if absent or updates it via `pi update --self` if an update is available. Close Pi before installing.
 
 ```sh
-gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && "$HOME/agent-kit/setup.sh"
+git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit" && "$HOME/agent-kit/setup.sh"
 ```
 
 Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. Some skills are explicitly manual: use `/skill:tdd`, for example. Orca features require the Orca app/CLI and its own permissions; install those separately. Terminal fonts are not installed.
@@ -17,7 +17,7 @@ Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. 
 Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. If `npm` is not installed, `setup.ps1` installs NVM for Windows (`winget`) and Node.js LTS (with `npm`) before running `kit.mjs install`. Run these commands in the Windows shell, not in WSL:
 
 ```powershell
-gh repo clone jaden0747/agent-kit "$HOME/agent-kit"
+git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 & "$HOME/agent-kit/setup.ps1"
 ```
 
@@ -117,4 +117,4 @@ Manage Orca skills separately. Capture, install and update leave `orca-*` and `o
 
 Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,agents,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
 
-No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Keep it private. Only install revisions you trust: Pi extensions and npm packages execute code.
+No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Only install revisions you trust: Pi extensions and npm packages execute code.
