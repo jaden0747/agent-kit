@@ -547,8 +547,8 @@ export function getThinkboxShortcutConfig(platform: NodeJS.Platform = process.pl
   }
   return {
     togglePrimaryKey: "ctrl+shift+t",
-    toggleHint: "Alt+T",
-    toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
+    toggleHint: "Alt+Shift+T",
+    toggleCommandLabel: "Alt+Shift+T / Ctrl+Shift+T",
     scrollHint: "Alt+J/K",
   };
 }
@@ -693,15 +693,25 @@ export function stabilizeHardwareCursorFrame(chunk: string): string {
 
 export type ThinkingBoxShortcutAction = "toggle" | "scrollUp" | "scrollDown";
 
+export type ThinkingBoxFallbackKeyId =
+  | "alt+t"
+  | "alt+k"
+  | "alt+j"
+  | "alt+shift+t"
+  | "alt+shift+k"
+  | "alt+shift+j";
+
 export interface ThinkingBoxFallbackOptions {
   platform: string;
-  matchesKey: (data: string, keyId: "alt+t" | "alt+k" | "alt+j") => boolean;
+  matchesKey: (data: string, keyId: ThinkingBoxFallbackKeyId) => boolean;
 }
 
 /**
  * Resolve raw terminal input for Thinking Box shortcuts that Pi's `matchesKey`
  * does not match:
  * - macOS Option+T/K/J without Option-as-Meta (`†` / `˚` / `∆`).
+ * - Legacy ESC-prefixed Alt+Shift+T/K/J (`\x1bT` / `\x1bK` / `\x1bJ`), which
+ *   `pi-tui` does not map in legacy mode.
  * - Legacy ESC-prefixed Alt+T/K/J (`\x1bt` / `\x1bk` / `\x1bj`) when `pi-tui`
  *   negotiates the Kitty keyboard protocol (e.g. Windows Terminal 1.25+ over
  *   WSL2/ConPTY) and therefore rejects legacy `\x1b<key>` sequences.
@@ -715,8 +725,11 @@ export function matchThinkingBoxFallbackInput(
     if (data === "˚") return "scrollUp";
     if (data === "∆") return "scrollDown";
   }
+  if (data === "\x1bT" && !options.matchesKey(data, "alt+shift+t")) return "toggle";
   if (data === "\x1bt" && !options.matchesKey(data, "alt+t")) return "toggle";
+  if (data === "\x1bK" && !options.matchesKey(data, "alt+shift+k")) return "scrollUp";
   if (data === "\x1bk" && !options.matchesKey(data, "alt+k")) return "scrollUp";
+  if (data === "\x1bJ" && !options.matchesKey(data, "alt+shift+j")) return "scrollDown";
   if (data === "\x1bj" && !options.matchesKey(data, "alt+j")) return "scrollDown";
   return undefined;
 }

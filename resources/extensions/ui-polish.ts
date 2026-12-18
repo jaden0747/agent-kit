@@ -1228,6 +1228,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     description: "Toggle the model thinking box",
     handler: toggleShortcutHandler,
   });
+  pi.registerShortcut("alt+shift+t", {
+    description: "Toggle the model thinking box (Alt+Shift)",
+    handler: toggleShortcutHandler,
+  });
   pi.registerShortcut("alt+t", {
     description: "Toggle the model thinking box (Alt)",
     handler: toggleShortcutHandler,
@@ -1237,6 +1241,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     description: "Scroll thinking box up",
     handler: scrollUpShortcutHandler,
   });
+  pi.registerShortcut("alt+shift+k", {
+    description: "Scroll thinking box up (Alt+Shift)",
+    handler: scrollUpShortcutHandler,
+  });
   pi.registerShortcut("alt+k", {
     description: "Scroll thinking box up (Alt)",
     handler: scrollUpShortcutHandler,
@@ -1244,6 +1252,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   pi.registerShortcut("ctrl+shift+j", {
     description: "Scroll thinking box down",
+    handler: scrollDownShortcutHandler,
+  });
+  pi.registerShortcut("alt+shift+j", {
+    description: "Scroll thinking box down (Alt+Shift)",
     handler: scrollDownShortcutHandler,
   });
   pi.registerShortcut("alt+j", {

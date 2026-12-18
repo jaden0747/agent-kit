@@ -283,6 +283,11 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
     (data === "\x1bt" && keyId === "alt+t") ||
     (data === "\x1bk" && keyId === "alt+k") ||
     (data === "\x1bj" && keyId === "alt+j");
+  const shiftAwareMatcher = (data, keyId) =>
+    legacyMatcher(data, keyId) ||
+    (data === "\x1bT" && keyId === "alt+shift+t") ||
+    (data === "\x1bK" && keyId === "alt+shift+k") ||
+    (data === "\x1bJ" && keyId === "alt+shift+j");
 
   // Windows Terminal 1.25+ over WSL2/ConPTY: Kitty protocol is active so matchesKey
   // rejects legacy ESC-prefixed Alt+T/K/J sequences; fallback catches them.
@@ -290,15 +295,25 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollUp");
   assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollDown");
 
+  // Legacy ESC-prefixed Alt+Shift+T/K/J (\x1bT/\x1bK/\x1bJ) is not matched by pi-tui even in legacy mode.
+  assert.equal(matchThinkingBoxFallbackInput("\x1bT", { platform: "linux", matchesKey: legacyMatcher }), "toggle");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bK", { platform: "linux", matchesKey: legacyMatcher }), "scrollUp");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bJ", { platform: "linux", matchesKey: legacyMatcher }), "scrollDown");
+
   // When matchesKey already handles legacy ESC-prefixed sequences, yield to pi.registerShortcut
   // so shortcuts never double-fire.
   assert.equal(matchThinkingBoxFallbackInput("\x1bt", { platform: "linux", matchesKey: legacyMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: legacyMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: legacyMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bT", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bK", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bJ", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
 
   // Kitty CSI-u sequences and unrelated input are left to Pi's normal shortcut pipeline.
   assert.equal(matchThinkingBoxFallbackInput("\x1b[116;3u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[116;4u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("t", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("T", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1b", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
 
   // macOS without Option-as-Meta still matches †/˚/∆ on darwin only.
@@ -308,7 +323,7 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("†", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
 });
 
-test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ctrl+Shift+T elsewhere", () => {
+test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Alt+Shift+T / Ctrl+Shift+T elsewhere", () => {
   assert.deepEqual(getThinkboxShortcutConfig("darwin"), {
     togglePrimaryKey: "super+shift+t",
     toggleHint: "⌘⇧T",
@@ -319,8 +334,8 @@ test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ct
   for (const platform of ["linux", "win32"]) {
     assert.deepEqual(getThinkboxShortcutConfig(platform), {
       togglePrimaryKey: "ctrl+shift+t",
-      toggleHint: "Alt+T",
-      toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
+      toggleHint: "Alt+Shift+T",
+      toggleCommandLabel: "Alt+Shift+T / Ctrl+Shift+T",
       scrollHint: "Alt+J/K",
     });
   }
