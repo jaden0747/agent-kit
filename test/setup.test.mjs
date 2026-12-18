@@ -260,7 +260,7 @@ test('setup.sh fails cleanly when downloading nvm installer fails', { skip: isWi
   assert.equal(existsSync(join(home, '.nvm/nvm.sh')), false);
 });
 
-test('setup.sh works under dash with bash profile, XDG_CONFIG_HOME, and wget fallback (Linux)', { skip: isWin || !existsSync('/bin/dash') }, t => {
+test('setup.sh works with bash profile, XDG_CONFIG_HOME, and wget fallback (dash/sh)', { skip: isWin }, t => {
   const home = makeTempDir(t);
   const xdg = join(home, '.config');
   const repo = makeFakeRepo(t);
@@ -286,7 +286,8 @@ test('setup.sh works under dash with bash profile, XDG_CONFIG_HOME, and wget fal
     PI_CODING_AGENT_DIR: '',
   };
 
-  const out = execFileSync('/bin/dash', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
+  const shell = existsSync('/bin/dash') ? '/bin/dash' : '/bin/sh';
+  const out = execFileSync(shell, [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
   const log = readFileSync(logFile, 'utf8');
 
   assert.match(log, /wget -qO .*https:\/\/raw\.githubusercontent\.com\/nvm-sh\/nvm\/v0\.42\.0\/install\.sh/);

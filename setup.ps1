@@ -123,8 +123,13 @@ if (-not $nodeCmd) {
   throw 'node is not available on PATH.'
 }
 
-$forward = if ($KitArgs -and $KitArgs.Count -gt 0) { $KitArgs } else { @('install') }
-& $nodeCmd.Source (Join-Path $RepoDir 'kit.mjs') @forward
+$nodeArgs = @((Join-Path $RepoDir 'kit.mjs'))
+if ($KitArgs -and $KitArgs.Count -gt 0) {
+  $nodeArgs += $KitArgs
+} else {
+  $nodeArgs += 'install'
+}
+& $nodeCmd.Source @nodeArgs
 if ($LASTEXITCODE -ne 0) {
   exit $LASTEXITCODE
 }
