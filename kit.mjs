@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 const home = homedir();
@@ -47,6 +47,40 @@ function exec(bin, args, options) {
 }
 const run = (bin, args, cwd = home) => exec(bin, args, { cwd, stdio: 'inherit' });
 const piVersion = () => exec('pi', ['--version'], { cwd: home, encoding: 'utf8' }).trim();
+function hasNpm() {
+  try {
+    exec('npm', ['--version'], { cwd: home, stdio: 'ignore' });
+    return true;
+  } catch (e) {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  }
+}
+function prependPath(dir) {
+  if (!dir) return;
+  const entries = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+  if (!entries.includes(dir)) process.env.PATH = [dir, ...entries].join(delimiter);
+}
+function ensureNpm() {
+  if (hasNpm()) return false;
+  const win = process.platform === 'win32';
+  const script = join(repo, win ? 'setup.ps1' : 'setup.sh');
+  if (!existsSync(script)) throw Error(`npm is not installed and ${script} was not found.`);
+  const tmp = mkdtempSync(join(tmpdir(), 'agent-kit-npm-'));
+  const binDirFile = join(tmp, 'bin-dir');
+  try {
+    if (win) {
+      execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-EnsureNpmOnly', '-BinDirFile', binDirFile], { cwd: home, stdio: 'inherit' });
+    } else {
+      execFileSync('/bin/sh', [script, '--ensure-npm', '--write-bin-dir', binDirFile], { cwd: home, stdio: 'inherit' });
+    }
+    if (existsSync(binDirFile)) prependPath(readFileSync(binDirFile, 'utf8').replace(/^\uFEFF/, '').trim());
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+  if (!hasNpm()) throw Error('npm is still not available on PATH after setup.');
+  return true;
+}
 const pluginVersion = name => json(join(npmDir, 'node_modules', name, 'package.json')).version;
 const version = value => {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw Error(`Expected an exact version: ${value}`);
@@ -273,6 +307,8 @@ function install() {
     }
   }
 
+  const installedNpm = ensureNpm();
+
   try {
     const current = piVersion();
     if (current !== pi) console.warn(`Keeping existing Pi ${current}; snapshot used ${pi}.`);
@@ -331,6 +367,13 @@ function install() {
     `${missing.length} plugins installed/updated, ${packagesToRemove.length} removed, ${config.packages.length} verified. ` +
     'Start pi and use /login if needed.'
   );
+  if (installedNpm) {
+    console.log(
+      process.platform === 'win32'
+        ? 'Note: Open a new PowerShell window to use nvm, node, and npm in future sessions.'
+        : 'Note: Open a new terminal (or source your shell profile) to use nvm, node, and npm in future shells.'
+    );
+  }
 }
 
 function update(args) {

@@ -4,21 +4,21 @@ My private Pi setup for macOS, Linux (including WSL), and native Windows PowerSh
 
 ## New machine
 
-Requires Git, GitHub CLI signed in to the private repo (`gh auth login`), Node.js 22.19+ and npm with a writable global prefix on PATH. No sudo. Close Pi before installing.
+Requires Git and GitHub CLI signed in to the private repo (`gh auth login`). If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically before installing Pi. Close Pi before installing.
 
 ```sh
-gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && node "$HOME/agent-kit/kit.mjs" install
+gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && "$HOME/agent-kit/setup.sh"
 ```
 
 Start `pi`, then `/login` for your provider. Use `pi list` to inspect packages. Some skills are explicitly manual: use `/skill:tdd`, for example. Orca features require the Orca app/CLI and its own permissions; install those separately. Terminal fonts are not installed.
 
 ### Native Windows PowerShell
 
-Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. Run these commands in the Windows shell, not in WSL:
+Use Windows Terminal and Git for Windows. Native Windows and WSL normally have different Pi homes and credentials. If `npm` is not installed, `setup.ps1` installs NVM for Windows (`winget`) and Node.js LTS (with `npm`) before running `kit.mjs install`. Run these commands in the Windows shell, not in WSL:
 
 ```powershell
 gh repo clone jaden0747/agent-kit "$HOME/agent-kit"
-node "$HOME/agent-kit/kit.mjs" install
+& "$HOME/agent-kit/setup.ps1"
 ```
 
 If the footer says `No model`, run `/login` in Pi and select a provider, then `/model` if needed. Before a model is selected the kit leaves Pi's native editor in place. A normal prompt needs a configured model. If Enter is not working in Pi, exit and sign in from PowerShell instead (example for OpenAI Codex):
