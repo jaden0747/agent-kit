@@ -157,7 +157,7 @@ export function* files(dir, root, prefix = '') {
   if (!stat(dir)) return;
   if (!stat(dir).isDirectory()) throw Error(`Not a real directory: ${dir}`);
   for (const item of readdirSync(dir, { withFileTypes: true })) {
-    if (item.name.startsWith('.') || item.name === 'node_modules') continue;
+    if (item.name.startsWith('.') || item.name === 'node_modules' || item.name === '__pycache__') continue;
     if (!prefix && isOrcaSkill(root, item.name)) continue;
     const path = join(dir, item.name);
     const rel = join(prefix, item.name);

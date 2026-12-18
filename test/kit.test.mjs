@@ -49,15 +49,17 @@ test('syncs imageGeneration and defaults optional tools to dynamic without captu
   assert.ok(!readFileSync(manifest, 'utf8').includes('fast'));
 });
 
-test('collects supported resource extensions and pre-commit hooks while skipping dotfiles and node_modules', t => {
+test('collects supported resource extensions and pre-commit hooks while skipping dotfiles, node_modules, and __pycache__', t => {
   const root = makeTempDir(t);
   mkdirSync(join(root, 'assets', 'hooks'), { recursive: true });
   mkdirSync(join(root, 'node_modules', 'pkg'), { recursive: true });
+  mkdirSync(join(root, 'scripts', '__pycache__'), { recursive: true });
   writeFileSync(join(root, 'SKILL.md'), '# skill\n');
   writeFileSync(join(root, 'assets', 'hooks', 'pre-commit'), '#!/bin/sh\n');
   writeFileSync(join(root, 'assets', 'hooks', 'config.json'), '{}\n');
   writeFileSync(join(root, '.DS_Store'), 'ignored');
   writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), '');
+  writeFileSync(join(root, 'scripts', '__pycache__', 'mod.cpython-314.pyc'), '');
 
   const found = [...files(root)].map(rel => rel.replaceAll('\\', '/')).sort();
   assert.deepEqual(found, [

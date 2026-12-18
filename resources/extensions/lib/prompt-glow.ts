@@ -3,14 +3,32 @@ import { CustomEditor, type ExtensionContext } from "@earendil-works/pi-coding-a
 import { type Color, mixColors, rgbColor, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 
 export type Activity = "BACKGROUND" | "READY" | "THINKING" | "GENERATING" | "TOOLS" | "WAITING" | "ERROR";
-type Mode = Activity | "COMPLETE" | "COMPACTING";
+export type GlowMode = Activity | "COMPLETE" | "COMPACTING";
+type Mode = GlowMode;
+
+export interface GlowClockSnapshot {
+  mode: GlowMode;
+  started: number;
+  elapsed: number;
+  active: boolean;
+}
+
+const GLOW_STATE_SYMBOL = Symbol.for("agent-kit.promptGlowState");
+
+function setSharedGlowState(snapshot: GlowClockSnapshot | undefined): void {
+  (globalThis as Record<symbol, GlowClockSnapshot | undefined>)[GLOW_STATE_SYMBOL] = snapshot;
+}
+
+export function getPromptGlowState(): GlowClockSnapshot | undefined {
+  return (globalThis as Record<symbol, GlowClockSnapshot | undefined>)[GLOW_STATE_SYMBOL];
+}
 
 // Mirrored color waves move from both edges toward the center every 2.8s.
 export function compressionPhase(x: number, now: number) {
   return (1 + Math.abs(2 * x - 1) * 0.8 + (now % 2800) / 2800) % 1;
 }
 const pulseMs = 900;
-const reduceRedraws = process.platform === "win32" || process.platform === "linux";
+const reduceRedraws = process.platform === "win32" || process.platform === "linux" || Boolean(process.env.TMUX);
 const verbs = {
   THINKING: ["Pondering", "Musing", "Percolating", "Imagining", "Contemplating", "Noodling"],
   GENERATING: ["Conjuring", "Crafting", "Weaving", "Composing", "Sculpting", "Brewing"],
@@ -23,6 +41,81 @@ export const auroraStops = [
   rgbColor(206, 108, 255), rgbColor(255, 109, 175), rgbColor(255, 172, 109),
   rgbColor(255, 132, 167), rgbColor(164, 109, 255),
 ];
+
+export function isWorkingGlowMode(state: GlowMode): boolean {
+  return state === "THINKING" || state === "GENERATING" || state === "TOOLS" || state === "BACKGROUND";
+}
+
+function buildColorRamp(from: Color, to: Color): Color[] {
+  return Array.from({ length: 64 }, (_, i) => mixColors(from, to, i / 63, "srgb"));
+}
+
+const auroraPalette: Color[] = auroraStops.flatMap((color, i) =>
+  buildColorRamp(color, auroraStops[(i + 1) % auroraStops.length]!),
+);
+
+export interface GlowBorderPainter {
+  colorAt(state: GlowClockSnapshot, x: number, bottom: boolean): Color;
+  paintText(text: string, state: GlowClockSnapshot, x: number, bottom: boolean): string;
+  paintRule(count: number, startCol: number, totalWidth: number, state: GlowClockSnapshot, bottom: boolean): string;
+}
+
+export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"]): GlowBorderPainter {
+  const dimColor = theme.colors?.dim ?? rgbColor(134, 134, 134);
+  const mintPalette = buildColorRamp(dimColor, rgbColor(115, 255, 195));
+  const coralPalette = buildColorRamp(dimColor, rgbColor(255, 116, 101));
+
+  const colorAt = (state: GlowClockSnapshot, x: number, bottom: boolean): Color => {
+    const clampedX = Math.max(0, Math.min(1, x));
+    if (state.mode === "COMPACTING") {
+      const idx = Math.min(
+        auroraPalette.length - 1,
+        Math.max(0, Math.floor(compressionPhase(clampedX, state.started + state.elapsed) * auroraPalette.length)),
+      );
+      return auroraPalette[idx]!;
+    }
+    const position = bottom ? 1 - clampedX / 2 : clampedX / 2;
+    if (isWorkingGlowMode(state.mode)) {
+      const phase = (position + 1 - (state.elapsed % 6000) / 6000) % 1;
+      const idx = Math.min(auroraPalette.length - 1, Math.max(0, Math.floor(phase * auroraPalette.length)));
+      return auroraPalette[idx]!;
+    }
+    const pulse = state.mode === "ERROR" ? coralPalette : mintPalette;
+    const progress = Math.max(0, (state.elapsed / pulseMs - Math.abs(clampedX - 0.5) * 0.4) / 0.8);
+    return pulse[Math.round(63 * wave(Math.min(1, progress)))]!;
+  };
+
+  const paintText = (text: string, state: GlowClockSnapshot, x: number, bottom: boolean): string => {
+    if (!text) return "";
+    if (typeof theme.style === "function") {
+      return theme.style(text, { fg: colorAt(state, x, bottom) });
+    }
+    return theme.fg("accent", text);
+  };
+
+  const paintRule = (
+    count: number,
+    startCol: number,
+    totalWidth: number,
+    state: GlowClockSnapshot,
+    bottom: boolean,
+  ): string => {
+    if (count <= 0) return "";
+    const width = Math.max(1, totalWidth);
+    const step = reduceRedraws ? Math.ceil(width / 32) : 1;
+    let out = "";
+    for (let col = startCol; col < startCol + count;) {
+      const left = col - (col % step);
+      const right = Math.min(left + step, width);
+      const run = Math.min(left + step - col, startCol + count - col);
+      out += paintText("─".repeat(run), state, (left + right) / (2 * width), bottom);
+      col += run;
+    }
+    return out;
+  };
+
+  return { colorAt, paintText, paintRule };
+}
 
 // Keep raw arguments, commands and directory names out of the prompt border.
 export function toolActivity(name: string, args?: { path?: unknown; command?: unknown }) {
@@ -79,6 +172,11 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   let elapsed = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let repaint: (() => void) | undefined;
+
+  function publishGlowState() {
+    setSharedGlowState({ mode, started, elapsed, active: Boolean(timer) });
+  }
+  publishGlowState();
 
   function cell(x: number, bottom: boolean) {
     if (mode === "COMPACTING") {
@@ -158,8 +256,12 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   function startTimer() {
     timer = setInterval(() => {
       elapsed = performance.now() - started;
-      if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) setMode("READY");
-      else repaint?.();
+      if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) {
+        setMode("READY");
+      } else {
+        publishGlowState();
+        repaint?.();
+      }
     }, 1000 / fps);
     timer.unref();
   }
@@ -170,6 +272,7 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
     mode = next;
     if (continuous) {
       // Change labels without resetting the aurora or shimmer clock.
+      publishGlowState();
       updateWord();
       return;
     }
@@ -181,6 +284,7 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
       started = performance.now();
       startTimer();
     }
+    publishGlowState();
     repaint?.();
   }
   return Object.assign(setMode, {

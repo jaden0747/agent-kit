@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import {
+  DEFAULT_UI_POLISH_PREFS,
+  describeToolHeader,
+  extractLatestThinkingFromBranch,
+  extractThinkingFromContent,
+  formatDuration,
+  formatHeaderMetadata,
+  formatThinkingTokens,
+  formatZenFooterParts,
+  loadUiPolishPrefs,
+  parseDiffStats,
+  parseThinkingCommandArgs,
+  parseToggleMode,
+  saveUiPolishPrefs,
+  shortenToolPath,
+  sliceThinkingTail,
+  sliceThinkingWindow,
+  stabilizeHardwareCursorFrame,
+  summarizeToolResult,
+  transformAssistantMarkdown,
+} from "../resources/extensions/lib/ui-polish.ts";
+
+function makeTempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), "ui-polish-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test("prefs load defaults, persist atomically, and fall back safely on corrupt JSON", (t) => {
+  const dir = makeTempDir(t);
+  const file = join(dir, "ui-polish.json");
+
+  assert.deepEqual(loadUiPolishPrefs(file), DEFAULT_UI_POLISH_PREFS);
+
+  saveUiPolishPrefs(file, { zen: true, header: false, thinkingBox: false });
+  assert.deepEqual(loadUiPolishPrefs(file), { zen: true, header: false, thinkingBox: false });
+
+  writeFileSync(file, "{ bad json");
+  assert.deepEqual(loadUiPolishPrefs(file), DEFAULT_UI_POLISH_PREFS);
+});
+
+test("parseToggleMode parses on, off, toggle, and rejects unknown flags", () => {
+  assert.equal(parseToggleMode(""), "toggle");
+  assert.equal(parseToggleMode("toggle"), "toggle");
+  assert.equal(parseToggleMode("ON"), "on");
+  assert.equal(parseToggleMode("off"), "off");
+  assert.equal(parseToggleMode("banana"), undefined);
+});
+
+test("describeToolHeader formats paths, ranges, and commands cleanly", () => {
+  assert.equal(formatDuration(42), "42ms");
+  assert.equal(formatDuration(1840), "1.8s");
+  assert.equal(formatDuration(72_000), "1m12s");
+
+  assert.equal(shortenToolPath("/repo/src/core/parser.ts", "/repo"), "src/core/parser.ts");
+  assert.equal(shortenToolPath("/a/b/c/d/e/file.ts"), "…/d/e/file.ts");
+
+  assert.deepEqual(
+    describeToolHeader("read", { path: "/repo/src/index.ts", offset: 10, limit: 50 }, "/repo"),
+    { verb: "Read", target: "src/index.ts:10–59", meta: "" },
+  );
+  assert.deepEqual(
+    describeToolHeader("bash", { command: "node --test\n  --watch=false", timeout: 30 }),
+    { verb: "Bash", target: "node --test --watch=false", meta: "timeout 30s" },
+  );
+  assert.deepEqual(
+    describeToolHeader("grep", { pattern: "setHeader", path: "/repo/resources" }, "/repo"),
+    { verb: "Grep", target: '"setHeader" in resources', meta: "" },
+  );
+  assert.deepEqual(
+    describeToolHeader("write", { path: "README.md", content: "a\nb\nc" }),
+    { verb: "Write", target: "README.md", meta: "3 lines" },
+  );
+});
+
+test("summarizeToolResult extracts edit diffs, bash exit codes, and read truncation", () => {
+  const diff = [
+    "--- a/foo.ts",
+    "+++ b/foo.ts",
+    "@@ -1,3 +1,4 @@",
+    " const a = 1;",
+    "-const b = 2;",
+    "+const b = 3;",
+    "+const c = 4;",
+  ].join("\n");
+
+  const diffStats = parseDiffStats(diff);
+  assert.equal(diffStats.added, 2);
+  assert.equal(diffStats.removed, 1);
+
+  const editSummary = summarizeToolResult("edit", { content: [], details: { diff } }, false);
+  assert.equal(editSummary.badge, "+2 -1");
+  assert.equal(editSummary.previewLines.length, 3);
+
+  const bashErr = summarizeToolResult(
+    "bash",
+    {
+      content: [{ type: "text", text: "running tests...\nAssertionError: boom\nexit code: 1" }],
+      details: { exitCode: 1 },
+    },
+    true,
+  );
+  assert.match(bashErr.badge, /exit 1/);
+  assert.equal(bashErr.previewLines.length, 3);
+
+  const readTrunc = summarizeToolResult(
+    "read",
+    {
+      content: [{ type: "text", text: "l1\nl2\nl3" }],
+      details: { truncation: { truncated: true, totalLines: 200 } },
+    },
+    false,
+  );
+  assert.equal(readTrunc.badge, "3/200 lines (truncated)");
+  assert.equal(readTrunc.truncated, true);
+});
+
+test("transformAssistantMarkdown enhances alerts and task checklists while preserving code fences", () => {
+  const input = [
+    "> [!WARNING]",
+    "> Watch out for cache invalidation.",
+    "",
+    "> [!TIP] Use `/bloat` to inspect token usage.",
+    "",
+    "> Ordinary blockquote stays untouched.",
+    "",
+    "- [ ] Pending item",
+    "- [x] Completed item",
+    "  * [X] Nested done",
+    "",
+    "```markdown",
+    "> [!NOTE]",
+    "- [ ] Inside fenced code block",
+    "```",
+  ].join("\n");
+
+  const output = transformAssistantMarkdown(input);
+  assert.match(output, /^> \*\*▲ WARNING\*\*$/m);
+  assert.match(output, /^> \*\*✦ TIP\*\* — Use `\/bloat` to inspect token usage\.$/m);
+  assert.match(output, /^> Ordinary blockquote stays untouched\.$/m);
+  assert.match(output, /^- ☐ Pending item$/m);
+  assert.match(output, /^- ☑ Completed item$/m);
+  assert.match(output, /^  \* ☑ Nested done$/m);
+  assert.match(output, /```markdown\n> \[!NOTE\]\n- \[ \] Inside fenced code block\n```/);
+});
+
+test("header metadata and Zen footer parts format cleanly", () => {
+  const meta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    branch: "main",
+    dirty: true,
+    model: "gemini-4-neon",
+    thinking: "high",
+    zen: false,
+    commands: ["/pstash", "/bloat", "/zen"],
+  });
+  assert.equal(meta.titleLeft, "pi v1.10.0 · agent-kit");
+  assert.equal(meta.titleRight, "main *");
+  assert.equal(meta.modelSegment, "gemini-4-neon · high");
+  assert.equal(meta.commandsSegment, "/pstash  /bloat  /zen");
+
+  const zenParts = formatZenFooterParts({
+    model: "gemini-4-neon",
+    thinking: "medium",
+    percent: 41.6,
+    branch: "main",
+    dirty: true,
+    running: false,
+  });
+  assert.equal(zenParts.left, "zen · gemini-4-neon (medium)");
+  assert.equal(zenParts.right, "42% ctx · main*");
+});
+
+test("thinking-box helpers parse args, extract branch thinking, format tokens, and slice tail", () => {
+  assert.equal(parseThinkingCommandArgs(""), "toggle");
+  assert.equal(parseThinkingCommandArgs("show"), "on");
+  assert.equal(parseThinkingCommandArgs("hide"), "off");
+  assert.equal(parseThinkingCommandArgs("full"), "full");
+  assert.equal(parseThinkingCommandArgs("clear"), "clear");
+  assert.equal(parseThinkingCommandArgs("unknown"), undefined);
+
+  assert.equal(
+    extractThinkingFromContent([
+      { type: "thinking", thinking: "Step 1: inspect parser" },
+      { type: "text", text: "Final answer" },
+      { type: "thinking", thinking: "Step 2: verify edge cases" },
+    ]),
+    "Step 1: inspect parser\n\nStep 2: verify edge cases",
+  );
+
+  const latest = extractLatestThinkingFromBranch([
+    { type: "message", message: { role: "assistant", content: [{ type: "thinking", thinking: "Old thought" }] } },
+    { type: "message", message: { role: "user", content: [{ type: "text", text: "Next" }] } },
+    { type: "message", message: { role: "assistant", content: [{ type: "thinking", thinking: "Latest thought" }] } },
+    { type: "message", message: { role: "assistant", content: [{ type: "text", text: "No thinking here" }] } },
+  ]);
+  assert.equal(latest, "Latest thought");
+
+  assert.equal(formatThinkingTokens(""), "");
+  assert.equal(formatThinkingTokens("a".repeat(400)), "~100 tok");
+  assert.equal(formatThinkingTokens("a".repeat(6000)), "~1.5k tok");
+
+  const tail = sliceThinkingTail(["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"], 5);
+  assert.equal(tail.omittedAbove, 4);
+  assert.deepEqual(tail.lines, ["L5", "L6", "L7", "L8"]);
+
+  const short = sliceThinkingTail(["L1", "L2"], 5);
+  assert.equal(short.omittedAbove, 0);
+  assert.deepEqual(short.lines, ["L1", "L2"]);
+});
+
+test("sliceThinkingWindow supports bottom-anchored scrolling and clamps bounds cleanly", () => {
+  const lines = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"];
+
+  const atBottom = sliceThinkingWindow(lines, 4, 0);
+  assert.deepEqual(atBottom, {
+    lines: ["L5", "L6", "L7", "L8"],
+    startLine: 5,
+    endLine: 8,
+    totalLines: 8,
+    omittedAbove: 4,
+    omittedBelow: 0,
+    scrollFromBottom: 0,
+    maxScroll: 4,
+  });
+
+  const mid = sliceThinkingWindow(lines, 4, 2);
+  assert.deepEqual(mid, {
+    lines: ["L3", "L4", "L5", "L6"],
+    startLine: 3,
+    endLine: 6,
+    totalLines: 8,
+    omittedAbove: 2,
+    omittedBelow: 2,
+    scrollFromBottom: 2,
+    maxScroll: 4,
+  });
+
+  const atTop = sliceThinkingWindow(lines, 4, 99);
+  assert.deepEqual(atTop, {
+    lines: ["L1", "L2", "L3", "L4"],
+    startLine: 1,
+    endLine: 4,
+    totalLines: 8,
+    omittedAbove: 0,
+    omittedBelow: 4,
+    scrollFromBottom: 4,
+    maxScroll: 4,
+  });
+
+  const negativeClamped = sliceThinkingWindow(lines, 4, -5);
+  assert.equal(negativeClamped.scrollFromBottom, 0);
+  assert.deepEqual(negativeClamped.lines, ["L5", "L6", "L7", "L8"]);
+
+  const fits = sliceThinkingWindow(["A", "B"], 4, 3);
+  assert.equal(fits.maxScroll, 0);
+  assert.equal(fits.scrollFromBottom, 0);
+  assert.deepEqual(fits.lines, ["A", "B"]);
+});
+
+test("stabilizeHardwareCursorFrame hides cursor during synchronized row writes without double-injecting", () => {
+  const frame = "\x1b[?2026h\x1b[5;1H\x1b[2Khello\x1b[20;3H\x1b[?25h\x1b[?2026l";
+  const stabilized = stabilizeHardwareCursorFrame(frame);
+  assert.equal(stabilized, "\x1b[?2026h\x1b[?25l\x1b[5;1H\x1b[2Khello\x1b[20;3H\x1b[?25h\x1b[?2026l");
+  assert.equal(stabilizeHardwareCursorFrame(stabilized), stabilized);
+
+  // Non-synchronized writes or chunks without cursor visibility restore stay untouched.
+  assert.equal(stabilizeHardwareCursorFrame("plain text"), "plain text");
+  assert.equal(stabilizeHardwareCursorFrame("\x1b[?2026hno cursor toggle\x1b[?2026l"), "\x1b[?2026hno cursor toggle\x1b[?2026l");
+});
+
+

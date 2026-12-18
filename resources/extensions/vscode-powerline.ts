@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, relative, resolve } from "node:path";
-import { CONFIG_DIR_NAME, DEFAULT_COMPACTION_SETTINGS, estimateTokens, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { CONFIG_DIR_NAME, DEFAULT_COMPACTION_SETTINGS, estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { completionAlerts } from "./lib/completion.ts";
 import { dashboard } from "./lib/dashboard.ts";
 import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
@@ -10,6 +11,7 @@ import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { cacheSavings, forecast, recentGrowth } from "./lib/session-stats.ts";
 import { type Outcome, renderStatusline, TokenCounter, type Totals } from "./lib/statusline.ts";
+import { defaultPrefsPath, formatZenFooterParts, loadUiPolishPrefs } from "./lib/ui-polish.ts";
 
 // Pi 1.10 may expose a synthetic model before the first provider login.
 function selectedModel(ctx: ExtensionContext) {
@@ -131,6 +133,15 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let quotas: Quota[] = [];
   let showQuota = true;
   let quotaProvider: string | undefined;
+  let zenMode = loadUiPolishPrefs(defaultPrefsPath(getAgentDir())).zen;
+
+  pi.events.on("ui-polish:zen", (payload: unknown) => {
+    const next = Boolean((payload as { enabled?: boolean } | undefined)?.enabled);
+    if (next !== zenMode) {
+      zenMode = next;
+      requestRender?.();
+    }
+  });
 
   function clearQuota() {
     clearTimeout(quotaTimer);
@@ -447,6 +458,25 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             .filter(([key]) => key !== "vscode-powerline" && key !== "cachepoint")
             .sort(([left], [right]) => left.localeCompare(right))
             .map(([, value]) => value);
+          if (zenMode) {
+            const parts = formatZenFooterParts({
+              model: model?.id,
+              thinking: model ? ctx.thinkingLevel ?? "off" : "off",
+              percent: context?.percent,
+              branch: footerData.getGitBranch(),
+              dirty,
+              running,
+            });
+            const usable = Math.max(12, width - 2);
+            const leftStyled = theme.fg("dim", parts.left);
+            const rightStyled = parts.right ? theme.fg("dim", parts.right) : "";
+            const gap = rightStyled ? usable - visibleWidth(leftStyled) - visibleWidth(rightStyled) : 0;
+            const line =
+              rightStyled && gap >= 2
+                ? ` ${leftStyled}${" ".repeat(gap)}${rightStyled}`
+                : ` ${truncateToWidth(leftStyled, usable, "…")}`;
+            return [line];
+          }
           return renderStatusline(width, theme, {
             path, branch: footerData.getGitBranch(), dirty, statuses,
             elapsed: metrics?.format(false), performance: metrics?.format(), outcome,
