@@ -124,15 +124,25 @@ INSTALLER
 `);
 }
 
-test('setup.sh skips nvm installation when npm is already installed', { skip: isWin }, t => {
+test('setup.sh skips nvm installation when npm is already installed and updates existing pi', { skip: isWin }, t => {
   const home = makeTempDir(t);
   const repo = makeFakeRepo(t);
   const binDir = makeHermeticBin(t);
   const logFile = join(home, 'calls.log');
+  const piVerFile = join(home, 'pi-version');
+  writeFileSync(piVerFile, '1.9.0\n');
 
   writeExecutable(join(binDir, 'node'), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
   writeExecutable(join(binDir, 'npm'), `#!/bin/sh\necho "npm $*" >> "${logFile}"\necho "10.9.0"\n`);
-  writeExecutable(join(binDir, 'pi'), `#!/bin/sh\necho "1.10.0"\n`);
+  writeExecutable(join(binDir, 'pi'), `#!/bin/sh
+echo "pi $*" >> "${logFile}"
+if [ "$1" = "update" ]; then
+  echo "1.10.0" > "${piVerFile}"
+  echo "Updated pi from 1.9.0 to 1.10.0"
+  exit 0
+fi
+cat "${piVerFile}"
+`);
   writeExecutable(join(binDir, 'curl'), `#!/bin/sh\necho "curl-should-not-run" >> "${logFile}"\nexit 99\n`);
 
   const env = {
@@ -144,11 +154,20 @@ test('setup.sh skips nvm installation when npm is already installed', { skip: is
   };
 
   const out = execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env, encoding: 'utf8' });
+  const log = readFileSync(logFile, 'utf8');
+  assert.match(out, /Updated pi from 1\.9\.0 to 1\.10\.0/);
   assert.match(out, /Ready:/);
   assert.doesNotMatch(out, /Open a new terminal/);
   assert.equal(existsSync(join(home, '.nvm')), false);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
-  assert.ok(!existsSync(logFile) || !readFileSync(logFile, 'utf8').includes('curl-should-not-run'));
+  assert.match(log, /^pi update --self --no-approve$/m);
+  assert.equal(readFileSync(piVerFile, 'utf8').trim(), '1.10.0');
+  assert.ok(!log.includes('curl-should-not-run'));
+
+  // Offline mode skips pi update --self
+  writeFileSync(logFile, '');
+  execFileSync('/bin/sh', [join(repo, 'setup.sh')], { env: { ...env, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
 });
 
 test('setup.sh installs nvm and Node LTS with npm when npm is missing', { skip: isWin }, t => {
@@ -175,7 +194,7 @@ test('setup.sh installs nvm and Node LTS with npm when npm is missing', { skip: 
   assert.match(log, new RegExp(`profile-ready:${home.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\.zshrc`));
   assert.match(log, /^nvm install --lts$/m);
   assert.match(log, /^nvm alias default v22\.19\.0$/m);
-  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@1\.10\.0$/m);
+  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest$/m);
   assert.match(out, /Ready:/);
   assert.match(out, /Open a new terminal/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
@@ -231,7 +250,7 @@ test('node kit.mjs install bootstraps nvm and npm when npm is missing from PATH'
   const log = readFileSync(logFile, 'utf8');
 
   assert.match(log, /^nvm install --lts$/m);
-  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@1\.10\.0$/m);
+  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest$/m);
   assert.match(out, /Ready:/);
   assert.match(out, /Open a new terminal/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
@@ -385,25 +404,46 @@ function makeWinMocks(t, logFile) {
   return { nodeSrc, npmSrc, nvmSrc };
 }
 
-test('setup.ps1 skips nvm when npm is already on PATH (Windows)', { skip: !isWin }, t => {
+test('setup.ps1 skips nvm when npm is already on PATH and updates existing pi (Windows)', { skip: !isWin }, t => {
   const home = makeTempDir(t);
   const localAppData = makeTempDir(t);
   const repo = makeFakeRepo(t);
   const binDir = makeTempDir(t);
   const logFile = join(home, 'calls.log');
+  const piVerFile = join(home, 'pi-version');
+  writeFileSync(piVerFile, '1.9.0\r\n');
 
   writeFileSync(join(binDir, 'node.cmd'), `@"${process.execPath}" %*\r\n`);
   writeFileSync(join(binDir, 'npm.cmd'), `@echo off\r\necho npm %*>>"${logFile}"\r\necho 10.9.0\r\n`);
-  writeFileSync(join(binDir, 'pi.cmd'), '@echo 1.10.0\r\n');
+  writeFileSync(join(binDir, 'pi.cmd'), [
+    '@echo off',
+    `echo pi %*>>"${logFile}"`,
+    'if "%~1"=="update" (',
+    `  > "${piVerFile}" echo 1.10.0`,
+    '  echo Updated pi from 1.9.0 to 1.10.0',
+    '  exit /b 0',
+    ')',
+    `type "${piVerFile}"`,
+    '',
+  ].join('\r\n'));
   writeFileSync(join(binDir, 'winget.cmd'), `@echo off\r\necho winget-should-not-run>>"${logFile}"\r\nexit /b 99\r\n`);
 
   const env = makeWinEnv(home, localAppData, binDir);
   const out = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(repo, 'setup.ps1')], { env, encoding: 'utf8' });
+  const log = readFileSync(logFile, 'utf8');
 
+  assert.match(out, /Updated pi from 1\.9\.0 to 1\.10\.0/);
   assert.match(out, /Ready:/);
   assert.doesNotMatch(out, /Open a new PowerShell window/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
-  assert.ok(!existsSync(logFile) || !readFileSync(logFile, 'utf8').includes('winget-should-not-run'));
+  assert.match(log, /^pi update --self --no-approve\r?$/m);
+  assert.equal(readFileSync(piVerFile, 'utf8').trim(), '1.10.0');
+  assert.ok(!log.includes('winget-should-not-run'));
+
+  // Offline mode skips pi update --self
+  writeFileSync(logFile, '');
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(repo, 'setup.ps1')], { env: { ...env, PI_OFFLINE: '1' }, encoding: 'utf8' });
+  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /^pi update /m);
 });
 
 test('setup.ps1 installs NVM for Windows and Node LTS when npm is missing (Windows)', { skip: !isWin }, t => {
@@ -430,7 +470,7 @@ test('setup.ps1 installs NVM for Windows and Node LTS when npm is missing (Windo
   assert.match(log, /winget install -e --id AuthorSoftware\.NVMWindows/);
   assert.match(log, /^nvm install lts\r?$/m);
   assert.match(log, /^nvm use lts\r?$/m);
-  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@1\.10\.0\r?$/m);
+  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest\r?$/m);
   assert.match(out, /Ready:/);
   assert.match(out, /Open a new PowerShell window/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);
@@ -460,7 +500,7 @@ test('node kit.mjs install bootstraps NVM for Windows and npm when npm is missin
   assert.match(log, /winget install -e --id AuthorSoftware\.NVMWindows/);
   assert.match(log, /^nvm install lts\r?$/m);
   assert.match(log, /^nvm use lts\r?$/m);
-  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@1\.10\.0\r?$/m);
+  assert.match(log, /^npm install --global @earendil-works\/pi-coding-agent@latest\r?$/m);
   assert.match(out, /Ready:/);
   assert.match(out, /Open a new PowerShell window/);
   assert.equal(existsSync(join(home, '.pi/agent/settings.json')), true);

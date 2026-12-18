@@ -81,6 +81,38 @@ function ensureNpm() {
   if (!hasNpm()) throw Error('npm is still not available on PATH after setup.');
   return true;
 }
+function ensurePiOnPath() {
+  try {
+    return piVersion();
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+    const prefix = exec('npm', ['prefix', '-g'], { cwd: home, encoding: 'utf8' }).trim();
+    if (prefix) prependPath(process.platform === 'win32' ? prefix : join(prefix, 'bin'));
+    return piVersion();
+  }
+}
+function ensurePi(snapshotPi) {
+  let installed = false;
+  try {
+    piVersion();
+    installed = true;
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e;
+  }
+
+  if (!installed) {
+    run('npm', ['install', '--global', '@earendil-works/pi-coding-agent@latest']);
+    const current = ensurePiOnPath();
+    if (current !== snapshotPi) console.warn(`Installed Pi ${current}; snapshot used ${snapshotPi}.`);
+    return;
+  }
+
+  if (process.env.PI_OFFLINE !== '1') {
+    run('pi', ['update', '--self', '--no-approve']);
+  }
+  const current = piVersion();
+  if (current !== snapshotPi) console.warn(`Pi is ${current}; snapshot used ${snapshotPi}.`);
+}
 const pluginVersion = name => json(join(npmDir, 'node_modules', name, 'package.json')).version;
 const version = value => {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw Error(`Expected an exact version: ${value}`);
@@ -308,15 +340,7 @@ function install() {
   }
 
   const installedNpm = ensureNpm();
-
-  try {
-    const current = piVersion();
-    if (current !== pi) console.warn(`Keeping existing Pi ${current}; snapshot used ${pi}.`);
-  } catch (e) {
-    if (e.code !== 'ENOENT') throw e;
-    run('npm', ['install', '--global', `@earendil-works/pi-coding-agent@${version(pi)}`]);
-    piVersion();
-  }
+  ensurePi(pi);
 
   const backupEntries = [];
   for (const c of changes) if (c.old) backupEntries.push({ rel: c.rel, old: c.old });

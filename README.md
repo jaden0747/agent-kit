@@ -4,7 +4,7 @@ My private Pi setup for macOS, Linux (including WSL), and native Windows PowerSh
 
 ## New machine
 
-Requires Git and GitHub CLI signed in to the private repo (`gh auth login`). If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically before installing Pi. Close Pi before installing.
+Requires Git and GitHub CLI signed in to the private repo (`gh auth login`). If `npm` is already installed on PATH, setup uses the existing Node.js 22.19+ and npm (writable global prefix, no sudo). If `npm` is not installed, `setup.sh` (or `node kit.mjs install`) installs `nvm` and Node.js LTS (with `npm`) automatically, then installs Pi if absent or updates it via `pi update --self` if an update is available. Close Pi before installing.
 
 ```sh
 gh repo clone jaden0747/agent-kit "$HOME/agent-kit" && "$HOME/agent-kit/setup.sh"
@@ -89,7 +89,7 @@ node ~/agent-kit/update.mjs
 
 This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling.
 
-The installer installs Pi if absent, keeps an existing Pi version, restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
+The installer ensures npm is installed (bootstrapping nvm + Node.js LTS if absent), installs Pi if absent or updates an existing Pi install via `pi update --self --no-approve` (skipped when `PI_OFFLINE=1`), restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
 
 ## Save changes from the main machine
 
