@@ -29,6 +29,7 @@ import {
   formatHeaderMetadata,
   formatThinkingTokens,
   loadUiPolishPrefs,
+  matchThinkingBoxFallbackInput,
   parseThinkingCommandArgs,
   parseToggleMode,
   projectDisplayName,
@@ -803,7 +804,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   let requestThinkingRedraw: (() => void) | undefined;
   let requestHeaderRedraw: (() => void) | undefined;
   let restoreCursorStabilizer: (() => void) | undefined;
-  let unsubscribeMacOptionKeys: (() => void) | undefined;
+  let unsubscribeFallbackKeys: (() => void) | undefined;
   let lastCtx: ExtensionContext | undefined;
 
   let cursorSuppressedTui: TUI | undefined;
@@ -1064,23 +1065,29 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       // Suppress Pi's inline "Thinking..." placeholder since the Thinking Box shows it.
       ctx.ui.setHiddenThinkingLabel("");
 
-      // On macOS without Option-as-Meta, Option+T/K/J send † / ˚ / ∆.
-      unsubscribeMacOptionKeys?.();
-      unsubscribeMacOptionKeys = undefined;
-      if (process.platform === "darwin" && typeof ctx.ui.onTerminalInput === "function") {
-        unsubscribeMacOptionKeys = ctx.ui.onTerminalInput((data) => {
+      // Fallback for terminals where Pi's matchesKey does not recognize Alt/Option+T/K/J
+      // (macOS Option dead-key glyphs †/˚/∆, or legacy ESC+key under Kitty protocol such as
+      // Windows Terminal 1.25+ over WSL2/ConPTY).
+      unsubscribeFallbackKeys?.();
+      unsubscribeFallbackKeys = undefined;
+      if (typeof ctx.ui.onTerminalInput === "function") {
+        unsubscribeFallbackKeys = ctx.ui.onTerminalInput((data) => {
           if (fullOverlayOpen) return undefined;
-          if (data === "†") {
+          const action = matchThinkingBoxFallbackInput(data, {
+            platform: process.platform,
+            matchesKey,
+          });
+          if (action === "toggle") {
             toggleThinkingBox(lastCtx ?? ctx, "toggle");
             return { consume: true };
           }
-          if (data === "˚") {
+          if (action === "scrollUp") {
             if (thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
               scrollThinkingBox(3);
               return { consume: true };
             }
           }
-          if (data === "∆") {
+          if (action === "scrollDown") {
             if (thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
               scrollThinkingBox(-3);
               return { consume: true };
@@ -1346,8 +1353,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     cursorGuard.restore();
     restoreCursorStabilizer?.();
     restoreCursorStabilizer = undefined;
-    unsubscribeMacOptionKeys?.();
-    unsubscribeMacOptionKeys = undefined;
+    unsubscribeFallbackKeys?.();
+    unsubscribeFallbackKeys = undefined;
     thinkingWidgetMounted = false;
     requestThinkingRedraw = undefined;
     requestHeaderRedraw = undefined;

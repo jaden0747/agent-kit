@@ -13,6 +13,7 @@ import {
   formatThinkingTokens,
   formatZenFooterParts,
   loadUiPolishPrefs,
+  matchThinkingBoxFallbackInput,
   parseDiffStats,
   parseThinkingCommandArgs,
   parseToggleMode,
@@ -273,6 +274,37 @@ test("stabilizeHardwareCursorFrame hides cursor during synchronized row writes w
   // Non-synchronized writes or chunks without cursor visibility restore stay untouched.
   assert.equal(stabilizeHardwareCursorFrame("plain text"), "plain text");
   assert.equal(stabilizeHardwareCursorFrame("\x1b[?2026hno cursor toggle\x1b[?2026l"), "\x1b[?2026hno cursor toggle\x1b[?2026l");
+});
+
+test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+key under Kitty protocol", () => {
+  const kittyActiveMatcher = () => false;
+  const legacyMatcher = (data, keyId) =>
+    (data === "\x1bt" && keyId === "alt+t") ||
+    (data === "\x1bk" && keyId === "alt+k") ||
+    (data === "\x1bj" && keyId === "alt+j");
+
+  // Windows Terminal 1.25+ over WSL2/ConPTY: Kitty protocol is active so matchesKey
+  // rejects legacy ESC-prefixed Alt+T/K/J sequences; fallback catches them.
+  assert.equal(matchThinkingBoxFallbackInput("\x1bt", { platform: "linux", matchesKey: kittyActiveMatcher }), "toggle");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollUp");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollDown");
+
+  // When matchesKey already handles legacy ESC-prefixed sequences, yield to pi.registerShortcut
+  // so shortcuts never double-fire.
+  assert.equal(matchThinkingBoxFallbackInput("\x1bt", { platform: "linux", matchesKey: legacyMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: legacyMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: legacyMatcher }), undefined);
+
+  // Kitty CSI-u sequences and unrelated input are left to Pi's normal shortcut pipeline.
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[116;3u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("t", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1b", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+
+  // macOS without Option-as-Meta still matches †/˚/∆ on darwin only.
+  assert.equal(matchThinkingBoxFallbackInput("†", { platform: "darwin", matchesKey: legacyMatcher }), "toggle");
+  assert.equal(matchThinkingBoxFallbackInput("˚", { platform: "darwin", matchesKey: legacyMatcher }), "scrollUp");
+  assert.equal(matchThinkingBoxFallbackInput("∆", { platform: "darwin", matchesKey: legacyMatcher }), "scrollDown");
+  assert.equal(matchThinkingBoxFallbackInput("†", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
 });
 
 
