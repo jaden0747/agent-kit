@@ -407,9 +407,9 @@ function loadCachedPromptsForCompletion(): StashedPrompt[] {
   let mtimeMs = -1;
   let size = -1;
   try {
-    const info = statSync(path);
-    mtimeMs = info.mtimeMs;
-    size = info.size;
+    const fileStats = statSync(path);
+    mtimeMs = fileStats.mtimeMs;
+    size = fileStats.size;
   } catch (err) {
     const code = (err as NodeJS.ErrnoException | undefined)?.code;
     if (code === "ENOENT") {

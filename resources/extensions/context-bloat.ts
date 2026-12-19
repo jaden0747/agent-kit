@@ -306,18 +306,18 @@ class ContextBloatOverlay implements Focusable {
   }
 
   private headerUsageBadge(): string {
-    const r = this.report;
+    const report = this.report;
     const parts: string[] = [];
-    if (r.reportedTokens != null && r.contextWindow != null && r.contextWindow > 0) {
-      const pct = r.contextPercent != null ? ` (${formatPercent(r.contextPercent)})` : "";
-      parts.push(`${formatTokens(r.reportedTokens)}/${formatTokens(r.contextWindow)}${pct}`);
-    } else if (r.reportedTokens != null) {
-      parts.push(`${formatTokens(r.reportedTokens)} tok`);
+    if (report.reportedTokens != null && report.contextWindow != null && report.contextWindow > 0) {
+      const pct = report.contextPercent != null ? ` (${formatPercent(report.contextPercent)})` : "";
+      parts.push(`${formatTokens(report.reportedTokens)}/${formatTokens(report.contextWindow)}${pct}`);
+    } else if (report.reportedTokens != null) {
+      parts.push(`${formatTokens(report.reportedTokens)} tok`);
     } else {
-      parts.push(`est. ${formatTokens(r.estimatedTotalTokens)} tok`);
+      parts.push(`est. ${formatTokens(report.estimatedTotalTokens)} tok`);
     }
-    parts.push(`${r.messageCount} ${r.messageCount === 1 ? "msg" : "msgs"}`);
-    if (r.compacted) parts.push("compacted");
+    parts.push(`${report.messageCount} ${report.messageCount === 1 ? "msg" : "msgs"}`);
+    if (report.compacted) parts.push("compacted");
     return parts.join(" · ");
   }
 
@@ -329,18 +329,18 @@ class ContextBloatOverlay implements Focusable {
   }
 
   private renderSummaryBar(contentWidth: number): string {
-    const th = this.theme;
+    const theme = this.theme;
     const segments = formatCategorySummarySegments(this.report.categories, 5);
     if (segments.length === 0) {
-      return th.fg("muted", "No active context items yet.");
+      return theme.fg("muted", "No active context items yet.");
     }
     const barBlocks = contentWidth >= 74 ? 5 : contentWidth >= 56 ? 3 : 0;
-    const sep = th.fg("dim", " · ");
+    const sep = theme.fg("dim", " · ");
     const rendered = segments.map((seg) => {
-      const label = th.fg("text", seg.category);
-      const pct = th.fg(this.tokenColor(seg.percent), formatPercent(seg.percent));
-      const bar = barBlocks > 0 ? ` ${th.fg("accent", renderBar(seg.percent, barBlocks))}` : "";
-      return `${label} ${pct}${bar}`;
+      const label = theme.fg("text", seg.category);
+      const pct = theme.fg(this.tokenColor(seg.percent), formatPercent(seg.percent));
+      const meter = barBlocks > 0 ? ` ${theme.fg("accent", renderBar(seg.percent, barBlocks))}` : "";
+      return `${label} ${pct}${meter}`;
     });
     return truncateToWidth(rendered.join(sep), contentWidth, "…");
   }
@@ -522,7 +522,7 @@ class ContextBloatOverlay implements Focusable {
     contentWidth: number,
     listSlotBudget: number,
   ): void {
-    const th = this.theme;
+    const theme = this.theme;
     const total = this.filteredItems.length;
     if (total === 0) {
       const query = this.searchInput.getValue().trim();
@@ -532,7 +532,7 @@ class ContextBloatOverlay implements Focusable {
           : query
             ? `No context items match "${sanitizeDisplayText(query)}".`
             : "No items in this category.";
-      lines.push(frame(th.fg("muted", emptyMsg)));
+      lines.push(frame(theme.fg("muted", emptyMsg)));
       return;
     }
 
@@ -550,47 +550,47 @@ class ContextBloatOverlay implements Focusable {
     const slice = this.filteredItems.slice(this.scrollOffset, this.scrollOffset + maxVisible);
     const catWidth = Math.max(
       6,
-      Math.min(11, Math.max(...slice.map((item) => visibleWidth(item.category)))),
+      Math.min(11, Math.max(...slice.map((entry) => visibleWidth(entry.category)))),
     );
     const isTimeline = this.mode === "timeline";
 
     for (let i = 0; i < slice.length; i++) {
-      const item = slice[i]!;
+      const entry = slice[i]!;
       const isSelected = this.scrollOffset + i === this.selectedIndex;
-      const prefix = isSelected ? th.fg("accent", "▶ ") : "  ";
-      const tokCol = formatTokens(item.tokens).padStart(5);
-      const pctCol = formatPercent(item.percent).padStart(3);
+      const prefix = isSelected ? theme.fg("accent", "▶ ") : "  ";
+      const tokCol = formatTokens(entry.tokens).padStart(5);
+      const pctCol = formatPercent(entry.percent).padStart(3);
       const metricPlain = isTimeline
-        ? `${item.seq === 0 ? "sys" : `#${item.seq}`.padStart(3)} ${tokCol} (${pctCol}→${formatPercent(item.cumulativePercent).padStart(4)})`
+        ? `${entry.seq === 0 ? "sys" : `#${entry.seq}`.padStart(3)} ${tokCol} (${pctCol}→${formatPercent(entry.cumulativePercent).padStart(4)})`
         : `${tokCol} (${pctCol})`;
-      const metricStyled = th.fg(this.tokenColor(item.percent), metricPlain);
+      const metricStyled = theme.fg(this.tokenColor(entry.percent), metricPlain);
 
-      const catClipped = truncateToWidth(item.category, catWidth, "…");
+      const catClipped = truncateToWidth(entry.category, catWidth, "…");
       const catPad = " ".repeat(Math.max(1, catWidth - visibleWidth(catClipped) + 1));
-      const catStyled = isSelected ? th.fg("accent", th.bold(catClipped)) : th.fg("muted", catClipped);
+      const catStyled = isSelected ? theme.fg("accent", theme.bold(catClipped)) : theme.fg("muted", catClipped);
 
       const suffixPlain =
-        item.images > 0
-          ? `${item.images}img`
-          : item.lines > 1
-            ? `${item.lines}L`
+        entry.images > 0
+          ? `${entry.images}img`
+          : entry.lines > 1
+            ? `${entry.lines}L`
             : "";
       const suffixWidth = suffixPlain ? visibleWidth(suffixPlain) + 2 : 0;
 
       const usedWidth = 2 + visibleWidth(metricPlain) + 2 + visibleWidth(catClipped) + catPad.length;
       const labelSpace = Math.max(6, contentWidth - usedWidth - suffixWidth);
       const displayLabel =
-        item.role === "toolResult" && item.label.startsWith(`${item.category} `)
-          ? item.label.slice(item.category.length + 1)
-          : item.label;
+        entry.role === "toolResult" && entry.label.startsWith(`${entry.category} `)
+          ? entry.label.slice(entry.category.length + 1)
+          : entry.label;
       const cleanLabel = singleLine(displayLabel, labelSpace + 20);
       const clippedLabel = truncateToWidth(cleanLabel, labelSpace, "…");
-      const labelStyled = isSelected ? th.fg("text", th.bold(clippedLabel)) : th.fg("text", clippedLabel);
+      const labelStyled = isSelected ? theme.fg("text", theme.bold(clippedLabel)) : theme.fg("text", clippedLabel);
 
       let row = `${prefix}${metricStyled}  ${catStyled}${catPad}${labelStyled}`;
       if (suffixPlain && contentWidth - visibleWidth(row) >= visibleWidth(suffixPlain) + 1) {
         const gap = contentWidth - visibleWidth(row) - visibleWidth(suffixPlain);
-        row += `${" ".repeat(gap)}${th.fg("dim", suffixPlain)}`;
+        row += `${" ".repeat(gap)}${theme.fg("dim", suffixPlain)}`;
       }
       lines.push(frame(row));
     }
@@ -598,7 +598,7 @@ class ContextBloatOverlay implements Focusable {
     if (total > maxVisible) {
       const start = this.scrollOffset + 1;
       const end = Math.min(total, this.scrollOffset + maxVisible);
-      lines.push(frame(th.fg("dim", `Showing ${start}–${end} of ${total}`)));
+      lines.push(frame(theme.fg("dim", `Showing ${start}–${end} of ${total}`)));
     }
   }
 
@@ -608,10 +608,10 @@ class ContextBloatOverlay implements Focusable {
     contentWidth: number,
     listSlotBudget: number,
   ): void {
-    const th = this.theme;
+    const theme = this.theme;
     const total = this.filteredCategories.length;
     if (total === 0) {
-      lines.push(frame(th.fg("muted", "No matching categories.")));
+      lines.push(frame(theme.fg("muted", "No matching categories.")));
       return;
     }
 
@@ -629,34 +629,34 @@ class ContextBloatOverlay implements Focusable {
     const slice = this.filteredCategories.slice(this.scrollOffset, this.scrollOffset + maxVisible);
     const nameWidth = Math.max(
       9,
-      Math.min(16, Math.max(...slice.map((c) => visibleWidth(c.category)))),
+      Math.min(16, Math.max(...slice.map((category) => visibleWidth(category.category)))),
     );
     const barWidth = contentWidth >= 68 ? 14 : contentWidth >= 52 ? 8 : 0;
 
     for (let i = 0; i < slice.length; i++) {
       const cat = slice[i]!;
       const isSelected = this.scrollOffset + i === this.selectedIndex;
-      const prefix = isSelected ? th.fg("accent", "▶ ") : "  ";
+      const prefix = isSelected ? theme.fg("accent", "▶ ") : "  ";
       const clippedName = truncateToWidth(cat.category, nameWidth, "…");
       const namePad = " ".repeat(Math.max(1, nameWidth - visibleWidth(clippedName) + 1));
-      const styledName = isSelected ? th.fg("accent", th.bold(clippedName)) : th.fg("text", clippedName);
+      const styledName = isSelected ? theme.fg("accent", theme.bold(clippedName)) : theme.fg("text", clippedName);
 
       const tokCol = formatTokens(cat.tokens).padStart(5);
       const pctCol = formatPercent(cat.percent).padStart(3);
-      const metric = th.fg(this.tokenColor(cat.percent), `${tokCol} (${pctCol})`);
+      const metric = theme.fg(this.tokenColor(cat.percent), `${tokCol} (${pctCol})`);
 
       let barPart = "";
       if (barWidth > 0) {
         const blocks = renderBar(cat.percent, barWidth);
         const pad = " ".repeat(Math.max(0, barWidth - blocks.length));
-        barPart = `  ${th.fg("accent", blocks)}${pad}`;
+        barPart = `  ${theme.fg("accent", blocks)}${pad}`;
       }
 
       const metaPlain = `${cat.count} ${cat.count === 1 ? "item" : "items"} · max ${formatTokens(cat.maxItemTokens)}`;
       const base = `${prefix}${styledName}${namePad}${metric}${barPart}`;
       const remaining = contentWidth - visibleWidth(base) - 2;
       const metaPart =
-        remaining >= 8 ? `  ${th.fg("dim", truncateToWidth(metaPlain, remaining, "…"))}` : "";
+        remaining >= 8 ? `  ${theme.fg("dim", truncateToWidth(metaPlain, remaining, "…"))}` : "";
 
       lines.push(frame(`${base}${metaPart}`));
     }
@@ -664,7 +664,7 @@ class ContextBloatOverlay implements Focusable {
     if (total > maxVisible) {
       const start = this.scrollOffset + 1;
       const end = Math.min(total, this.scrollOffset + maxVisible);
-      lines.push(frame(th.fg("dim", `Showing ${start}–${end} of ${total} categories`)));
+      lines.push(frame(theme.fg("dim", `Showing ${start}–${end} of ${total} categories`)));
     }
   }
 }

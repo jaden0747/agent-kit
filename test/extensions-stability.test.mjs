@@ -60,10 +60,22 @@ test("vscode-powerline does not leak bus or branch listeners across repeated ses
 test("devmate-setup writes models.json and auth.json atomically, strips BOM, and rejects null providers", async (t) => {
   const dir = makeTempDir(t);
   const prevDir = process.env.PI_CODING_AGENT_DIR;
+  const prevBaseUrl = process.env.DEVMATE_BASE_URL;
+  const prevByomId = process.env.DEVMATE_BYOM_MODEL_ID;
+  const prevByomName = process.env.DEVMATE_BYOM_MODEL_NAME;
   process.env.PI_CODING_AGENT_DIR = dir;
+  process.env.DEVMATE_BASE_URL = "https://devmate.example.test/api/v3/";
+  delete process.env.DEVMATE_BYOM_MODEL_ID;
+  delete process.env.DEVMATE_BYOM_MODEL_NAME;
   t.after(() => {
     if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = prevDir;
+    if (prevBaseUrl === undefined) delete process.env.DEVMATE_BASE_URL;
+    else process.env.DEVMATE_BASE_URL = prevBaseUrl;
+    if (prevByomId === undefined) delete process.env.DEVMATE_BYOM_MODEL_ID;
+    else process.env.DEVMATE_BYOM_MODEL_ID = prevByomId;
+    if (prevByomName === undefined) delete process.env.DEVMATE_BYOM_MODEL_NAME;
+    else process.env.DEVMATE_BYOM_MODEL_NAME = prevByomName;
   });
 
   const harness = createMockPi();
@@ -81,6 +93,12 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
   const models = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
   assert.ok(models.providers.existing);
   assert.ok(models.providers.devmate);
+  assert.equal(models.providers.devmate.baseUrl, "https://devmate.example.test/api/v3");
+  assert.equal(
+    models.providers.devmate.models.some((model) => model.id.startsWith("byom:")),
+    false,
+    "default model list must not hardcode a personal/org BYOM model ID",
+  );
 
   const auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
   assert.equal(auth.other.key, "keep-me");
@@ -94,7 +112,31 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
     "no leftover temp files",
   );
 
+  // CLI flags override env and optionally attach a custom BYOM model
+  await command.handler(
+    '--base-url https://custom.devmate.test/v3 --byom-id byom:org:abc --byom-name "Team Flash"',
+    session.ctx,
+  );
+  const updatedModels = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
+  assert.equal(updatedModels.providers.devmate.baseUrl, "https://custom.devmate.test/v3");
+  const byom = updatedModels.providers.devmate.models.find((model) => model.id === "byom:org:abc");
+  assert.equal(byom?.name, "Team Flash");
+
+  // Missing or invalid base URL notifies cleanly without writing
+  delete process.env.DEVMATE_BASE_URL;
+  const freshDir = makeTempDir(t);
+  process.env.PI_CODING_AGENT_DIR = freshDir;
+  const badSession = createMockContext();
+  await command.handler("", badSession.ctx);
+  await command.handler("--base-url ftp://invalid.example.test", badSession.ctx);
+  assert.deepEqual(readdirSync(freshDir), []);
+  assert.equal(badSession.notifications.length, 2);
+  assert.match(badSession.notifications[0].message, /Missing DevMate base URL/);
+  assert.match(badSession.notifications[1].message, /must use http or https/);
+
   // Rejects providers: null cleanly
+  process.env.PI_CODING_AGENT_DIR = dir;
+  process.env.DEVMATE_BASE_URL = "https://devmate.example.test/api/v3";
   writeFileSync(join(dir, "models.json"), "{\"providers\":null}\n");
   await assert.rejects(() => command.handler("", session.ctx), /Expected a JSON object for providers/);
 });

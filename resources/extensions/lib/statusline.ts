@@ -124,8 +124,15 @@ export function compact(n: number) {
 }
 
 function modelName(id: string) {
-  return clean(id).replace(/^gpt-([\d.]+)(?:-(luna|terra|astra))?$/i,
-    (_, version, name) => `GPT-${version}${name ? ` ${name[0].toUpperCase()}${name.slice(1)}` : ""}`);
+  return clean(id).replace(/^gpt-([\d.]+)(?:-([a-z][a-z0-9-]*))?$/i, (_, version: string, suffix?: string) => {
+    if (!suffix) return `GPT-${version}`;
+    const formatted = suffix
+      .split("-")
+      .filter(Boolean)
+      .map((part) => `${part[0]!.toUpperCase()}${part.slice(1).toLowerCase()}`)
+      .join(" ");
+    return formatted ? `GPT-${version} ${formatted}` : `GPT-${version}`;
+  });
 }
 
 interface StatuslinePainter {

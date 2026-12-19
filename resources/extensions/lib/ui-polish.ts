@@ -520,7 +520,7 @@ export function getThinkboxShortcutConfig(platform: NodeJS.Platform = process.pl
   }
   return {
     togglePrimaryKey: "ctrl+shift+t",
-    toggleHint: "Alt+T",
+    toggleHint: "Ctrl+Shift+T",
     toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
     scrollHint: "Alt+J/K",
   };
@@ -570,22 +570,6 @@ export function formatThinkingTokens(text: string): string {
   if (tokens <= 0) return "";
   if (tokens < 1000) return `~${tokens} tok`;
   return `~${(tokens / 1000).toFixed(1)}k tok`;
-}
-
-export function sliceThinkingTail(
-  wrappedLines: readonly string[],
-  maxBodyLines: number,
-): { lines: string[]; omittedAbove: number } {
-  const limit = Math.max(1, maxBodyLines);
-  if (wrappedLines.length <= limit) {
-    return { lines: [...wrappedLines], omittedAbove: 0 };
-  }
-  const keep = limit > 1 ? limit - 1 : 1;
-  const omittedAbove = wrappedLines.length - keep;
-  return {
-    lines: wrappedLines.slice(wrappedLines.length - keep),
-    omittedAbove,
-  };
 }
 
 export interface ThinkingWindowSlice {

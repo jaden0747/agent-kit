@@ -528,8 +528,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   pi.registerCommand("thinkbox", {
     description: "Toggle the live model thinking box or inspect full thinking trace",
     getArgumentCompletions(prefix: string) {
-      const p = prefix.trim().toLowerCase();
-      if (p.includes(" ")) return null;
+      const query = prefix.trim().toLowerCase();
+      if (query.includes(" ")) return null;
       const shortcutLabel = thinkboxShortcuts.toggleCommandLabel;
       const items = [
         { value: "toggle", label: "toggle", description: `Show or hide the thinking box (${shortcutLabel})` },
@@ -537,7 +537,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
         { value: "off", label: "off", description: "Hide the live thinking box" },
         { value: "full", label: "full", description: "Open full scrollable thinking trace" },
         { value: "clear", label: "clear", description: "Clear current thinking box text" },
-      ].filter((item) => item.value.startsWith(p));
+      ].filter((item) => item.value.startsWith(query));
       return items.length > 0 ? items : null;
     },
     async handler(args, ctx) {
@@ -570,13 +570,13 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   pi.registerCommand("zen", {
     description: "Toggle distraction-free Zen mode (minimal footer, header, and 1-line tool cards)",
     getArgumentCompletions(prefix: string) {
-      const p = prefix.trim().toLowerCase();
-      if (p.includes(" ")) return null;
+      const query = prefix.trim().toLowerCase();
+      if (query.includes(" ")) return null;
       const items = [
         { value: "on", label: "on", description: "Enable compact Zen mode" },
         { value: "off", label: "off", description: "Restore full UI" },
         { value: "toggle", label: "toggle", description: "Flip Zen mode" },
-      ].filter((item) => item.value.startsWith(p));
+      ].filter((item) => item.value.startsWith(query));
       return items.length > 0 ? items : null;
     },
     async handler(args, ctx) {
@@ -596,13 +596,13 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   pi.registerCommand("header", {
     description: "Toggle the custom framed session header (or restore Pi's built-in header)",
     getArgumentCompletions(prefix: string) {
-      const p = prefix.trim().toLowerCase();
-      if (p.includes(" ")) return null;
+      const query = prefix.trim().toLowerCase();
+      if (query.includes(" ")) return null;
       const items = [
         { value: "on", label: "on", description: "Show custom framed header" },
         { value: "off", label: "off", description: "Restore Pi's built-in header" },
         { value: "toggle", label: "toggle", description: "Switch header style" },
-      ].filter((item) => item.value.startsWith(p));
+      ].filter((item) => item.value.startsWith(query));
       return items.length > 0 ? items : null;
     },
     async handler(args, ctx) {

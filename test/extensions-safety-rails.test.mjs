@@ -121,6 +121,11 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   assert.match(wideText, /✓ Done/);
   assert.match(wideText, /anthropic\/claude-sonnet-4/);
 
+  const gptSolText = renderStatusline(120, theme, { ...baseState, model: "gpt-6.2-sol", provider: "devmate" })
+    .map((l) => stripVTControlCharacters(l))
+    .join("\n");
+  assert.match(gptSolText, /devmate\/GPT-6\.2 Sol/);
+
   const noModelLines = renderStatusline(40, theme, { ...baseState, model: undefined });
   assert.match(stripVTControlCharacters(noModelLines[1]), /No model/);
 

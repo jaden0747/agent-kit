@@ -142,9 +142,9 @@ export function savePrompts(filePath: string, prompts: readonly StashedPrompt[])
 
 export function sortPrompts(prompts: readonly StashedPrompt[]): StashedPrompt[] {
   return [...prompts].sort((a, b) => {
-    const aTime = Math.max(a.lastUsedAt ?? 0, a.updatedAt, a.createdAt);
-    const bTime = Math.max(b.lastUsedAt ?? 0, b.updatedAt, b.createdAt);
-    if (bTime !== aTime) return bTime - aTime;
+    const leftTime = Math.max(a.lastUsedAt ?? 0, a.updatedAt, a.createdAt);
+    const rightTime = Math.max(b.lastUsedAt ?? 0, b.updatedAt, b.createdAt);
+    if (rightTime !== leftTime) return rightTime - leftTime;
     return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   });
 }

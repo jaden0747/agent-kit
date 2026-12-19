@@ -20,7 +20,6 @@ import {
   parseToggleMode,
   saveUiPolishPrefs,
   shortenToolPath,
-  sliceThinkingTail,
   sliceThinkingWindow,
   summarizeToolResult,
   transformAssistantMarkdown,
@@ -201,7 +200,7 @@ test("header metadata and Zen footer parts format cleanly", () => {
   assert.equal(zenParts.right, "42% ctx · main*");
 });
 
-test("thinking-box helpers parse args, extract branch thinking, format tokens, and slice tail", () => {
+test("thinking-box helpers parse args, extract branch thinking, and format tokens", () => {
   assert.equal(parseThinkingCommandArgs(""), "toggle");
   assert.equal(parseThinkingCommandArgs("show"), "on");
   assert.equal(parseThinkingCommandArgs("hide"), "off");
@@ -229,14 +228,6 @@ test("thinking-box helpers parse args, extract branch thinking, format tokens, a
   assert.equal(formatThinkingTokens(""), "");
   assert.equal(formatThinkingTokens("a".repeat(400)), "~100 tok");
   assert.equal(formatThinkingTokens("a".repeat(6000)), "~1.5k tok");
-
-  const tail = sliceThinkingTail(["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8"], 5);
-  assert.equal(tail.omittedAbove, 4);
-  assert.deepEqual(tail.lines, ["L5", "L6", "L7", "L8"]);
-
-  const short = sliceThinkingTail(["L1", "L2"], 5);
-  assert.equal(short.omittedAbove, 0);
-  assert.deepEqual(short.lines, ["L1", "L2"]);
 });
 
 test("sliceThinkingWindow supports bottom-anchored scrolling and clamps bounds cleanly", () => {
@@ -330,7 +321,7 @@ test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ct
   for (const platform of ["linux", "win32"]) {
     assert.deepEqual(getThinkboxShortcutConfig(platform), {
       togglePrimaryKey: "ctrl+shift+t",
-      toggleHint: "Alt+T",
+      toggleHint: "Ctrl+Shift+T",
       toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
       scrollHint: "Alt+J/K",
     });

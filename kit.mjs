@@ -22,7 +22,7 @@ const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', 
 const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
-const format = obj => Buffer.from(JSON.stringify(obj, null, 2) + '\n');
+const format = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 const stat = path => lstatSync(path, { throwIfNoEntry: false });
 const normalize = path => path.replaceAll('\\', '/');
 const pkgName = spec => typeof spec === 'string' && /^npm:((?:@[\w.-]+\/)?[\w-][\w.-]*)(?:@[^/]+)?$/.exec(spec)?.[1];
@@ -67,8 +67,8 @@ function ensureNpm() {
   const win = process.platform === 'win32';
   const script = join(repo, win ? 'setup.ps1' : 'setup.sh');
   if (!existsSync(script)) throw Error(`npm is not installed and ${script} was not found.`);
-  const tmp = mkdtempSync(join(tmpdir(), 'agent-kit-npm-'));
-  const binDirFile = join(tmp, 'bin-dir');
+  const tempDir = mkdtempSync(join(tmpdir(), 'agent-kit-npm-'));
+  const binDirFile = join(tempDir, 'bin-dir');
   try {
     if (win) {
       execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-EnsureNpmOnly', '-BinDirFile', binDirFile], { cwd: home, stdio: 'inherit' });
@@ -77,7 +77,7 @@ function ensureNpm() {
     }
     if (existsSync(binDirFile)) prependPath(readFileSync(binDirFile, 'utf8').replace(/^\uFEFF/, '').trim());
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    rmSync(tempDir, { recursive: true, force: true });
   }
   if (!hasNpm()) throw Error('npm is still not available on PATH after setup.');
   return true;
@@ -170,15 +170,15 @@ export function* files(dir, root, prefix = '') {
   }
 }
 
-function write(path, data, mode) {
+function write(path, content, mode) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  const tempPath = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
   try {
-    writeFileSync(tmp, data, { flag: 'wx', mode });
-    renameSync(tmp, path);
+    writeFileSync(tempPath, content, { flag: 'wx', mode });
+    renameSync(tempPath, path);
   } catch (err) {
     try {
-      unlinkSync(tmp);
+      unlinkSync(tempPath);
     } catch {
       // ignore cleanup errors
     }
@@ -225,8 +225,8 @@ function capture() {
     const src = join(home, root);
     for (const file of files(src, root)) {
       const path = join(src, file);
-      const data = readFileSync(path);
-      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(normalize(file)) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(data.toString())) {
+      const content = readFileSync(path);
+      if (/(?:^|\/)(?:auth|credentials|secrets|settings)\.json$/i.test(normalize(file)) || /BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[\w]{30,}|sk-[\w-]{24,}/.test(content.toString())) {
         throw Error(`Review sensitive file: ${path}`);
       }
       const rel = normalize(join(root, file));
@@ -235,8 +235,8 @@ function capture() {
       const mode = stat(path).mode & 0o777;
       const old = existsSync(dest) ? readFileSync(dest) : undefined;
       if (!old) filesAdded++;
-      else if (!old.equals(data) || (stat(dest).mode & 0o777) !== mode) filesUpdated++;
-      if (!old || !old.equals(data) || (stat(dest).mode & 0o777) !== mode) write(dest, data, mode);
+      else if (!old.equals(content) || (stat(dest).mode & 0o777) !== mode) filesUpdated++;
+      if (!old || !old.equals(content) || (stat(dest).mode & 0o777) !== mode) write(dest, content, mode);
     }
   }
 
