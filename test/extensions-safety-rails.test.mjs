@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { stripVTControlCharacters } from "node:util";
+import {
+  createMockContext,
+  createMockPi,
+  createMockTheme,
+  installPiModuleStubs,
+  setStubMatchesKey,
+} from "./pi-extension-harness.mjs";
+
+installPiModuleStubs();
+
+const { TokenCounter, compact, renderStatusline } = await import("../resources/extensions/lib/statusline.ts");
+const {
+  CachepointIdleTracker,
+  cachepointWindow,
+  effectiveRetention,
+  formatIdleElapsed,
+  parseCachepointMinTokens,
+} = await import("../resources/extensions/lib/cachepoint-idle.ts");
+const { dashboard } = await import("../resources/extensions/lib/dashboard.ts");
+const {
+  createGlowBorderPainter,
+  getPromptGlowState,
+  installGlow,
+  isWorkingGlowMode,
+  toolActivity,
+} = await import("../resources/extensions/lib/prompt-glow.ts");
+const { default: vscodePowerlineExtension } = await import("../resources/extensions/vscode-powerline.ts");
+
+function collectTsFiles(dir) {
+  const results = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith(".")) continue;
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) results.push(...collectTsFiles(full));
+    else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.startsWith("orca-")) {
+      results.push(full);
+    }
+  }
+  return results.sort();
+}
+
+test("all first-party extension TypeScript files pass Node erasable-syntax check", () => {
+  const root = join(import.meta.dirname, "..", "resources", "extensions");
+  const tsFiles = collectTsFiles(root);
+  assert.ok(tsFiles.length >= 15, `expected at least 15 first-party TS files, found ${tsFiles.length}`);
+  for (const file of tsFiles) {
+    assert.doesNotThrow(
+      () => execFileSync(process.execPath, ["--check", file], { stdio: "pipe" }),
+      `node --check failed for ${file}`,
+    );
+  }
+});
+
+test("statusline TokenCounter eases values, tracks pulse lifecycle, and compact formats counts", () => {
+  assert.equal(compact(0), "0");
+  assert.equal(compact(999), "999");
+  assert.equal(compact(1_500), "1.5k");
+  assert.equal(compact(12_400), "12k");
+  assert.equal(compact(2_500_000), "2.5M");
+
+  const counter = new TokenCounter();
+  assert.equal(counter.sync(0, 1000), false);
+  assert.equal(counter.value(1000), 0);
+  assert.equal(counter.active(1000), false);
+
+  assert.equal(counter.sync(1000, 1000), true);
+  assert.equal(counter.active(1200), true);
+  assert.ok(counter.value(1400) > 150 && counter.value(1400) < 1000);
+  assert.ok(counter.pulse(1500) > 0 && counter.pulse(1500) < 1);
+
+  assert.equal(counter.value(3000), 1000);
+  assert.equal(counter.pulse(3500), undefined);
+  assert.equal(counter.active(3500), false);
+});
+
+test("renderStatusline formats full, narrow, and no-model states without overflowing width", () => {
+  const theme = createMockTheme();
+  const baseState = {
+    path: "/Users/dev/workspace/agent-kit",
+    branch: "feature/clean-code",
+    dirty: true,
+    statuses: ["syncing"],
+    elapsed: "12.4s",
+    performance: "48 tok/s · 200 out",
+    diff: { added: 42, removed: 7 },
+    tools: 3,
+    agents: 1,
+    sparkline: "▁▃▅▇",
+    outcome: "Done",
+    idle: { text: " Compact in 45s", shortText: " 45s", tone: "amber" },
+    model: "claude-sonnet-4",
+    provider: "anthropic",
+    thinking: "medium",
+    tokens: 45_000,
+    maximum: 200_000,
+    percent: 22.5,
+    autoOff: false,
+    totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: 82 },
+    quotas: [{ window: "5h", remaining: 0.72, reset: Date.now() + 3_600_000 }],
+    firstTokenMs: 420,
+  };
+
+  for (const width of [20, 48, 80, 120]) {
+    const lines = renderStatusline(width, theme, baseState);
+    assert.equal(lines.length, 2);
+    for (const line of lines) {
+      assert.ok(
+        stripVTControlCharacters(line).length <= width,
+        `statusline overflowed width ${width}: ${stripVTControlCharacters(line).length}`,
+      );
+    }
+  }
+
+  const wideText = renderStatusline(120, theme, baseState).map((l) => stripVTControlCharacters(l)).join("\n");
+  assert.match(wideText, /✓ Done/);
+  assert.match(wideText, /anthropic\/claude-sonnet-4/);
+
+  const noModelLines = renderStatusline(40, theme, { ...baseState, model: undefined });
+  assert.match(stripVTControlCharacters(noModelLines[1]), /No model/);
+
+  assert.deepEqual(renderStatusline(0, theme, baseState), ["", ""]);
+});
+
+test("cachepoint-idle helpers and tracker model retention, windows, Codex WS, and indicators", () => {
+  assert.equal(parseCachepointMinTokens(["node", "pi", "--cachepoint-min-tokens=75000"]), 75_000);
+  assert.equal(parseCachepointMinTokens(["node", "pi", "--cachepoint-min-tokens", "60000"]), 60_000);
+  assert.equal(parseCachepointMinTokens(["node", "pi", "--cachepoint-min-tokens", "-5"]), 50_000);
+
+  assert.equal(effectiveRetention({ provider: "anthropic" }, { PI_CACHE_RETENTION: "long" }), "long");
+  assert.equal(effectiveRetention({ provider: "openai-codex" }, { PI_CACHE_RETENTION: "long" }), "short");
+  assert.equal(
+    effectiveRetention({ provider: "anthropic", compat: { supportsLongCacheRetention: false } }, { PI_CACHE_RETENTION: "long" }),
+    "short",
+  );
+
+  assert.deepEqual(cachepointWindow("anthropic", "short"), { ttlMs: 300_000, deadlineMs: 240_000 });
+  assert.deepEqual(cachepointWindow("anthropic", "long"), { ttlMs: 3_600_000, deadlineMs: 3_300_000 });
+  assert.equal(formatIdleElapsed(45_000), "45s");
+  assert.equal(formatIdleElapsed(125_000), "2m 05s");
+  assert.equal(formatIdleElapsed(3_720_000), "1h 02m");
+
+  const tracker = new CachepointIdleTracker(50_000, 8192);
+  const { ctx } = createMockContext({ model: { provider: "openai-codex", id: "codex-1" } });
+
+  // Codex WS path triggers response tracking on assistant message end
+  tracker.onProviderRequest("openai-codex", false, 10_000);
+  tracker.onAssistantMessageEnd(ctx, { provider: "openai-codex", stopReason: "stop" }, false);
+  assert.equal(tracker.shouldTick(false, false, "openai-codex", 15_000), true);
+
+  // Summarizing status takes precedence
+  const summarizing = tracker.indicator({
+    installed: true,
+    running: false,
+    compacting: false,
+    provider: "openai-codex",
+    cachepointStatus: "Summarizing history",
+    now: 20_000,
+  });
+  assert.equal(summarizing?.tone, "aurora");
+
+  // Below minTokens shows progress
+  const belowMin = tracker.indicator({
+    installed: true,
+    running: false,
+    compacting: false,
+    provider: "openai-codex",
+    tokens: 20_000,
+    maximum: 200_000,
+    now: 20_000,
+  });
+  assert.match(belowMin?.text ?? "", /20k\/50k/);
+
+  // Within final minute before deadline shows urgent/amber countdown
+  const countdown = tracker.indicator({
+    installed: true,
+    running: false,
+    compacting: false,
+    provider: "openai-codex",
+    tokens: 80_000,
+    maximum: 200_000,
+    now: 242_000,
+  });
+  assert.equal(countdown?.tone, "orange");
+
+  // Compacted result badge persists until next agent start
+  tracker.onCompacted(100_000, 30_000);
+  const compacted = tracker.indicator({ installed: true, running: false, compacting: false, provider: "openai-codex" });
+  assert.match(compacted?.text ?? "", /✓ Compacted 100k → ~30k \(-70%\)/);
+
+  tracker.onAgentStart();
+  assert.equal(tracker.indicator({ installed: false, running: false, compacting: false }), undefined);
+});
+
+test("dashboard renders sanitized overview rows, scrolls, and closes on Escape", async () => {
+  let overlay;
+  let closed = false;
+  const session = createMockContext({
+    model: { provider: "anthropic", id: "claude-sonnet-4" },
+    thinkingLevel: "high",
+    uiOverrides: {
+      async custom(factory) {
+        overlay = factory(
+          { terminal: { rows: 10 }, requestRender() {} },
+          session.theme,
+          { matches: () => false },
+          () => {
+            closed = true;
+          },
+        );
+      },
+    },
+  });
+
+  await dashboard(session.ctx, {
+    model: "claude\x1b[31m-sonnet-4",
+    stats: {
+      input: 12_000,
+      output: 3_400,
+      cost: 0.25,
+      turns: 4,
+      tools: 9,
+      compactions: 1,
+      reads: 8_000,
+      reuse: 66.7,
+      savings: 0.12,
+      speed: 55.2,
+    },
+    turnsLeft: 3,
+    auto: true,
+    firstTokenMs: 310,
+    diff: { added: 15, removed: 4 },
+    quotas: [{ window: "5h", remaining: 0.8, reset: Date.now() + 1_800_000 }],
+  });
+
+  assert.ok(overlay);
+  const rendered = overlay.render(50).map((l) => stripVTControlCharacters(l));
+  assert.ok(rendered.length <= 10);
+  assert.match(rendered[0], /Session overview/);
+  assert.ok(rendered.some((l) => l.includes("claude-sonnet-4")));
+  for (const line of rendered) {
+    assert.ok(line.length <= 50, `dashboard line overflowed width 50: ${line.length}`);
+  }
+
+  setStubMatchesKey((data, key) => data === "DOWN" && key === "down");
+  overlay.handleInput("DOWN");
+  setStubMatchesKey((data, key) => data === "ESC" && key === "escape");
+  overlay.handleInput("ESC");
+  assert.equal(closed, true);
+  setStubMatchesKey(null);
+});
+
+test("prompt-glow classifies toolActivity safely, renders gradients, and transitions installGlow modes", () => {
+  assert.equal(toolActivity("read", { path: "/tmp/secret/\x1b[31mapp.ts" }), "Reading app.ts");
+  assert.equal(toolActivity("bash", { command: "node --test test/kit.test.mjs" }), "Running tests");
+  assert.equal(toolActivity("bash", { command: "git status" }), "Checking Git");
+  assert.equal(toolActivity("bash", { command: "rg foo" }), "Searching files");
+  assert.equal(toolActivity("bash", { command: "cargo build" }), "Building project");
+  assert.equal(toolActivity("subagent"), "Delegating");
+  assert.equal(toolActivity("custom_tool"), "Running tool");
+
+  assert.equal(isWorkingGlowMode("THINKING"), true);
+  assert.equal(isWorkingGlowMode("READY"), false);
+
+  const theme = createMockTheme();
+  const painter = createGlowBorderPainter(theme);
+  const snapshot = { mode: "THINKING", started: 0, elapsed: 100, active: true };
+  assert.equal(stripVTControlCharacters(painter.paintRule(10, 0, 20, snapshot, false)).length, 10);
+  assert.equal(stripVTControlCharacters(painter.paintText("hello", snapshot, 0.5, false)), "hello");
+
+  const session = createMockContext({ thinkingLevel: "medium" });
+  const setMode = installGlow(session.ctx, 100);
+  assert.ok(setMode);
+  for (const mode of ["THINKING", "GENERATING", "TOOLS", "COMPACTING", "WAITING", "ERROR", "READY"]) {
+    setMode(mode, mode === "TOOLS" ? "Reading kit.mjs" : undefined);
+    const lines = session.editorComponent.render(60);
+    assert.equal(lines.length, 3);
+  }
+  assert.equal(getPromptGlowState()?.mode, "READY");
+});
+
+test("vscode-powerline runs full lifecycle and registers commands without errors", async () => {
+  const harness = createMockPi();
+  vscodePowerlineExtension(harness.pi);
+  for (const cmd of ["glow-fps", "toggle-quota", "auto-compact", "dashboard"]) {
+    assert.ok(harness.commands.has(cmd), `expected command /${cmd}`);
+  }
+
+  const session = createMockContext({ model: { provider: "anthropic", id: "claude-sonnet-4" } });
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  assert.ok(session.footerComponent);
+  assert.ok(session.editorComponent);
+
+  await harness.emit("agent_start", {}, session.ctx);
+  await harness.emit(
+    "message_update",
+    { assistantMessageEvent: { type: "text_delta", delta: "hello world" } },
+    session.ctx,
+  );
+  await harness.emit("agent_end", { messages: [] }, session.ctx);
+
+  const footerLines = session.footerComponent.render(90);
+  assert.equal(footerLines.length, 2);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+  assert.equal(harness.busListenerCount(), 0);
+  assert.equal(session.branchListenerCount, 0);
+});

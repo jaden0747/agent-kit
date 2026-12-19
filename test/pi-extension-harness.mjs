@@ -339,6 +339,7 @@ export function createMockContext({
 
   const footerData = {
     getGitBranch: () => "main",
+    getExtensionStatuses: () => new Map(),
     onBranchChange(cb) {
       branchListeners.push(cb);
       return () => {
@@ -360,6 +361,7 @@ export function createMockContext({
       getBranch: () => branch,
       getEntries: () => branch,
       getLeafId: () => "leaf-1",
+      getHeader: () => ({ timestamp: new Date(Date.now() - 125_000).toISOString() }),
       buildSessionProjection: () => ({
         entries: branch.map((entry, index) =>
           entry.sourceEntry

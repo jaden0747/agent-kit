@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "es2024",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  },
+  "include": [
+    "resources/extensions/*.ts",
+    "resources/extensions/lib/**/*.ts"
+  ],
+  "exclude": [
+    "resources/extensions/orca-*.ts",
+    "resources/skills/**"
+  ]
+}
