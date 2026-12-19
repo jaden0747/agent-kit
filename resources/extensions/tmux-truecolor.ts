@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -9,111 +9,65 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { arch as osArch, homedir, tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import {
+  TMUX_BUILD_RELEASE,
+  TMUX_BUILD_VERSION,
+  TMUX_BUILDS,
+  parseTmuxVersion,
+  patchTmuxConf,
+  supportsDec2026Sync,
+  type PatchTmuxConfResult,
+  type TmuxVersion,
+} from "./lib/tmux-truecolor.ts";
 
-const COLORTERM_LINE = "set-environment -g COLORTERM truecolor";
-const RGB_OVERRIDE_LINE = 'set -ag terminal-overrides ",xterm-256color:RGB"';
-const SYNC_FEATURE_LINE = 'set -as terminal-features ",xterm*:sync"';
-
-const COLORTERM_RE =
-  /^\s*(?:set-environment|setenv)\s+(?:-\w+\s+)*COLORTERM\s+(?:"(?:truecolor|24bit)"|'(?:truecolor|24bit)'|(?:truecolor|24bit))(?:\s*(?:#.*)?)$/;
-const RGB_OVERRIDE_RE =
-  /^\s*(?:set|set-option)\s+(?:-\w+\s+)*(?:terminal-overrides|terminal-features)\s+(?:"[^"]*:(?:RGB|Tc)\b[^"]*"|'[^']*:(?:RGB|Tc)\b[^']*'|\S*:(?:RGB|Tc)\b)/;
-const SYNC_FEATURE_RE =
-  /^\s*(?:set|set-option)\s+(?:-\w+\s+)*terminal-features\s+(?:"[^"]*:sync\b[^"]*"|'[^']*:sync\b[^']*'|\S*:sync\b)/;
-const ANCHOR_RE =
-  /^\s*(?:set|set-option)\s+(?:-\w+\s+)*(?:terminal-overrides|terminal-features|default-terminal)\b/;
-
-export const TMUX_BUILD_VERSION = "3.8a";
-const TMUX_BUILD_RELEASE = `https://github.com/tmux/tmux-builds/releases/download/v${TMUX_BUILD_VERSION}`;
-
-export const TMUX_BUILDS: Record<string, { asset: string; sha256: string }> = {
-  "linux-x64": {
-    asset: `tmux-${TMUX_BUILD_VERSION}-linux-x86_64.tar.gz`,
-    sha256: "246a351ab97115f5ed73b76e34cf483e7fdfbee36ba0b1d2ccac6b3210b59c20",
-  },
-  "linux-arm64": {
-    asset: `tmux-${TMUX_BUILD_VERSION}-linux-arm64.tar.gz`,
-    sha256: "8ded7724c932105d36caa6a3ba841f9dd4f31ae825c4c5e1edce8fd9a30ecca2",
-  },
-  "darwin-x64": {
-    asset: `tmux-${TMUX_BUILD_VERSION}-macos-x86_64.tar.gz`,
-    sha256: "d672f75b75151c27554ba0bd2ed18077db3d4117546381ec38ae5e669b2a2aba",
-  },
-  "darwin-arm64": {
-    asset: `tmux-${TMUX_BUILD_VERSION}-macos-arm64.tar.gz`,
-    sha256: "548ea629c0439c44d8fdae413af509aa26e1ede9fc579fd9bdd731ef7d918aa9",
-  },
+export {
+  TMUX_BUILD_VERSION,
+  TMUX_BUILDS,
+  parseTmuxVersion,
+  patchTmuxConf,
+  supportsDec2026Sync,
+  type PatchTmuxConfResult,
 };
 
-export interface PatchTmuxConfResult {
-  next: string;
-  addedColorTerm: boolean;
-  addedRgbOverride: boolean;
-  addedSyncFeature: boolean;
-}
+const TMUX_CMD_TIMEOUT_MS = 5_000;
+const TAR_TIMEOUT_MS = 30_000;
+const FETCH_TIMEOUT_MS = 30_000;
 
-export function patchTmuxConf(content: string): PatchTmuxConfResult {
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const hasTrailingNewline = content.length > 0 && content.endsWith("\n");
-  const lines = content.length === 0 ? [] : content.split(/\r?\n/);
-  if (hasTrailingNewline) lines.pop();
-
-  let hasColorTerm = false;
-  let hasRgbOverride = false;
-  let hasSyncFeature = false;
-  let anchorIndex = -1;
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (/^\s*#/.test(line)) continue;
-    if (COLORTERM_RE.test(line)) hasColorTerm = true;
-    if (RGB_OVERRIDE_RE.test(line)) hasRgbOverride = true;
-    if (SYNC_FEATURE_RE.test(line)) hasSyncFeature = true;
-    if (ANCHOR_RE.test(line)) anchorIndex = i;
+function writeTextAtomic(filePath: string, content: string): void {
+  const dir = dirname(filePath);
+  mkdirSync(dir, { recursive: true });
+  let mode: number | undefined;
+  try {
+    mode = statSync(filePath).mode & 0o777;
+  } catch {
+    mode = undefined;
   }
-
-  const toInsert: string[] = [];
-  if (!hasRgbOverride) toInsert.push(RGB_OVERRIDE_LINE);
-  if (!hasColorTerm) toInsert.push(COLORTERM_LINE);
-  if (!hasSyncFeature) toInsert.push(SYNC_FEATURE_LINE);
-
-  if (toInsert.length === 0) {
-    return { next: content, addedColorTerm: false, addedRgbOverride: false, addedSyncFeature: false };
+  const tempPath = `${filePath}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  try {
+    writeFileSync(tempPath, content, { encoding: "utf8", flag: "wx", ...(mode !== undefined ? { mode } : {}) });
+    renameSync(tempPath, filePath);
+  } catch (error) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // ignore temp cleanup errors
+    }
+    throw error;
   }
-
-  if (anchorIndex >= 0) {
-    lines.splice(anchorIndex + 1, 0, ...toInsert);
-  } else {
-    lines.push(...toInsert);
-  }
-
-  return {
-    next: lines.join(eol) + eol,
-    addedColorTerm: !hasColorTerm,
-    addedRgbOverride: !hasRgbOverride,
-    addedSyncFeature: !hasSyncFeature,
-  };
-}
-
-export function parseTmuxVersion(output: string): { major: number; minor: number } | undefined {
-  const match = /(?:^|\s|-)(\d+)\.(\d+)/.exec(output.trim());
-  if (!match) return undefined;
-  return { major: Number(match[1]), minor: Number(match[2]) };
-}
-
-export function supportsDec2026Sync(version: { major: number; minor: number } | undefined): boolean {
-  if (!version) return false;
-  return version.major > 3 || (version.major === 3 && version.minor >= 7);
 }
 
 function readExec(run: typeof execFileSync, bin: string, args: string[]): string | undefined {
   try {
-    return String(run(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })).trim();
+    return String(
+      run(bin, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: TMUX_CMD_TIMEOUT_MS }),
+    ).trim();
   } catch {
     return undefined;
   }
@@ -121,7 +75,10 @@ function readExec(run: typeof execFileSync, bin: string, args: string[]): string
 
 function trySetLiveTmuxColorTerm(run: typeof execFileSync): boolean {
   try {
-    run("tmux", ["set-environment", "-g", "COLORTERM", "truecolor"], { stdio: "ignore" });
+    run("tmux", ["set-environment", "-g", "COLORTERM", "truecolor"], {
+      stdio: "ignore",
+      timeout: TMUX_CMD_TIMEOUT_MS,
+    });
     return true;
   } catch {
     return false;
@@ -133,7 +90,10 @@ function tryEnableLiveTmuxSync(run: typeof execFileSync): boolean {
   if (current === undefined) return false;
   if (/:sync\b/.test(current)) return true;
   try {
-    run("tmux", ["set-option", "-as", "terminal-features", ",xterm*:sync"], { stdio: "ignore" });
+    run("tmux", ["set-option", "-as", "terminal-features", ",xterm*:sync"], {
+      stdio: "ignore",
+      timeout: TMUX_CMD_TIMEOUT_MS,
+    });
     return true;
   } catch {
     return false;
@@ -170,9 +130,12 @@ export async function installLatestTmux(options: InstallTmuxOptions = {}): Promi
   const localBin = join(options.home ?? homedir(), ".local", "bin");
   const target = join(localBin, "tmux");
   const tmpDir = mkdtempSync(join(tmpdir(), "tmux-upgrade-"));
+  let staged: string | undefined;
 
   try {
-    const response = await fetchImpl(`${TMUX_BUILD_RELEASE}/${build.asset}`);
+    const response = await fetchImpl(`${TMUX_BUILD_RELEASE}/${build.asset}`, {
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
     if (!response.ok) {
       throw Error(`Download failed (HTTP ${response.status}) for ${build.asset}`);
     }
@@ -184,7 +147,7 @@ export async function installLatestTmux(options: InstallTmuxOptions = {}): Promi
 
     const archivePath = join(tmpDir, build.asset);
     writeFileSync(archivePath, bytes);
-    run("tar", ["-xzf", archivePath, "-C", tmpDir], { stdio: "ignore" });
+    run("tar", ["-xzf", archivePath, "-C", tmpDir], { stdio: "ignore", timeout: TAR_TIMEOUT_MS });
 
     const extracted = join(tmpDir, "tmux");
     if (!existsSync(extracted)) {
@@ -192,14 +155,22 @@ export async function installLatestTmux(options: InstallTmuxOptions = {}): Promi
     }
 
     mkdirSync(localBin, { recursive: true });
-    const staged = join(localBin, `.tmux.tmp.${process.pid}`);
+    staged = join(localBin, `.tmux.tmp-${process.pid}-${randomBytes(6).toString("hex")}`);
     copyFileSync(extracted, staged);
     chmodSync(staged, 0o755);
     renameSync(staged, target);
+    staged = undefined;
 
     const version = readExec(run, target, ["-V"]);
     return { installed: true, path: target, version };
   } catch (error) {
+    if (staged) {
+      try {
+        unlinkSync(staged);
+      } catch {
+        // ignore staged cleanup errors
+      }
+    }
     return { installed: false, error: error instanceof Error ? error.message : String(error) };
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
@@ -214,6 +185,133 @@ export interface FixTmuxColorOptions {
   exec?: typeof execFileSync;
   fetchImpl?: typeof fetch;
   upgrade?: boolean;
+}
+
+interface TmuxEnvironmentProbe {
+  liveColorApplied: boolean;
+  liveSyncApplied: boolean;
+  serverVersionRaw: string | undefined;
+  serverVersion: TmuxVersion | undefined;
+  localVersionRaw: string | undefined;
+  localOk: boolean;
+  pathOk: boolean;
+}
+
+function probeTmuxEnvironment(run: typeof execFileSync, localTmux: string): TmuxEnvironmentProbe {
+  const liveColorApplied = trySetLiveTmuxColorTerm(run);
+  const liveSyncApplied = liveColorApplied ? tryEnableLiveTmuxSync(run) : false;
+  const serverVersionRaw = liveColorApplied ? readExec(run, "tmux", ["display-message", "-p", "#{version}"]) : undefined;
+  const serverVersion = serverVersionRaw ? parseTmuxVersion(serverVersionRaw) : undefined;
+
+  const localVersionRaw = existsSync(localTmux) ? readExec(run, localTmux, ["-V"]) : undefined;
+  const pathVersionRaw = readExec(run, "tmux", ["-V"]);
+  const localOk = supportsDec2026Sync(localVersionRaw ? parseTmuxVersion(localVersionRaw) : undefined);
+  const pathOk = supportsDec2026Sync(pathVersionRaw ? parseTmuxVersion(pathVersionRaw) : undefined);
+
+  return {
+    liveColorApplied,
+    liveSyncApplied,
+    serverVersionRaw,
+    serverVersion,
+    localVersionRaw,
+    localOk,
+    pathOk,
+  };
+}
+
+async function maybeUpgradeTmux(
+  probe: TmuxEnvironmentProbe,
+  params: {
+    platform: NodeJS.Platform;
+    arch?: string;
+    home: string;
+    localTmux: string;
+    fetchImpl?: typeof fetch;
+    run: typeof execFileSync;
+    upgrade?: boolean;
+  },
+): Promise<{ upgradeNote?: string; upgradeWarning: boolean; usableTmuxBin: string }> {
+  let upgradeNote: string | undefined;
+  let upgradeWarning = false;
+  let usableTmuxBin = probe.localOk ? params.localTmux : "tmux";
+
+  if (!probe.localOk && !probe.pathOk && params.upgrade !== false) {
+    const installed = await installLatestTmux({
+      platform: params.platform,
+      arch: params.arch,
+      home: params.home,
+      fetchImpl: params.fetchImpl,
+      exec: params.run,
+    });
+    if (installed.installed) {
+      usableTmuxBin = installed.path ?? params.localTmux;
+      upgradeNote = `installed ${installed.version ?? `tmux ${TMUX_BUILD_VERSION}`} to ${usableTmuxBin}`;
+    } else {
+      upgradeWarning = true;
+      upgradeNote = `could not upgrade tmux automatically (${installed.error}); install tmux 3.7+ manually for flicker-free DEC 2026 buffering`;
+    }
+  } else if (probe.localOk && !probe.pathOk) {
+    upgradeNote = `${probe.localVersionRaw} is already installed at ${params.localTmux} (run rehash or ensure ~/.local/bin is before /usr/bin in PATH)`;
+  }
+
+  return { upgradeNote, upgradeWarning, usableTmuxBin };
+}
+
+function buildTmuxFixMessage(params: {
+  confPath: string;
+  patched: PatchTmuxConfResult;
+  changed: boolean;
+  probe: TmuxEnvironmentProbe;
+  upgradeNote?: string;
+  upgradeWarning: boolean;
+  usableTmuxBin: string;
+  localBin: string;
+  localTmux: string;
+  pathEnv: string;
+}): string {
+  const { patched, probe } = params;
+  const added: string[] = [];
+  if (patched.addedRgbOverride) added.push("RGB terminal-overrides");
+  if (patched.addedColorTerm) added.push("COLORTERM=truecolor");
+  if (patched.addedSyncFeature) added.push("xterm*:sync");
+
+  const parts = [
+    params.changed
+      ? `Updated ${params.confPath} (added ${added.join(", ")})`
+      : `${params.confPath} already configures RGB, COLORTERM=truecolor, and xterm*:sync`,
+  ];
+
+  if (params.upgradeNote) parts.push(params.upgradeNote);
+
+  if (probe.liveColorApplied) {
+    parts.push(
+      probe.liveSyncApplied
+        ? "applied COLORTERM=truecolor and xterm*:sync to the running tmux server"
+        : "applied COLORTERM=truecolor to the running tmux server",
+    );
+  } else {
+    parts.push("no running tmux server updated (new sessions will load ~/.tmux.conf)");
+  }
+
+  if (probe.localOk || (params.upgradeNote && !params.upgradeWarning)) {
+    if (!isDirInPath(params.localBin, params.pathEnv)) {
+      parts.push(`add ${params.localBin} to PATH so tmux resolves to the upgraded binary`);
+    }
+  }
+
+  if (probe.liveColorApplied && probe.serverVersion && !supportsDec2026Sync(probe.serverVersion)) {
+    const restartCmd =
+      params.usableTmuxBin === params.localTmux
+        ? "tmux kill-server && rehash && ~/.local/bin/tmux"
+        : "tmux kill-server && tmux";
+    parts.push(`running tmux server is ${probe.serverVersionRaw} — restart with: ${restartCmd}`);
+  } else if (patched.addedRgbOverride && probe.liveColorApplied) {
+    parts.push("restart tmux so terminal-overrides :RGB takes effect");
+  } else {
+    parts.push("open a new tmux pane and restart pi (or run COLORTERM=truecolor pi)");
+  }
+
+  return parts.join(". ") + ".";
 }
 
 export async function applyTmuxTruecolorFix(options: FixTmuxColorOptions = {}): Promise<{
@@ -241,82 +339,34 @@ export async function applyTmuxTruecolorFix(options: FixTmuxColorOptions = {}): 
   const changed = patched.addedColorTerm || patched.addedRgbOverride || patched.addedSyncFeature;
 
   if (changed) {
-    writeFileSync(confPath, patched.next, "utf8");
+    writeTextAtomic(confPath, patched.next);
   }
 
-  const liveColorApplied = trySetLiveTmuxColorTerm(run);
-  const liveSyncApplied = liveColorApplied ? tryEnableLiveTmuxSync(run) : false;
-  const serverVersionRaw = liveColorApplied ? readExec(run, "tmux", ["display-message", "-p", "#{version}"]) : undefined;
-  const serverVersion = serverVersionRaw ? parseTmuxVersion(serverVersionRaw) : undefined;
+  const probe = probeTmuxEnvironment(run, localTmux);
+  const { upgradeNote, upgradeWarning, usableTmuxBin } = await maybeUpgradeTmux(probe, {
+    platform,
+    arch: options.arch,
+    home,
+    localTmux,
+    fetchImpl: options.fetchImpl,
+    run,
+    upgrade: options.upgrade,
+  });
 
-  const localVersionRaw = existsSync(localTmux) ? readExec(run, localTmux, ["-V"]) : undefined;
-  const pathVersionRaw = readExec(run, "tmux", ["-V"]);
-  const localOk = supportsDec2026Sync(localVersionRaw ? parseTmuxVersion(localVersionRaw) : undefined);
-  const pathOk = supportsDec2026Sync(pathVersionRaw ? parseTmuxVersion(pathVersionRaw) : undefined);
+  const message = buildTmuxFixMessage({
+    confPath,
+    patched,
+    changed,
+    probe,
+    upgradeNote,
+    upgradeWarning,
+    usableTmuxBin,
+    localBin,
+    localTmux,
+    pathEnv,
+  });
 
-  let upgradeNote: string | undefined;
-  let upgradeWarning = false;
-  let usableTmuxBin = localOk ? localTmux : "tmux";
-
-  if (!localOk && !pathOk && options.upgrade !== false) {
-    const installed = await installLatestTmux({
-      platform,
-      arch: options.arch,
-      home,
-      fetchImpl: options.fetchImpl,
-      exec: run,
-    });
-    if (installed.installed) {
-      usableTmuxBin = installed.path ?? localTmux;
-      upgradeNote = `installed ${installed.version ?? `tmux ${TMUX_BUILD_VERSION}`} to ${usableTmuxBin}`;
-    } else {
-      upgradeWarning = true;
-      upgradeNote = `could not upgrade tmux automatically (${installed.error}); install tmux 3.7+ manually for flicker-free DEC 2026 buffering`;
-    }
-  } else if (localOk && !pathOk) {
-    upgradeNote = `${localVersionRaw} is already installed at ${localTmux} (run rehash or ensure ~/.local/bin is before /usr/bin in PATH)`;
-  }
-
-  const added: string[] = [];
-  if (patched.addedRgbOverride) added.push("RGB terminal-overrides");
-  if (patched.addedColorTerm) added.push("COLORTERM=truecolor");
-  if (patched.addedSyncFeature) added.push("xterm*:sync");
-
-  const parts = [
-    changed
-      ? `Updated ${confPath} (added ${added.join(", ")})`
-      : `${confPath} already configures RGB, COLORTERM=truecolor, and xterm*:sync`,
-  ];
-
-  if (upgradeNote) parts.push(upgradeNote);
-
-  if (liveColorApplied) {
-    parts.push(
-      liveSyncApplied
-        ? "applied COLORTERM=truecolor and xterm*:sync to the running tmux server"
-        : "applied COLORTERM=truecolor to the running tmux server",
-    );
-  } else {
-    parts.push("no running tmux server updated (new sessions will load ~/.tmux.conf)");
-  }
-
-  if (localOk || (upgradeNote && !upgradeWarning)) {
-    if (!isDirInPath(localBin, pathEnv)) {
-      parts.push(`add ${localBin} to PATH so tmux resolves to the upgraded binary`);
-    }
-  }
-
-  if (liveColorApplied && serverVersion && !supportsDec2026Sync(serverVersion)) {
-    const restartCmd =
-      usableTmuxBin === localTmux ? "tmux kill-server && rehash && ~/.local/bin/tmux" : "tmux kill-server && tmux";
-    parts.push(`running tmux server is ${serverVersionRaw} — restart with: ${restartCmd}`);
-  } else if (patched.addedRgbOverride && liveColorApplied) {
-    parts.push("restart tmux so terminal-overrides :RGB takes effect");
-  } else {
-    parts.push("open a new tmux pane and restart pi (or run COLORTERM=truecolor pi)");
-  }
-
-  return { level: upgradeWarning ? "warning" : "info", message: parts.join(". ") + "." };
+  return { level: upgradeWarning ? "warning" : "info", message };
 }
 
 export default function tmuxTruecolor(pi: ExtensionAPI) {

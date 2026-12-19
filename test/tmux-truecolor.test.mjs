@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -233,6 +233,41 @@ test("applyTmuxTruecolorFix upgrades tmux when binary is below 3.7 and skips whe
       TMUX_BUILDS["linux-x64"].sha256 = origSha;
     }
   } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("installLatestTmux cleans up staged binary temp file if target rename fails", async () => {
+  const home = mkdtempSync(join(tmpdir(), "tmux-truecolor-stage-cleanup-"));
+  const localBin = join(home, ".local", "bin");
+  const blockedTarget = join(localBin, "tmux");
+  mkdirSync(blockedTarget, { recursive: true });
+  const fakePayload = Buffer.from("fake-archive");
+  const fakeSha = createHash("sha256").update(fakePayload).digest("hex");
+  const origSha = TMUX_BUILDS["linux-x64"].sha256;
+  TMUX_BUILDS["linux-x64"].sha256 = fakeSha;
+  try {
+    const result = await installLatestTmux({
+      platform: "linux",
+      arch: "x64",
+      home,
+      fetchImpl: async () => new Response(fakePayload),
+      exec: (bin, args) => {
+        if (bin === "tar") {
+          const outDir = args[args.indexOf("-C") + 1];
+          writeFileSync(join(outDir, "tmux"), "#!/bin/sh\necho tmux 3.8a\n", { mode: 0o755 });
+        }
+        return Buffer.alloc(0);
+      },
+    });
+    assert.equal(result.installed, false);
+    assert.deepEqual(
+      readdirSync(localBin).filter((name) => name.startsWith(".tmux.tmp-")),
+      [],
+      "staged temp binary is cleaned up when rename fails",
+    );
+  } finally {
+    TMUX_BUILDS["linux-x64"].sha256 = origSha;
     rmSync(home, { recursive: true, force: true });
   }
 });
