@@ -1,6 +1,8 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 
+import type { ShortcutHint } from "./terminal-text.ts";
+
 export { layoutShortcutRows, previewLines, type ShortcutHint } from "./terminal-text.ts";
 
 export interface OverlayBox {
@@ -42,4 +44,20 @@ export function createOverlayBox(theme: Theme, width: number): OverlayBox {
     topBorder: () => border(`╭${"─".repeat(innerWidth)}╮`),
     bottomBorder: () => border(`╰${"─".repeat(innerWidth)}╯`),
   };
+}
+
+export function appendShortcutFooter(
+  lines: string[],
+  theme: Theme,
+  box: OverlayBox,
+  shortcutRows: ReadonlyArray<ReadonlyArray<ShortcutHint>>,
+): void {
+  lines.push(box.divider());
+  const separator = theme.fg("dim", " · ");
+  for (const row of shortcutRows) {
+    const rendered = row
+      .map((hint) => `${theme.fg("accent", hint.key)} ${theme.fg("dim", hint.label)}`)
+      .join(separator);
+    lines.push(box.frame(rendered));
+  }
 }

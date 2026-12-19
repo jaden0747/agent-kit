@@ -30,7 +30,7 @@ import {
   type ProjectedEntrySnapshot,
   type SystemPromptOptionsSnapshot,
 } from "./lib/context-bloat.ts";
-import { createOverlayBox, maxOverlayRows } from "./lib/overlay-ui.ts";
+import { appendShortcutFooter, createOverlayBox, maxOverlayRows, type OverlayBox } from "./lib/overlay-ui.ts";
 
 interface OverlayOptions {
   report: BloatReport;
@@ -350,9 +350,7 @@ class ContextBloatOverlay implements Focusable {
       return this.cachedLines;
     }
 
-    const th = this.theme;
-    const { contentWidth, frame, divider, topBorder, bottomBorder } = createOverlayBox(th, width);
-
+    const box = createOverlayBox(this.theme, width);
     const query = this.searchInput.getValue().trim();
     const hasFilter = query.length > 0 || Boolean(this.categoryFilter);
     const hints = bloatShortcuts({
@@ -361,164 +359,161 @@ class ContextBloatOverlay implements Focusable {
       hasSelection: this.activeListLength() > 0,
       hasFilter,
     });
-    const shortcutRows = layoutShortcutRows(hints, contentWidth, visibleWidth);
+    const shortcutRows = layoutShortcutRows(hints, box.contentWidth, visibleWidth);
     const footerLines = shortcutRows.length + 2; // divider + rows + bottom border
 
-    const lines: string[] = [];
-    lines.push(topBorder());
+    const lines: string[] = [box.topBorder(), this.renderHeader(box)];
+    if (this.expandedItem) {
+      this.renderExpandedDetail(lines, this.expandedItem, box, footerLines);
+    } else {
+      this.renderListView(lines, box, footerLines);
+    }
+    appendShortcutFooter(lines, this.theme, box, shortcutRows);
+    lines.push(box.bottomBorder());
 
-    // Header
+    this.cachedWidth = width;
+    this.cachedLines = lines;
+    return lines;
+  }
+
+  private renderHeader(box: OverlayBox): string {
+    const theme = this.theme;
     const headingBase = this.expandedItem
       ? `Context Bloat · ${this.expandedItem.category}`
       : this.categoryFilter
         ? `Context Bloat · ${this.categoryFilter}`
         : "Context Bloat";
-    const title = th.fg("accent", th.bold(headingBase));
-    const badge = th.fg("dim", this.headerUsageBadge());
-    const titleSpace = Math.max(1, contentWidth - visibleWidth(badge) - 1);
+    const title = theme.fg("accent", theme.bold(headingBase));
+    const badge = theme.fg("dim", this.headerUsageBadge());
+    const titleSpace = Math.max(1, box.contentWidth - visibleWidth(badge) - 1);
     const clippedTitle = truncateToWidth(title, titleSpace, "…");
-    const headerGap = Math.max(1, contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
-    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`));
+    const headerGap = Math.max(1, box.contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
+    return box.frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`);
+  }
 
-    if (this.expandedItem) {
-      // Expanded full detail view
-      const item = this.expandedItem;
-      lines.push(divider());
-      const subheader = `${item.seq === 0 ? "system" : `#${item.seq}`} · ${formatTokens(item.tokens)} tok (${formatPercent(item.percent)}) · ${sanitizeDisplayText(item.label)}`;
-      lines.push(frame(th.fg("accent", subheader)));
-      lines.push(divider());
+  private renderExpandedDetail(lines: string[], item: BloatItem, box: OverlayBox, footerLines: number): void {
+    const theme = this.theme;
+    lines.push(box.divider());
+    const subheader = `${item.seq === 0 ? "system" : `#${item.seq}`} · ${formatTokens(item.tokens)} tok (${formatPercent(item.percent)}) · ${sanitizeDisplayText(item.label)}`;
+    lines.push(box.frame(theme.fg("accent", subheader)));
+    lines.push(box.divider());
 
-      const headerLines = lines.length;
-      const bodyBudget = Math.max(3, this.maxOverlayRows() - headerLines - footerLines);
+    const headerLines = lines.length;
+    const bodyBudget = Math.max(3, this.maxOverlayRows() - headerLines - footerLines);
 
-      const wrapped: string[] = [];
-      for (const rawLine of item.detailLines) {
-        const chunks = wrapTextWithAnsi(rawLine || " ", contentWidth);
-        wrapped.push(...(chunks.length > 0 ? chunks : [" "]));
-      }
+    const wrapped: string[] = [];
+    for (const rawLine of item.detailLines) {
+      const chunks = wrapTextWithAnsi(rawLine || " ", box.contentWidth);
+      wrapped.push(...(chunks.length > 0 ? chunks : [" "]));
+    }
 
-      const needsStatus = wrapped.length > bodyBudget;
-      const pageSize = Math.max(1, bodyBudget - (needsStatus ? 1 : 0));
-      this.lastDetailLineCount = wrapped.length;
-      this.lastDetailPageSize = pageSize;
-      const maxOffset = Math.max(0, wrapped.length - pageSize);
-      this.detailScrollOffset = Math.max(0, Math.min(this.detailScrollOffset, maxOffset));
+    const needsStatus = wrapped.length > bodyBudget;
+    const pageSize = Math.max(1, bodyBudget - (needsStatus ? 1 : 0));
+    this.lastDetailLineCount = wrapped.length;
+    this.lastDetailPageSize = pageSize;
+    const maxOffset = Math.max(0, wrapped.length - pageSize);
+    this.detailScrollOffset = Math.max(0, Math.min(this.detailScrollOffset, maxOffset));
 
-      const slice = wrapped.slice(this.detailScrollOffset, this.detailScrollOffset + pageSize);
-      for (const line of slice) {
-        lines.push(frame(th.fg("text", line)));
-      }
-      if (needsStatus) {
-        const start = this.detailScrollOffset + 1;
-        const end = Math.min(wrapped.length, this.detailScrollOffset + pageSize);
-        lines.push(frame(th.fg("dim", `Lines ${start}–${end} of ${wrapped.length}`)));
-      }
+    const slice = wrapped.slice(this.detailScrollOffset, this.detailScrollOffset + pageSize);
+    for (const line of slice) {
+      lines.push(box.frame(theme.fg("text", line)));
+    }
+    if (needsStatus) {
+      const start = this.detailScrollOffset + 1;
+      const end = Math.min(wrapped.length, this.detailScrollOffset + pageSize);
+      lines.push(box.frame(theme.fg("dim", `Lines ${start}–${end} of ${wrapped.length}`)));
+    }
+  }
+
+  private renderListView(lines: string[], box: OverlayBox, footerLines: number): void {
+    lines.push(box.divider());
+    lines.push(box.frame(this.renderSummaryBar(box.contentWidth)));
+    lines.push(box.divider());
+    const inputLine = this.searchInput.render(box.contentWidth)[0] ?? "";
+    lines.push(box.frame(inputLine));
+    lines.push(box.divider());
+
+    const headerLines = lines.length;
+    const bodyBudget = Math.max(3, this.maxOverlayRows() - headerLines - footerLines);
+
+    const hasPreview = this.activeListLength() > 0 && bodyBudget >= 5;
+    let previewSectionBudget = 0;
+    let listSlotBudget = bodyBudget;
+    if (hasPreview) {
+      previewSectionBudget = Math.min(7, Math.max(3, Math.floor(bodyBudget * 0.36)));
+      listSlotBudget = Math.max(1, bodyBudget - previewSectionBudget);
+    }
+
+    if (this.mode === "categories") {
+      this.renderCategoriesList(lines, box.frame, box.contentWidth, listSlotBudget);
     } else {
-      // Summary breakdown bar + filter input
-      lines.push(divider());
-      lines.push(frame(this.renderSummaryBar(contentWidth)));
-      lines.push(divider());
-      const inputLine = this.searchInput.render(contentWidth)[0] ?? "";
-      lines.push(frame(inputLine));
-      lines.push(divider());
-
-      const headerLines = lines.length;
-      const bodyBudget = Math.max(3, this.maxOverlayRows() - headerLines - footerLines);
-
-      const hasPreview = this.activeListLength() > 0 && bodyBudget >= 5;
-      let previewSectionBudget = 0;
-      let listSlotBudget = bodyBudget;
-      if (hasPreview) {
-        previewSectionBudget = Math.min(7, Math.max(3, Math.floor(bodyBudget * 0.36)));
-        listSlotBudget = Math.max(1, bodyBudget - previewSectionBudget);
-      }
-
-      if (this.mode === "categories") {
-        this.renderCategoriesList(lines, frame, contentWidth, listSlotBudget);
-      } else {
-        this.renderItemsList(lines, frame, contentWidth, listSlotBudget);
-      }
-
-      // Live preview pane
-      if (hasPreview && previewSectionBudget >= 3) {
-        const usedByList = lines.length - headerLines;
-        const availablePreview = Math.max(3, bodyBudget - usedByList);
-        const previewContentBudget = Math.max(1, Math.min(5, availablePreview - 2));
-
-        lines.push(divider());
-        if (this.mode === "categories") {
-          const cat = this.selectedCategory();
-          if (cat) {
-            lines.push(
-              frame(
-                th.fg(
-                  "muted",
-                  `Top in ${cat.category} · ${formatTokens(cat.tokens)} tok (${formatPercent(cat.percent)}) · ${cat.count} ${cat.count === 1 ? "item" : "items"}`,
-                ),
-              ),
-            );
-            const shown = cat.topItems.slice(0, previewContentBudget);
-            for (const item of shown) {
-              const tokStr = `${formatTokens(item.tokens).padStart(5)} (${formatPercent(item.percent).padStart(3)})`;
-              const row = `${th.fg(this.tokenColor(item.percent), tokStr)}  ${th.fg("text", sanitizeDisplayText(item.label))}`;
-              lines.push(frame(row));
-            }
-          }
-        } else {
-          const item = this.selectedItem();
-          if (item) {
-            const meta = [
-              `Preview · ${item.category}`,
-              ...(item.seq > 0 ? [`#${item.seq}`] : []),
-              `${formatTokens(item.tokens)} tok (${formatPercent(item.percent)})`,
-              ...(item.lines > 0 ? [`${item.lines}L`] : []),
-              ...(item.images > 0 ? [`${item.images} img`] : []),
-            ].join(" · ");
-            lines.push(frame(th.fg("muted", meta)));
-
-            const rawWrapped: string[] = [];
-            for (const rawLine of sanitizeDisplayText(item.preview).split("\n")) {
-              const chunks = wrapTextWithAnsi(rawLine || " ", contentWidth);
-              rawWrapped.push(...(chunks.length > 0 ? chunks : [" "]));
-            }
-
-            const willTruncate = rawWrapped.length > previewContentBudget;
-            const shownCount =
-              willTruncate && previewContentBudget > 1 ? previewContentBudget - 1 : previewContentBudget;
-            const { lines: visiblePreview, remaining } = previewLines(rawWrapped.join("\n"), shownCount);
-            for (const line of visiblePreview) {
-              lines.push(frame(th.fg("text", line)));
-            }
-            if (remaining > 0 && shownCount < previewContentBudget) {
-              lines.push(
-                frame(
-                  th.fg(
-                    "dim",
-                    `… (+${remaining} more ${remaining === 1 ? "line" : "lines"} · Enter to inspect)`,
-                  ),
-                ),
-              );
-            }
-          }
-        }
-      }
+      this.renderItemsList(lines, box.frame, box.contentWidth, listSlotBudget);
     }
 
-    // Shortcut helper footer (wrapped, always visible)
-    lines.push(divider());
-    const separator = th.fg("dim", " · ");
-    for (const row of shortcutRows) {
-      const rendered = row
-        .map((hint) => `${th.fg("accent", hint.key)} ${th.fg("dim", hint.label)}`)
-        .join(separator);
-      lines.push(frame(rendered));
+    if (hasPreview && previewSectionBudget >= 3) {
+      this.renderPreviewPane(lines, box, headerLines, bodyBudget);
+    }
+  }
+
+  private renderPreviewPane(lines: string[], box: OverlayBox, headerLines: number, bodyBudget: number): void {
+    const theme = this.theme;
+    const usedByList = lines.length - headerLines;
+    const availablePreview = Math.max(3, bodyBudget - usedByList);
+    const previewContentBudget = Math.max(1, Math.min(5, availablePreview - 2));
+
+    lines.push(box.divider());
+    if (this.mode === "categories") {
+      const cat = this.selectedCategory();
+      if (!cat) return;
+      lines.push(
+        box.frame(
+          theme.fg(
+            "muted",
+            `Top in ${cat.category} · ${formatTokens(cat.tokens)} tok (${formatPercent(cat.percent)}) · ${cat.count} ${cat.count === 1 ? "item" : "items"}`,
+          ),
+        ),
+      );
+      for (const item of cat.topItems.slice(0, previewContentBudget)) {
+        const tokStr = `${formatTokens(item.tokens).padStart(5)} (${formatPercent(item.percent).padStart(3)})`;
+        const row = `${theme.fg(this.tokenColor(item.percent), tokStr)}  ${theme.fg("text", sanitizeDisplayText(item.label))}`;
+        lines.push(box.frame(row));
+      }
+      return;
     }
 
-    lines.push(bottomBorder());
+    const item = this.selectedItem();
+    if (!item) return;
+    const meta = [
+      `Preview · ${item.category}`,
+      ...(item.seq > 0 ? [`#${item.seq}`] : []),
+      `${formatTokens(item.tokens)} tok (${formatPercent(item.percent)})`,
+      ...(item.lines > 0 ? [`${item.lines}L`] : []),
+      ...(item.images > 0 ? [`${item.images} img`] : []),
+    ].join(" · ");
+    lines.push(box.frame(theme.fg("muted", meta)));
 
-    this.cachedWidth = width;
-    this.cachedLines = lines;
-    return lines;
+    const rawWrapped: string[] = [];
+    for (const rawLine of sanitizeDisplayText(item.preview).split("\n")) {
+      const chunks = wrapTextWithAnsi(rawLine || " ", box.contentWidth);
+      rawWrapped.push(...(chunks.length > 0 ? chunks : [" "]));
+    }
+
+    const willTruncate = rawWrapped.length > previewContentBudget;
+    const shownCount = willTruncate && previewContentBudget > 1 ? previewContentBudget - 1 : previewContentBudget;
+    const { lines: visiblePreview, remaining } = previewLines(rawWrapped.join("\n"), shownCount);
+    for (const line of visiblePreview) {
+      lines.push(box.frame(theme.fg("text", line)));
+    }
+    if (remaining > 0 && shownCount < previewContentBudget) {
+      lines.push(
+        box.frame(
+          theme.fg(
+            "dim",
+            `… (+${remaining} more ${remaining === 1 ? "line" : "lines"} · Enter to inspect)`,
+          ),
+        ),
+      );
+    }
   }
 
   private renderItemsList(

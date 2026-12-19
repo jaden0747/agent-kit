@@ -278,43 +278,32 @@ function capture() {
   console.log('Review git status and diffs before pushing.');
 }
 
-function install(args = []) {
-  const skipPiUpdate = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-pi-update');
-  const { pi, imageGeneration, settings: config, removed } = json(manifest);
-  for (const source of config.packages) {
+function validatePinnedPackages(packages) {
+  for (const source of packages) {
     const name = pkgName(source);
     if (!name || !source.includes('@')) throw Error(`Invalid pinned package in kit.json: ${source}`);
     version(source.slice(source.lastIndexOf('@') + 1));
   }
+}
 
-  const prevState = existsSync(stateFile) ? json(stateFile) : {};
-  const local = existsSync(settings) ? json(settings) : {};
-  const managed = new Set(config.packages.map(pkgName));
-
+function collectRetiredPackages(prevState, removed, managed) {
   const retiredPackages = new Set();
   for (const spec of [...(prevState.packages ?? []), ...(removed?.packages ?? [])]) {
     const name = pkgName(spec);
     if (!name) throw Error(`Invalid retired package spec: ${spec}`);
     if (!managed.has(name)) retiredPackages.add(name);
   }
+  return retiredPackages;
+}
 
-  const localPackageNames = new Set((local.packages ?? []).map(p => pkgName(p?.source ?? p)).filter(Boolean));
-  const npmDeps = installedNpmDeps();
-  const packagesToRemove = [...retiredPackages].filter(name => localPackageNames.has(name) || npmDeps.has(name)).sort();
-
-  const extra = (local.packages ?? []).filter(p => {
-    const name = pkgName(p?.source ?? p);
-    return !managed.has(name) && !retiredPackages.has(name);
-  });
-  const merged = { ...local, ...config, compaction: { ...local.compaction, ...config.compaction }, packages: [...config.packages, ...extra] };
-
+function planInstallChanges(imageGeneration, managed, merged) {
   const currentFileSet = new Set();
   const changes = [];
-  function plan(rel, data, mode) {
+  function plan(rel, content, mode) {
     const path = join(home, rel);
     assertNoSymlink(path);
     const old = existsSync(path) ? readFileSync(path) : undefined;
-    if (!old?.equals(data)) changes.push({ rel, path, data, old, mode });
+    if (!old?.equals(content)) changes.push({ rel, path, data: content, old, mode });
   }
   for (const [key, root] of Object.entries(roots)) {
     const dir = join(repo, 'resources', key);
@@ -338,7 +327,10 @@ function install(args = []) {
       plan(rel, format({ ...options, toolActivation: 'dynamic' }), 0o600);
     }
   }
+  return { currentFileSet, changes };
+}
 
+function planRetiredFileRemovals(prevState, removed, currentFileSet) {
   const filesToRemove = [];
   const retiredFiles = new Set([...(prevState.files ?? []), ...(removed?.files ?? [])]);
   for (const rel of [...retiredFiles].sort()) {
@@ -353,32 +345,71 @@ function install(args = []) {
       filesToRemove.push({ rel, path, old: readFileSync(path), rootDir: join(home, root) });
     }
   }
+  return filesToRemove;
+}
+
+function backupPlannedChanges(changes, filesToRemove, packagesToRemove) {
+  const backupEntries = [];
+  for (const change of changes) if (change.old) backupEntries.push({ rel: change.rel, old: change.old });
+  for (const file of filesToRemove) backupEntries.push({ rel: file.rel, old: file.old });
+  if (packagesToRemove.length && existsSync(settings) && !backupEntries.some(entry => entry.rel === '.pi/agent/settings.json')) {
+    backupEntries.push({ rel: '.pi/agent/settings.json', old: readFileSync(settings) });
+  }
+  if (!backupEntries.length) return;
+  const backup = join(home, '.agent-kit-backups', new Date().toISOString().replaceAll(':', '-'));
+  console.log(`Backing up changed/removed files to ${backup}`);
+  for (const entry of backupEntries) write(join(backup, entry.rel), entry.old, 0o600);
+}
+
+function verifyInstalledState(config, packagesToRemove) {
+  for (const source of config.packages) {
+    if (!source.endsWith('@' + pluginVersion(pkgName(source)))) throw Error(`Check package: ${source}`);
+  }
+  const finalSettingsPackages = new Set(
+    ((existsSync(settings) ? json(settings).packages : []) ?? []).map(pkg => pkgName(pkg?.source ?? pkg)).filter(Boolean),
+  );
+  const finalNpmDeps = installedNpmDeps();
+  for (const name of packagesToRemove) {
+    if (finalSettingsPackages.has(name) || finalNpmDeps.has(name)) throw Error(`Failed to remove package: npm:${name}`);
+  }
+}
+
+function install(args = []) {
+  const skipPiUpdate = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-pi-update');
+  const { pi, imageGeneration, settings: config, removed } = json(manifest);
+  validatePinnedPackages(config.packages);
+
+  const prevState = existsSync(stateFile) ? json(stateFile) : {};
+  const local = existsSync(settings) ? json(settings) : {};
+  const managed = new Set(config.packages.map(pkgName));
+  const retiredPackages = collectRetiredPackages(prevState, removed, managed);
+
+  const localPackageNames = new Set((local.packages ?? []).map(pkg => pkgName(pkg?.source ?? pkg)).filter(Boolean));
+  const npmDeps = installedNpmDeps();
+  const packagesToRemove = [...retiredPackages].filter(name => localPackageNames.has(name) || npmDeps.has(name)).sort();
+
+  const extra = (local.packages ?? []).filter(pkg => {
+    const name = pkgName(pkg?.source ?? pkg);
+    return !managed.has(name) && !retiredPackages.has(name);
+  });
+  const merged = { ...local, ...config, compaction: { ...local.compaction, ...config.compaction }, packages: [...config.packages, ...extra] };
+
+  const { currentFileSet, changes } = planInstallChanges(imageGeneration, managed, merged);
+  const filesToRemove = planRetiredFileRemovals(prevState, removed, currentFileSet);
 
   const installedNpm = ensureNpm();
   ensurePi(pi, { skipUpdate: skipPiUpdate });
-
-  const backupEntries = [];
-  for (const c of changes) if (c.old) backupEntries.push({ rel: c.rel, old: c.old });
-  for (const f of filesToRemove) backupEntries.push({ rel: f.rel, old: f.old });
-  if (packagesToRemove.length && existsSync(settings) && !backupEntries.some(e => e.rel === '.pi/agent/settings.json')) {
-    backupEntries.push({ rel: '.pi/agent/settings.json', old: readFileSync(settings) });
-  }
-
-  const backup = join(home, '.agent-kit-backups', new Date().toISOString().replaceAll(':', '-'));
-  if (backupEntries.length) {
-    console.log(`Backing up changed/removed files to ${backup}`);
-    for (const entry of backupEntries) write(join(backup, entry.rel), entry.old, 0o600);
-  }
+  backupPlannedChanges(changes, filesToRemove, packagesToRemove);
 
   for (const name of packagesToRemove) {
     if (localPackageNames.has(name)) run('pi', ['remove', `npm:${name}`, '--no-approve']);
     else if (npmDeps.has(name)) run('npm', ['uninstall', name, '--prefix', '.'], npmDir);
   }
 
-  for (const c of changes) write(c.path, c.data, c.mode);
-  for (const f of filesToRemove) {
-    unlinkSync(f.path);
-    removeEmptyDirs(dirname(f.path), f.rootDir);
+  for (const change of changes) write(change.path, change.data, change.mode);
+  for (const file of filesToRemove) {
+    unlinkSync(file.path);
+    removeEmptyDirs(dirname(file.path), file.rootDir);
   }
 
   const missing = config.packages.filter(source => {
@@ -386,15 +417,7 @@ function install(args = []) {
   });
   // Pi skips pinned sources during update, even when not yet installed.
   for (const source of missing) run('pi', ['install', source, '--no-approve']);
-
-  for (const source of config.packages) {
-    if (!source.endsWith('@' + pluginVersion(pkgName(source)))) throw Error(`Check package: ${source}`);
-  }
-  const finalSettingsPackages = new Set(((existsSync(settings) ? json(settings).packages : []) ?? []).map(p => pkgName(p?.source ?? p)).filter(Boolean));
-  const finalNpmDeps = installedNpmDeps();
-  for (const name of packagesToRemove) {
-    if (finalSettingsPackages.has(name) || finalNpmDeps.has(name)) throw Error(`Failed to remove package: npm:${name}`);
-  }
+  verifyInstalledState(config, packagesToRemove);
 
   write(stateFile, format({
     files: [...currentFileSet].sort(),

@@ -34,7 +34,7 @@ import {
   type PickerMode,
   type StashedPrompt,
 } from "./lib/pstash.ts";
-import { createOverlayBox, maxOverlayRows } from "./lib/overlay-ui.ts";
+import { appendShortcutFooter, createOverlayBox, maxOverlayRows, type OverlayBox } from "./lib/overlay-ui.ts";
 
 type PickerResult =
   | { type: "select"; prompt: StashedPrompt; query: string }
@@ -243,11 +243,8 @@ class PstashPicker implements Focusable {
       return this.cachedLines;
     }
 
-    const th = this.theme;
-    const { contentWidth, frame, divider, topBorder, bottomBorder } = createOverlayBox(th, width);
-
+    const box = createOverlayBox(this.theme, width);
     const query = this.searchInput.getValue().trim();
-    const total = this.allPrompts.length;
     const selected = this.selectedPrompt();
 
     // Compute shortcut helper rows first so their height is always reserved and never clipped.
@@ -256,30 +253,18 @@ class PstashPicker implements Focusable {
       hasSelection: Boolean(selected),
       hasFilter: query.length > 0,
     });
-    const shortcutRows = layoutShortcutRows(hints, contentWidth, visibleWidth);
+    const shortcutRows = layoutShortcutRows(hints, box.contentWidth, visibleWidth);
     const footerLines = shortcutRows.length + 2; // divider + shortcut rows + bottom border
     const headerLines = 5; // top border + title + divider + search + divider
     const bodyBudget = Math.max(2, this.maxOverlayRows() - headerLines - footerLines);
 
-    const lines: string[] = [];
-    lines.push(topBorder());
-
-    // Header
-    const countText = query
-      ? `${this.filtered.length}/${total}`
-      : `${total} ${total === 1 ? "prompt" : "prompts"}`;
-    const title = th.fg("accent", th.bold(this.headingText()));
-    const badge = th.fg("dim", countText);
-    const titleSpace = Math.max(1, contentWidth - visibleWidth(badge) - 1);
-    const clippedTitle = truncateToWidth(title, titleSpace, "…");
-    const headerGap = Math.max(1, contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
-    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`));
-
-    // Search input
-    lines.push(divider());
-    const inputLine = this.searchInput.render(contentWidth)[0] ?? "";
-    lines.push(frame(inputLine));
-    lines.push(divider());
+    const lines: string[] = [
+      box.topBorder(),
+      this.renderHeader(box, query),
+      box.divider(),
+      box.frame(this.searchInput.render(box.contentWidth)[0] ?? ""),
+      box.divider(),
+    ];
 
     // Split bodyBudget between list and preview so the shortcut helper footer always fits.
     let listSlotBudget = bodyBudget;
@@ -289,103 +274,121 @@ class PstashPicker implements Focusable {
       listSlotBudget = Math.max(1, bodyBudget - previewSectionBudget);
     }
 
-    // Prompt list
+    this.renderPromptList(lines, box, query, listSlotBudget);
+    if (selected && previewSectionBudget >= 3) {
+      this.renderPreviewPane(lines, selected, box, headerLines, bodyBudget);
+    }
+    appendShortcutFooter(lines, this.theme, box, shortcutRows);
+    lines.push(box.bottomBorder());
+
+    this.cachedWidth = width;
+    this.cachedLines = lines;
+    return lines;
+  }
+
+  private renderHeader(box: OverlayBox, query: string): string {
+    const theme = this.theme;
+    const total = this.allPrompts.length;
+    const countText = query
+      ? `${this.filtered.length}/${total}`
+      : `${total} ${total === 1 ? "prompt" : "prompts"}`;
+    const title = theme.fg("accent", theme.bold(this.headingText()));
+    const badge = theme.fg("dim", countText);
+    const titleSpace = Math.max(1, box.contentWidth - visibleWidth(badge) - 1);
+    const clippedTitle = truncateToWidth(title, titleSpace, "…");
+    const headerGap = Math.max(1, box.contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
+    return box.frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`);
+  }
+
+  private renderPromptList(lines: string[], box: OverlayBox, query: string, listSlotBudget: number): void {
+    const theme = this.theme;
+    const total = this.allPrompts.length;
     if (this.filtered.length === 0) {
       const emptyMessage =
         total === 0
           ? "No saved prompts yet. Press Ctrl+N to save your first prompt."
           : `No prompts match "${sanitizeDisplayText(query)}".`;
-      lines.push(frame(th.fg("muted", emptyMessage)));
-    } else {
-      const needsScrollInfo = this.filtered.length > Math.min(10, listSlotBudget);
-      const maxVisible = Math.max(1, Math.min(10, listSlotBudget - (needsScrollInfo ? 1 : 0)));
-
-      if (this.selectedIndex < this.scrollOffset) {
-        this.scrollOffset = this.selectedIndex;
-      } else if (this.selectedIndex >= this.scrollOffset + maxVisible) {
-        this.scrollOffset = this.selectedIndex - maxVisible + 1;
-      }
-      const maxOffset = Math.max(0, this.filtered.length - maxVisible);
-      this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, maxOffset));
-
-      const slice = this.filtered.slice(this.scrollOffset, this.scrollOffset + maxVisible);
-      const maxNameBudget = Math.max(4, Math.min(contentWidth - 4, Math.floor(contentWidth * 0.36)));
-      const nameColWidth = Math.max(
-        Math.min(10, maxNameBudget),
-        Math.min(
-          maxNameBudget,
-          Math.max(...slice.map((item) => visibleWidth(sanitizeDisplayText(item.name)))) + 2,
-        ),
-      );
-
-      for (let i = 0; i < slice.length; i++) {
-        const prompt = slice[i]!;
-        const absoluteIdx = this.scrollOffset + i;
-        const isSelected = absoluteIdx === this.selectedIndex;
-        const prefix = isSelected ? th.fg("accent", "▶ ") : "  ";
-        const cleanName = sanitizeDisplayText(prompt.name);
-        const clippedName = truncateToWidth(cleanName, nameColWidth, "…");
-        const namePad = Math.max(1, nameColWidth - visibleWidth(clippedName) + 2);
-        const styledName = isSelected ? th.fg("accent", th.bold(clippedName)) : th.fg("text", clippedName);
-
-        const remainingWidth = contentWidth - 2 - visibleWidth(clippedName) - namePad;
-        let snippet = "";
-        if (remainingWidth >= 6) {
-          const preview = singleLinePreview(prompt.text, remainingWidth + 10);
-          snippet = th.fg("muted", truncateToWidth(preview, remainingWidth, "…"));
-        }
-
-        lines.push(frame(`${prefix}${styledName}${" ".repeat(namePad)}${snippet}`));
-      }
-
-      if (this.filtered.length > maxVisible) {
-        const start = this.scrollOffset + 1;
-        const end = Math.min(this.filtered.length, this.scrollOffset + maxVisible);
-        lines.push(frame(th.fg("dim", `Showing ${start}–${end} of ${this.filtered.length}`)));
-      }
+      lines.push(box.frame(theme.fg("muted", emptyMessage)));
+      return;
     }
 
-    // Live preview pane for the highlighted prompt
-    if (selected && previewSectionBudget >= 3) {
-      const usedByList = lines.length - headerLines;
-      const availablePreviewSection = Math.max(3, bodyBudget - usedByList);
-      const previewContentBudget = Math.max(1, Math.min(5, availablePreviewSection - 2));
+    const needsScrollInfo = this.filtered.length > Math.min(10, listSlotBudget);
+    const maxVisible = Math.max(1, Math.min(10, listSlotBudget - (needsScrollInfo ? 1 : 0)));
 
-      lines.push(divider());
-      lines.push(frame(th.fg("muted", `Preview · ${sanitizeDisplayText(selected.name)}`)));
+    if (this.selectedIndex < this.scrollOffset) {
+      this.scrollOffset = this.selectedIndex;
+    } else if (this.selectedIndex >= this.scrollOffset + maxVisible) {
+      this.scrollOffset = this.selectedIndex - maxVisible + 1;
+    }
+    const maxOffset = Math.max(0, this.filtered.length - maxVisible);
+    this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, maxOffset));
 
-      const rawWrapped: string[] = [];
-      for (const rawLine of sanitizeDisplayText(selected.text).split("\n")) {
-        const wrapped = wrapTextWithAnsi(rawLine || " ", contentWidth);
-        rawWrapped.push(...(wrapped.length > 0 ? wrapped : [" "]));
+    const slice = this.filtered.slice(this.scrollOffset, this.scrollOffset + maxVisible);
+    const maxNameBudget = Math.max(4, Math.min(box.contentWidth - 4, Math.floor(box.contentWidth * 0.36)));
+    const nameColWidth = Math.max(
+      Math.min(10, maxNameBudget),
+      Math.min(
+        maxNameBudget,
+        Math.max(...slice.map((item) => visibleWidth(sanitizeDisplayText(item.name)))) + 2,
+      ),
+    );
+
+    for (let i = 0; i < slice.length; i++) {
+      const prompt = slice[i]!;
+      const isSelected = this.scrollOffset + i === this.selectedIndex;
+      const prefix = isSelected ? theme.fg("accent", "▶ ") : "  ";
+      const cleanName = sanitizeDisplayText(prompt.name);
+      const clippedName = truncateToWidth(cleanName, nameColWidth, "…");
+      const namePad = Math.max(1, nameColWidth - visibleWidth(clippedName) + 2);
+      const styledName = isSelected ? theme.fg("accent", theme.bold(clippedName)) : theme.fg("text", clippedName);
+
+      const remainingWidth = box.contentWidth - 2 - visibleWidth(clippedName) - namePad;
+      let snippet = "";
+      if (remainingWidth >= 6) {
+        const preview = singleLinePreview(prompt.text, remainingWidth + 10);
+        snippet = theme.fg("muted", truncateToWidth(preview, remainingWidth, "…"));
       }
 
-      const willTruncate = rawWrapped.length > previewContentBudget;
-      const shownCount = willTruncate && previewContentBudget > 1 ? previewContentBudget - 1 : previewContentBudget;
-      const { lines: visiblePreview, remaining } = previewLines(rawWrapped.join("\n"), shownCount);
-      for (const line of visiblePreview) {
-        lines.push(frame(th.fg("text", line)));
-      }
-      if (remaining > 0 && shownCount < previewContentBudget) {
-        lines.push(frame(th.fg("dim", `… (+${remaining} more ${remaining === 1 ? "line" : "lines"})`)));
-      }
+      lines.push(box.frame(`${prefix}${styledName}${" ".repeat(namePad)}${snippet}`));
     }
 
-    // Shortcut helper footer (wrapped so every shortcut stays visible)
-    lines.push(divider());
-    const separator = th.fg("dim", " · ");
-    for (const row of shortcutRows) {
-      const rendered = row
-        .map((hint) => `${th.fg("accent", hint.key)} ${th.fg("dim", hint.label)}`)
-        .join(separator);
-      lines.push(frame(rendered));
+    if (this.filtered.length > maxVisible) {
+      const start = this.scrollOffset + 1;
+      const end = Math.min(this.filtered.length, this.scrollOffset + maxVisible);
+      lines.push(box.frame(theme.fg("dim", `Showing ${start}–${end} of ${this.filtered.length}`)));
+    }
+  }
+
+  private renderPreviewPane(
+    lines: string[],
+    selected: StashedPrompt,
+    box: OverlayBox,
+    headerLines: number,
+    bodyBudget: number,
+  ): void {
+    const theme = this.theme;
+    const usedByList = lines.length - headerLines;
+    const availablePreviewSection = Math.max(3, bodyBudget - usedByList);
+    const previewContentBudget = Math.max(1, Math.min(5, availablePreviewSection - 2));
+
+    lines.push(box.divider());
+    lines.push(box.frame(theme.fg("muted", `Preview · ${sanitizeDisplayText(selected.name)}`)));
+
+    const rawWrapped: string[] = [];
+    for (const rawLine of sanitizeDisplayText(selected.text).split("\n")) {
+      const wrapped = wrapTextWithAnsi(rawLine || " ", box.contentWidth);
+      rawWrapped.push(...(wrapped.length > 0 ? wrapped : [" "]));
     }
 
-    lines.push(bottomBorder());
-
-    this.cachedWidth = width;
-    this.cachedLines = lines;
-    return lines;
+    const willTruncate = rawWrapped.length > previewContentBudget;
+    const shownCount = willTruncate && previewContentBudget > 1 ? previewContentBudget - 1 : previewContentBudget;
+    const { lines: visiblePreview, remaining } = previewLines(rawWrapped.join("\n"), shownCount);
+    for (const line of visiblePreview) {
+      lines.push(box.frame(theme.fg("text", line)));
+    }
+    if (remaining > 0 && shownCount < previewContentBudget) {
+      lines.push(box.frame(theme.fg("dim", `… (+${remaining} more ${remaining === 1 ? "line" : "lines"})`)));
+    }
   }
 }
 
