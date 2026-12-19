@@ -51,34 +51,34 @@ export class FullThinkingOverlay implements Component {
     this.cachedWrappedLines = [];
   }
 
-  handleInput(data: string): void {
+  handleInput(terminalInput: string): void {
     if (
-      this.keybindings.matches(data, "tui.select.cancel") ||
-      matchesKey(data, "escape") ||
-      matchesKey(data, "enter") ||
-      matchesKey(data, "ctrl+c") ||
-      data === "q"
+      this.keybindings.matches(terminalInput, "tui.select.cancel") ||
+      matchesKey(terminalInput, "escape") ||
+      matchesKey(terminalInput, "enter") ||
+      matchesKey(terminalInput, "ctrl+c") ||
+      terminalInput === "q"
     ) {
       this.done();
       return;
     }
     const maxOffset = Math.max(0, this.lastTotalLines - this.lastPageSize);
-    if (this.keybindings.matches(data, "tui.select.up") || matchesKey(data, "up") || data === "k") {
+    if (this.keybindings.matches(terminalInput, "tui.select.up") || matchesKey(terminalInput, "up") || terminalInput === "k") {
       this.scrollOffset = Math.max(0, this.scrollOffset - 1);
       this.tui.requestRender();
-    } else if (this.keybindings.matches(data, "tui.select.down") || matchesKey(data, "down") || data === "j") {
+    } else if (this.keybindings.matches(terminalInput, "tui.select.down") || matchesKey(terminalInput, "down") || terminalInput === "j") {
       this.scrollOffset = Math.min(maxOffset, this.scrollOffset + 1);
       this.tui.requestRender();
-    } else if (this.keybindings.matches(data, "tui.select.pageUp") || matchesKey(data, "pageUp")) {
+    } else if (this.keybindings.matches(terminalInput, "tui.select.pageUp") || matchesKey(terminalInput, "pageUp")) {
       this.scrollOffset = Math.max(0, this.scrollOffset - this.lastPageSize);
       this.tui.requestRender();
-    } else if (this.keybindings.matches(data, "tui.select.pageDown") || matchesKey(data, "pageDown")) {
+    } else if (this.keybindings.matches(terminalInput, "tui.select.pageDown") || matchesKey(terminalInput, "pageDown")) {
       this.scrollOffset = Math.min(maxOffset, this.scrollOffset + this.lastPageSize);
       this.tui.requestRender();
-    } else if (data === "g") {
+    } else if (terminalInput === "g") {
       this.scrollOffset = 0;
       this.tui.requestRender();
-    } else if (data === "G") {
+    } else if (terminalInput === "G") {
       this.scrollOffset = maxOffset;
       this.tui.requestRender();
     }

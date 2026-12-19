@@ -16,8 +16,8 @@ type Snapshot = {
   quotas: Quota[];
 };
 
-export async function dashboard(ctx: ExtensionContext, data: Snapshot) {
-  const { stats, model, diff, turnsLeft, firstTokenMs } = data;
+export async function dashboard(ctx: ExtensionContext, snapshot: Snapshot) {
+  const { stats, model, diff, turnsLeft, firstTokenMs } = snapshot;
   const now = Date.now();
   const start = Date.parse(ctx.sessionManager.getHeader()?.timestamp ?? "");
   const context = model ? ctx.getContextUsage() : undefined;
@@ -38,12 +38,12 @@ export async function dashboard(ctx: ExtensionContext, data: Snapshot) {
     add(stats.savings > 0 ? "Est. savings" : "Est. cache premium", dollars(Math.abs(stats.savings)));
   }
   if (context?.tokens != null) add("Context", `${compact(context.tokens)} / ${compact(context.contextWindow)}`);
-  add("Compactions", `${stats.compactions}${data.auto ? "" : " · auto off"}`);
+  add("Compactions", `${stats.compactions}${snapshot.auto ? "" : " · auto off"}`);
   if (turnsLeft) add("Until threshold", `~${turnsLeft} turn${turnsLeft === 1 ? "" : "s"}`);
-  for (const q of data.quotas) {
-    if (q.reset && q.reset <= now) continue;
-    const { duration, value, bar } = quotaLabel(q, now);
-    add(`${duration} left`, `${bar} ${value}${q.reset ? ` · resets in ${formatIdleElapsed(q.reset - now)}` : ""}`);
+  for (const quota of snapshot.quotas) {
+    if (quota.reset && quota.reset <= now) continue;
+    const { duration, value, bar } = quotaLabel(quota, now);
+    add(`${duration} left`, `${bar} ${value}${quota.reset ? ` · resets in ${formatIdleElapsed(quota.reset - now)}` : ""}`);
   }
   if (diff) add("Git vs HEAD", `+${diff.added} −${diff.removed}`);
 
@@ -64,7 +64,7 @@ export async function dashboard(ctx: ExtensionContext, data: Snapshot) {
       render(width) {
         const count = capacity();
         offset = Math.max(0, Math.min(offset, rows.length - count));
-        const clip = (s: string) => truncateToWidth(s, width, "…");
+        const clip = (text: string) => truncateToWidth(text, width, "…");
         const heading = theme.fg("accent", theme.bold("Session overview"));
         const lines = rows.slice(offset, offset + count).map(([label, value]) => {
           const gap = Math.max(1, Math.min(21, Math.floor(width * 0.42)) - visibleWidth(label));

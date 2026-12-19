@@ -136,14 +136,14 @@ function modelName(id: string) {
 }
 
 interface StatuslinePainter {
-  paint: (text: string, fg: Color) => string;
+  paint: (text: string, color: Color) => string;
   space: (count: number) => string;
   accent: (text: string) => string;
   shimmer: (text: string) => string;
 }
 
 function createStatuslinePainter(theme: Theme, thinking: State["thinking"]): StatuslinePainter {
-  const paint = (text: string, fg: Color) => (text ? theme.style(text, { fg, bg: surface }) : "");
+  const paint = (text: string, color: Color) => (text ? theme.style(text, { fg: color, bg: surface }) : "");
   const space = (count: number) => paint(" ".repeat(Math.max(0, count)), muted);
   const effort = theme.getThinkingBorderColor(thinking);
   const accent = (text: string) => (text ? theme.style(effort(text), { bg: surface }) : "");
@@ -223,10 +223,10 @@ function composeTopRow(room: number, state: State, painter: StatuslinePainter): 
   }
 
   // Optional badges consume only space left after the original fields fit.
-  const appendBadge = (item: string) => {
-    const size = visibleWidth(item) + 2;
-    if (!item || size > available) return;
-    left += space(2) + item;
+  const appendBadge = (badgeText: string) => {
+    const size = visibleWidth(badgeText) + 2;
+    if (!badgeText || size > available) return;
+    left += space(2) + badgeText;
     available -= size;
   };
   if (state.agents) appendBadge(paint(`${state.agents} agent${state.agents === 1 ? "" : "s"}`, cyan));
@@ -319,11 +319,11 @@ function composeUsageStats(
   const { paint, space } = painter;
   const { totals } = state;
   const stats: string[] = [];
-  const io = [
+  const tokenFlow = [
     totals.input > 0 && formatTokenStat("↑", totals.input, state.tokenPulse?.input, cyan, state.tokenEstimated?.input, paint),
     totals.output > 0 && formatTokenStat("↓", totals.output, state.tokenPulse?.output, mint, state.tokenEstimated?.output, paint),
   ].filter(Boolean).join(space(2));
-  if (io) stats.push(io);
+  if (tokenFlow) stats.push(tokenFlow);
   const hit = totals.latestCacheHit;
   if (hit === 0) stats.push(paint("◇ Cache miss", amber));
   else if (hit != null && hit > 0) {

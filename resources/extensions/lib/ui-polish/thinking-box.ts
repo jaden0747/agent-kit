@@ -120,8 +120,8 @@ export function buildThinkingBoxComponent(
             }
           : undefined;
 
-      const paintGlyph = (ch: string, col: number, bottom: boolean): string =>
-        glowState ? painter.paintText(ch, glowState, (col + 0.5) / totalWidth, bottom) : borderColor(ch);
+      const paintGlyph = (glyph: string, col: number, bottom: boolean): string =>
+        glowState ? painter.paintText(glyph, glowState, (col + 0.5) / totalWidth, bottom) : borderColor(glyph);
 
       const paintRule = (count: number, startCol: number, bottom: boolean): string =>
         glowState

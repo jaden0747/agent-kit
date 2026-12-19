@@ -33,10 +33,10 @@ export function completionAlerts() {
   // Fullscreen Pi already enables focus reporting and consumes these sequences
   // before extension key handlers. Observe only standalone focus reports; do not
   // enable terminal modes, consume input, or infer absence from typing inactivity.
-  const focus = (data: string | Buffer) => {
-    if (data.length !== 3) return;
-    if (data.toString() === "\x1b[O") away = true;
-    if (data.toString() === "\x1b[I") away = false;
+  const focus = (chunk: string | Buffer) => {
+    if (chunk.length !== 3) return;
+    if (chunk.toString() === "\x1b[O") away = true;
+    if (chunk.toString() === "\x1b[I") away = false;
   };
   process.stdin.on("data", focus);
   return {

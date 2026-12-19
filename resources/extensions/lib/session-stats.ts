@@ -33,9 +33,9 @@ export function recentGrowth(branch: SessionEntry[], provider?: string, model?: 
     const message = entry.message;
     if (message.provider !== provider || message.model !== model) break;
     if (message.stopReason === "aborted" || message.stopReason === "error") continue;
-    const u = message.usage;
-    if (!u) continue;
-    const size = u.totalTokens || u.input + u.output + u.cacheRead + u.cacheWrite;
+    const usage = message.usage;
+    if (!usage) continue;
+    const size = usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
     if (!(size > 0)) continue;
     if (newer !== undefined) {
       if (newer < size) break;
