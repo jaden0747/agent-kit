@@ -219,19 +219,28 @@ export function upsertPrompt(
   return { prompts: sortPrompts([created, ...prompts]), entry: created, replaced: false };
 }
 
+function replacePromptEntry(
+  prompts: readonly StashedPrompt[],
+  id: string,
+  patch: Partial<Pick<StashedPrompt, "name" | "text">>,
+  now: number,
+): { prompts: StashedPrompt[]; entry: StashedPrompt } {
+  const existing = findPromptById(prompts, id);
+  if (!existing) throw new Error("Prompt not found.");
+  const updated: StashedPrompt = { ...existing, ...patch, updatedAt: now };
+  return {
+    prompts: sortPrompts(prompts.map((entry) => (entry.id === id ? updated : entry))),
+    entry: updated,
+  };
+}
+
 export function updatePromptText(
   prompts: readonly StashedPrompt[],
   id: string,
   text: string,
   now = Date.now(),
 ): { prompts: StashedPrompt[]; entry: StashedPrompt } {
-  const existing = findPromptById(prompts, id);
-  if (!existing) throw new Error("Prompt not found.");
-  const updated: StashedPrompt = { ...existing, text, updatedAt: now };
-  return {
-    prompts: sortPrompts(prompts.map((item) => (item.id === id ? updated : item))),
-    entry: updated,
-  };
+  return replacePromptEntry(prompts, id, { text }, now);
 }
 
 export function renamePrompt(
@@ -240,9 +249,7 @@ export function renamePrompt(
   rawNewName: string,
   now = Date.now(),
 ): { prompts: StashedPrompt[]; entry: StashedPrompt } {
-  const existing = findPromptById(prompts, id);
-  if (!existing) throw new Error("Prompt not found.");
-
+  if (!findPromptById(prompts, id)) throw new Error("Prompt not found.");
   const nameError = validateName(rawNewName);
   if (nameError) throw new Error(nameError);
   const newName = normalizeName(rawNewName);
@@ -252,11 +259,7 @@ export function renamePrompt(
     throw new Error(`A prompt named "${conflict.name}" already exists.`);
   }
 
-  const updated: StashedPrompt = { ...existing, name: newName, updatedAt: now };
-  return {
-    prompts: sortPrompts(prompts.map((item) => (item.id === id ? updated : item))),
-    entry: updated,
-  };
+  return replacePromptEntry(prompts, id, { name: newName }, now);
 }
 
 export function deletePrompt(prompts: readonly StashedPrompt[], id: string): StashedPrompt[] {
