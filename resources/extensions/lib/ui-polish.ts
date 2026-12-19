@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 
@@ -47,8 +48,8 @@ export function loadUiPolishPrefs(filePath: string): UiPolishPrefs {
 
 export function saveUiPolishPrefs(filePath: string, prefs: UiPolishPrefs): void {
   const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const tmpPath = `${filePath}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
   const payload =
     JSON.stringify(
       { version: 1, zen: prefs.zen, header: prefs.header, thinkingBox: prefs.thinkingBox },
@@ -56,7 +57,7 @@ export function saveUiPolishPrefs(filePath: string, prefs: UiPolishPrefs): void 
       2,
     ) + "\n";
   try {
-    writeFileSync(tmpPath, payload, { mode: 0o600 });
+    writeFileSync(tmpPath, payload, { flag: "wx", mode: 0o600 });
     renameSync(tmpPath, filePath);
   } catch (err) {
     try {

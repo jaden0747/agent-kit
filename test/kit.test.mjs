@@ -160,3 +160,97 @@ test('bundles read-only and writer Antigravity CLI subagent profiles', () => {
   assert.doesNotMatch(readOnly, /^acceptanceRole:/m);
   assert.match(writer, /^acceptanceRole: writer$/m);
 });
+
+test('rejects unknown CLI flags across kit.mjs, update.mjs, and setup.sh', t => {
+  const home = makeTempDir(t);
+  for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs', 'setup.sh']) {
+    copyFileSync(new URL(`../${file}`, import.meta.url), join(home, file));
+  }
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '' };
+
+  for (const args of [
+    ['install', '--unknown-flag'],
+    ['update', '--unknown-flag'],
+    ['capture', '--unexpected'],
+    ['doctor', '--bogus'],
+  ]) {
+    assert.throws(
+      () => execFileSync(process.execPath, [join(home, 'kit.mjs'), ...args], { env, stdio: 'pipe' }),
+      /Unknown argument\(s\)/,
+      `kit.mjs should reject ${args.join(' ')}`,
+    );
+  }
+
+  assert.throws(
+    () => execFileSync(process.execPath, [join(home, 'update.mjs'), '--bogus'], { env, stdio: 'pipe' }),
+    /unknown argument/i,
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, [join(home, 'update.mjs'), '--capture', '--no-pull'], { env, stdio: 'pipe' }),
+    /unexpected arguments with --capture/i,
+  );
+
+  if (process.platform !== 'win32') {
+    assert.throws(
+      () => execFileSync('/bin/sh', [join(home, 'setup.sh'), '--bogus'], { env, stdio: 'pipe' }),
+      /unknown option: --bogus/i,
+    );
+    assert.throws(
+      () => execFileSync('/bin/sh', [join(home, 'setup.sh'), '--ensure-npm', '--extra'], { env, stdio: 'pipe' }),
+      /unexpected arguments with --ensure-npm/i,
+    );
+    assert.throws(
+      () => execFileSync('/bin/sh', [join(home, 'setup.sh'), 'bogus-cmd'], { env, stdio: 'pipe' }),
+      /unknown command: bogus-cmd/i,
+    );
+  }
+});
+
+test('doctor verifies skills and piSkills roots and skips Orca skills via root-aware files()', async t => {
+  const { doctor } = await import('../doctor.mjs');
+  const home = makeTempDir(t);
+  const repo = makeTempDir(t);
+  const agent = join(home, '.pi/agent');
+  mkdirSync(agent, { recursive: true });
+  writeFileSync(join(repo, 'kit.json'), JSON.stringify({ pi: '1.10.0', settings: { theme: 'dark', packages: [] } }));
+  writeFileSync(join(agent, 'settings.json'), JSON.stringify({ theme: 'dark', packages: [] }));
+
+  // Populate skills + Orca skill (which must be skipped) + piSkills in repo
+  mkdirSync(join(repo, 'resources/skills/demo'), { recursive: true });
+  writeFileSync(join(repo, 'resources/skills/demo/SKILL.md'), '# Demo skill\n');
+  mkdirSync(join(repo, 'resources/skills/orca-cli'), { recursive: true });
+  writeFileSync(join(repo, 'resources/skills/orca-cli/SKILL.md'), '# Orca skill\n');
+  mkdirSync(join(repo, 'resources/piSkills/local-demo'), { recursive: true });
+  writeFileSync(join(repo, 'resources/piSkills/local-demo/SKILL.md'), '# Pi skill\n');
+
+  // Install only skills/demo (omit piSkills/local-demo to verify doctor catches drift)
+  mkdirSync(join(home, '.agents/skills/demo'), { recursive: true });
+  writeFileSync(join(home, '.agents/skills/demo/SKILL.md'), '# Demo skill\n');
+
+  const logs = [];
+  const origLog = console.log;
+  const prevExitCode = process.exitCode;
+  console.log = (...parts) => logs.push(parts.join(' '));
+  try {
+    await doctor({
+      args: [],
+      repo,
+      home,
+      agent,
+      exec: (_cmd, argv) => (argv[0] === '--version' ? '1.10.0' : 'ready'),
+      json: p => JSON.parse(readFileSync(p, 'utf8')),
+      files,
+      pkgName: s => s,
+      pluginVersion: () => '1.0.0',
+    });
+  } finally {
+    console.log = origLog;
+    process.exitCode = prevExitCode;
+  }
+
+  const output = logs.join('\n');
+  assert.match(output, /\[OK\] skills: 1\/1 files match/);
+  assert.match(output, /\[FAIL\] piSkills: 0\/1 files match: missing or different: local-demo[\\/]SKILL\.md/);
+  assert.doesNotMatch(output, /orca-cli/);
+});
+

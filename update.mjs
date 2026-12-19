@@ -15,10 +15,20 @@ if (args.includes('-h') || args.includes('--help')) {
   process.exit(0);
 }
 
+const allowedUpdateFlags = new Set(['--no-pull', '--no-pi-update', '--offline']);
 const kit = join(repo, 'kit.mjs');
 if (args.includes('--capture')) {
+  const extra = args.filter(a => a !== '--capture');
+  if (extra.length) {
+    console.error(`Error: unexpected arguments with --capture: ${extra.join(' ')}`);
+    process.exit(1);
+  }
   execFileSync(process.execPath, [kit, 'capture'], { stdio: 'inherit' });
 } else {
-  const pass = args.filter(a => a === '--no-pull' || a === '--no-pi-update' || a === '--offline');
-  execFileSync(process.execPath, [kit, 'update', ...pass], { stdio: 'inherit' });
+  const unknown = args.filter(a => !allowedUpdateFlags.has(a));
+  if (unknown.length) {
+    console.error(`Error: unknown argument(s): ${unknown.join(' ')}\nRun "node update.mjs --help" for usage.`);
+    process.exit(1);
+  }
+  execFileSync(process.execPath, [kit, 'update', ...args], { stdio: 'inherit' });
 }

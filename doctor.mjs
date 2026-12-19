@@ -29,7 +29,14 @@ async function testEnter() {
   }
 }
 
-export async function doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion }) {
+export async function doctor({ args, repo, home, agent, roots, exec, json, files, pkgName, pluginVersion }) {
+  const managedRoots = roots ?? {
+    extensions: '.pi/agent/extensions',
+    themes: '.pi/agent/themes',
+    agents: '.pi/agent/agents',
+    skills: '.agents/skills',
+    piSkills: '.pi/agent/skills',
+  };
   const kit = json(join(repo, 'kit.json'));
   const win = process.platform === 'win32';
   const pi = win ? 'pi.cmd' : 'pi';
@@ -73,11 +80,11 @@ export async function doctor({ args, repo, home, agent, exec, json, files, pkgNa
     settings = {};
     report('FAIL', 'Missing or invalid ~/.pi/agent/settings.json. Check JSON before reinstalling.');
   }
-  for (const key of ['extensions', 'themes', 'agents']) {
-    const root = join(repo, 'resources', key);
-    const expected = [...files(root)];
+  for (const [key, relRoot] of Object.entries(managedRoots)) {
+    const srcDir = join(repo, 'resources', key);
+    const expected = [...files(srcDir, relRoot)];
     const changed = expected.filter(file => {
-      try { return !readFileSync(join(root, file)).equals(readFileSync(join(agent, key, file))); }
+      try { return !readFileSync(join(srcDir, file)).equals(readFileSync(join(home, relRoot, file))); }
       catch { return true; }
     });
     check(!changed.length, `${key}: ${expected.length - changed.length}/${expected.length} files match`, `missing or different: ${changed.join(', ')}`);

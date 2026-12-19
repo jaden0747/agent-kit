@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
@@ -171,9 +172,18 @@ export function* files(dir, root, prefix = '') {
 
 function write(path, data, mode) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, data, { flag: 'wx', mode });
-  renameSync(tmp, path);
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+  try {
+    writeFileSync(tmp, data, { flag: 'wx', mode });
+    renameSync(tmp, path);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // ignore cleanup errors
+    }
+    throw err;
+  }
 }
 
 function packageSettings(rel) {
@@ -414,16 +424,31 @@ function update(args) {
   run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
 }
 
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--offline]|update [--no-pull|--no-pi-update|--offline]|capture|doctor [--keys]';
+
+function assertAllowedFlags(cmd, args, allowed) {
+  const allowedSet = new Set(allowed);
+  const unknown = args.filter(arg => !allowedSet.has(arg));
+  if (unknown.length) throw Error(`Unknown argument(s) for ${cmd}: ${unknown.join(' ')}\n${USAGE}`);
+}
+
 const isMain = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
 if (isMain) {
   if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
   const cmd = process.argv[2];
   const args = process.argv.slice(3);
-  if (cmd === 'capture') capture();
-  else if (cmd === 'install') install(args);
-  else if (cmd === 'update') update(args);
-  else if (cmd === 'doctor') {
+  if (cmd === 'capture') {
+    assertAllowedFlags(cmd, args, []);
+    capture();
+  } else if (cmd === 'install') {
+    assertAllowedFlags(cmd, args, ['--no-pi-update', '--offline']);
+    install(args);
+  } else if (cmd === 'update') {
+    assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--offline']);
+    update(args);
+  } else if (cmd === 'doctor') {
+    assertAllowedFlags(cmd, args, ['--keys']);
     const { doctor } = await import('./doctor.mjs');
-    await doctor({ args, repo, home, agent, exec, json, files, pkgName, pluginVersion });
-  } else throw Error('Usage: node kit.mjs install [--no-pi-update|--offline]|update [--no-pull|--no-pi-update|--offline]|capture|doctor [--keys]');
+    await doctor({ args, repo, home, agent, roots, exec, json, files, pkgName, pluginVersion });
+  } else throw Error(USAGE);
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -53,9 +53,19 @@ test("prefs load defaults, persist atomically, and fall back safely on corrupt J
 
   saveUiPolishPrefs(file, { zen: true, header: false, thinkingBox: false });
   assert.deepEqual(loadUiPolishPrefs(file), { zen: true, header: false, thinkingBox: false });
+  assert.deepEqual(readdirSync(dir), ["ui-polish.json"]);
 
   writeFileSync(file, "{ bad json");
   assert.deepEqual(loadUiPolishPrefs(file), DEFAULT_UI_POLISH_PREFS);
+
+  // Rename failure (destination is a directory) must not leave orphaned temp files behind
+  const dirTarget = join(dir, "blocked");
+  mkdirSync(dirTarget);
+  assert.throws(() => saveUiPolishPrefs(dirTarget, DEFAULT_UI_POLISH_PREFS));
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.includes(".tmp-")),
+    [],
+  );
 });
 
 test("parseToggleMode parses on, off, toggle, and rejects unknown flags", () => {

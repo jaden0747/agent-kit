@@ -53,6 +53,34 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
+if [ "$ENSURE_NPM_ONLY" -eq 1 ] && [ "$#" -gt 0 ]; then
+  echo "Error: unexpected arguments with --ensure-npm: $*" >&2
+  exit 1
+fi
+
+if [ "$#" -gt 0 ]; then
+  case "$1" in
+    -*)
+      for arg in "$@"; do
+        case "$arg" in
+          --no-pi-update|--offline) ;;
+          *)
+            echo "Error: unknown option: $arg" >&2
+            usage >&2
+            exit 1
+            ;;
+        esac
+      done
+      ;;
+    install|update|capture|doctor) ;;
+    *)
+      echo "Error: unknown command: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+fi
+
 resolve_nvm_dir() {
   if [ -n "${NVM_DIR:-}" ]; then
     printf '%s\n' "$NVM_DIR"
