@@ -30,6 +30,7 @@ import {
   type ProjectedEntrySnapshot,
   type SystemPromptOptionsSnapshot,
 } from "./lib/context-bloat.ts";
+import { createOverlayBox, maxOverlayRows } from "./lib/overlay-ui.ts";
 
 interface OverlayOptions {
   report: BloatReport;
@@ -112,9 +113,7 @@ class ContextBloatOverlay implements Focusable {
   }
 
   private maxOverlayRows(): number {
-    const rows = this.tui.terminal.rows || 24;
-    const usable = Math.max(10, rows - 2);
-    return Math.min(usable, Math.max(10, Math.floor(rows * 0.86)));
+    return maxOverlayRows(this.tui, 0.86);
   }
 
   private activeListLength(): number {
@@ -352,18 +351,7 @@ class ContextBloatOverlay implements Focusable {
     }
 
     const th = this.theme;
-    const boxWidth = Math.max(4, width);
-    const innerWidth = boxWidth - 2;
-    const contentWidth = Math.max(1, innerWidth - 2);
-    const border = (str: string) => th.fg("border", str);
-
-    const frame = (content: string): string => {
-      const body = visibleWidth(content) > contentWidth ? truncateToWidth(content, contentWidth, "…") : content;
-      const pad = Math.max(0, contentWidth - visibleWidth(body));
-      return `${border("│")} ${body}${" ".repeat(pad)} ${border("│")}`;
-    };
-
-    const divider = (): string => `${border("├")}${border("─".repeat(innerWidth))}${border("┤")}`;
+    const { contentWidth, frame, divider, topBorder, bottomBorder } = createOverlayBox(th, width);
 
     const query = this.searchInput.getValue().trim();
     const hasFilter = query.length > 0 || Boolean(this.categoryFilter);
@@ -377,7 +365,7 @@ class ContextBloatOverlay implements Focusable {
     const footerLines = shortcutRows.length + 2; // divider + rows + bottom border
 
     const lines: string[] = [];
-    lines.push(border(`╭${"─".repeat(innerWidth)}╮`));
+    lines.push(topBorder());
 
     // Header
     const headingBase = this.expandedItem
@@ -526,7 +514,7 @@ class ContextBloatOverlay implements Focusable {
       lines.push(frame(rendered));
     }
 
-    lines.push(border(`╰${"─".repeat(innerWidth)}╯`));
+    lines.push(bottomBorder());
 
     this.cachedWidth = width;
     this.cachedLines = lines;

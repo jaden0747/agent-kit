@@ -1,9 +1,13 @@
-export type BloatViewMode = "largest" | "categories" | "timeline";
+import {
+  layoutShortcutRows,
+  previewLines,
+  sanitizeMultilineText,
+  type ShortcutHint,
+} from "./terminal-text.ts";
 
-export interface ShortcutHint {
-  key: string;
-  label: string;
-}
+export { layoutShortcutRows, previewLines, sanitizeMultilineText as sanitizeDisplayText, type ShortcutHint };
+
+export type BloatViewMode = "largest" | "categories" | "timeline";
 
 export interface AssistantBreakdown {
   textTokens: number;
@@ -106,15 +110,7 @@ export interface BloatReport {
 }
 
 const ESTIMATED_IMAGE_CHARS = 4800;
-
-export function sanitizeDisplayText(text: string): string {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
+const sanitizeDisplayText = sanitizeMultilineText;
 
 export function formatTokens(tokens: number): string {
   const safe = Math.max(0, Math.round(tokens));
@@ -880,18 +876,6 @@ export function formatCategorySummarySegments(
   return result;
 }
 
-export function previewLines(text: string, maxLines: number): { lines: string[]; remaining: number } {
-  const clean = sanitizeDisplayText(text);
-  const all = clean.split("\n");
-  if (all.length <= maxLines) {
-    return { lines: all, remaining: 0 };
-  }
-  return {
-    lines: all.slice(0, maxLines),
-    remaining: all.length - maxLines,
-  };
-}
-
 export function bloatShortcuts(options: {
   mode: BloatViewMode;
   expanded: boolean;
@@ -921,35 +905,4 @@ export function bloatShortcuts(options: {
   }
   hints.push({ key: "Esc", label: "close" });
   return hints;
-}
-
-export function layoutShortcutRows(
-  hints: readonly ShortcutHint[],
-  maxWidth: number,
-  measure: (text: string) => number = (s) => s.length,
-  separator = " · ",
-): ShortcutHint[][] {
-  if (hints.length === 0) return [];
-  const sepWidth = measure(separator);
-  const rows: ShortcutHint[][] = [];
-  let current: ShortcutHint[] = [];
-  let currentWidth = 0;
-
-  for (const hint of hints) {
-    const hintWidth = measure(`${hint.key} ${hint.label}`);
-    if (current.length === 0) {
-      current.push(hint);
-      currentWidth = hintWidth;
-    } else if (currentWidth + sepWidth + hintWidth <= maxWidth) {
-      current.push(hint);
-      currentWidth += sepWidth + hintWidth;
-    } else {
-      rows.push(current);
-      current = [hint];
-      currentWidth = hintWidth;
-    }
-  }
-
-  if (current.length > 0) rows.push(current);
-  return rows;
 }

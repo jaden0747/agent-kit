@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
-import { stripVTControlCharacters } from "node:util";
+import { join } from "node:path";
+import { writeJsonAtomic } from "./atomic-json.ts";
+import {
+  layoutShortcutRows,
+  previewLines,
+  sanitizeMultilineText,
+  type ShortcutHint,
+} from "./terminal-text.ts";
+
+export { layoutShortcutRows, previewLines, sanitizeMultilineText as sanitizeDisplayText, type ShortcutHint };
 
 export interface StashedPrompt {
   id: string;
@@ -16,11 +24,6 @@ export interface StashedPrompt {
 export interface PstashStoreData {
   version: 1;
   prompts: StashedPrompt[];
-}
-
-export interface ShortcutHint {
-  key: string;
-  label: string;
 }
 
 export interface PstashCompletionItem {
@@ -130,21 +133,11 @@ export function loadPrompts(filePath: string): StashedPrompt[] {
 }
 
 export function savePrompts(filePath: string, prompts: readonly StashedPrompt[]): void {
-  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
   const payload: PstashStoreData = {
     version: 1,
     prompts: sortPrompts(prompts),
   };
-  const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      rmSync(tmpPath, { force: true });
-    } catch {}
-    throw err;
-  }
+  writeJsonAtomic(filePath, payload, { mode: 0o600, dirMode: 0o700 });
 }
 
 export function sortPrompts(prompts: readonly StashedPrompt[]): StashedPrompt[] {
@@ -343,25 +336,10 @@ export function getPstashCompletions(
   return combined.length > 0 ? combined : null;
 }
 
-export function sanitizeDisplayText(text: string): string {
-  return stripVTControlCharacters(text).replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
-}
-
 export function singleLinePreview(text: string, maxChars = 80): string {
-  const compact = sanitizeDisplayText(text).replace(/\s+/g, " ").trim();
+  const compact = sanitizeMultilineText(text).replace(/\s+/g, " ").trim();
   if (compact.length <= maxChars) return compact;
   return `${compact.slice(0, Math.max(1, maxChars - 1))}…`;
-}
-
-export function previewLines(text: string, maxLines: number): { lines: string[]; remaining: number } {
-  const cleaned = sanitizeDisplayText(text);
-  const all = cleaned.split("\n");
-  if (maxLines <= 0) return { lines: [], remaining: all.length };
-  if (all.length <= maxLines) return { lines: all, remaining: 0 };
-  return {
-    lines: all.slice(0, maxLines),
-    remaining: all.length - maxLines,
-  };
 }
 
 export function pickerShortcuts(options: {
@@ -399,35 +377,6 @@ export function pickerShortcuts(options: {
     { key: "Ctrl+D", label: "delete" },
     { key: "Esc", label: "close" },
   ];
-}
-
-export function layoutShortcutRows(
-  hints: readonly ShortcutHint[],
-  maxWidth: number,
-  measure: (text: string) => number = (text) => text.length,
-  separator = " · ",
-): ShortcutHint[][] {
-  if (hints.length === 0) return [];
-  const sepWidth = measure(separator);
-  const rows: ShortcutHint[][] = [];
-  let current: ShortcutHint[] = [];
-  let currentWidth = 0;
-
-  for (const hint of hints) {
-    const itemWidth = measure(`${hint.key} ${hint.label}`);
-    const nextWidth = current.length === 0 ? itemWidth : currentWidth + sepWidth + itemWidth;
-    if (current.length > 0 && nextWidth > maxWidth) {
-      rows.push(current);
-      current = [hint];
-      currentWidth = itemWidth;
-    } else {
-      current.push(hint);
-      currentWidth = nextWidth;
-    }
-  }
-
-  if (current.length > 0) rows.push(current);
-  return rows;
 }
 
 export function extractLastUserPrompt(branch: readonly unknown[]): string | undefined {

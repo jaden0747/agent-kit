@@ -61,7 +61,7 @@ export interface GlowBorderPainter {
 }
 
 export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"]): GlowBorderPainter {
-  const dimColor = theme.colors?.dim ?? rgbColor(134, 134, 134);
+  const dimColor = theme.colors?.dim ?? theme.colors?.border ?? rgbColor(134, 134, 134);
   const mintPalette = buildColorRamp(dimColor, rgbColor(115, 255, 195));
   const coralPalette = buildColorRamp(dimColor, rgbColor(255, 116, 101));
 
@@ -142,14 +142,7 @@ export function toolActivity(name: string, args?: { path?: unknown; command?: un
 export function installGlow(ctx: ExtensionContext, fps: number) {
   if (ctx.mode !== "tui" || ctx.ui.getEditorComponent()) return;
   const { theme } = ctx.ui;
-  // Cache terminal-specific colors, not full editor lines (which include live status).
-  const ramp = (from: Color, to: Color) => Array.from({ length: 64 }, (_, i) =>
-    theme.style("─", { fg: mixColors(from, to, i / 63, "srgb") }));
-  const dimColor = theme.colors.dim ?? theme.colors.border ?? rgbColor(120, 120, 120);
-  const mint = ramp(dimColor, rgbColor(115, 255, 195));
-  const coral = ramp(dimColor, rgbColor(255, 116, 101));
-  const stops = auroraStops;
-  const aurora = stops.flatMap((color, i) => ramp(color, stops[(i + 1) % stops.length]!));
+  const painter = createGlowBorderPainter(theme);
   const frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
   let submittedAt = -Infinity;
   let word = "";
@@ -174,44 +167,23 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   let timer: ReturnType<typeof setInterval> | undefined;
   let repaint: (() => void) | undefined;
 
+  function currentSnapshot(): GlowClockSnapshot {
+    return { mode, started, elapsed, active: Boolean(timer) };
+  }
+
   function publishGlowState() {
-    setSharedGlowState({ mode, started, elapsed, active: Boolean(timer) });
+    setSharedGlowState(currentSnapshot());
   }
   publishGlowState();
-
-  function cell(x: number, bottom: boolean) {
-    if (mode === "COMPACTING") {
-      return aurora[Math.floor(compressionPhase(x, started + elapsed) * aurora.length)]!;
-    }
-    const position = bottom ? 1 - x / 2 : x / 2;
-    if (isWorking(mode)) {
-      const phase = (position + 1 - (elapsed % 6000) / 6000) % 1;
-      return aurora[Math.floor(phase * aurora.length)]!;
-    }
-    const pulse = mode === "ERROR" ? coral : mint;
-    const progress = Math.max(0, (elapsed / pulseMs - Math.abs(x - 0.5) * 0.4) / 0.8);
-    return pulse[Math.round(63 * wave(Math.min(1, progress)))]!;
-  }
 
   class GlowEditor extends CustomEditor {
     private glow(line: string, width: number, bottom: boolean): string {
       if (!timer || width <= 0) return line;
+      const snapshot = currentSnapshot();
       // Keep Pi's spinner, status and scroll labels in place.
       return line.replace(/─+/g, (rule, offset) => {
         const start = visibleWidth(line.slice(0, offset));
-        let result = "";
-        // Limit terminal output. Anchor color runs to columns so
-        // changing status labels don't shift the rest of the gradient.
-        const step = reduceRedraws ? Math.ceil(width / 32) : 1;
-        for (let col = start; col < start + rule.length;) {
-          const left = col - col % step;
-          const right = Math.min(left + step, width);
-          const count = Math.min(left + step - col, start + rule.length - col);
-          const color = cell((left + right) / (2 * width), bottom);
-          result += count === 1 ? color : color.replace("─", "─".repeat(count));
-          col += count;
-        }
-        return result;
+        return painter.paintRule(rule.length, start, width, snapshot, bottom);
       });
     }
 
@@ -250,10 +222,6 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
     return new GlowEditor(tui, theme, kb, { embedWorkingStatus: true });
   });
 
-  function isWorking(state: Mode) {
-    return state === "THINKING" || state === "GENERATING" || state === "TOOLS" || state === "BACKGROUND";
-  }
-
   function startTimer() {
     timer = setInterval(() => {
       elapsed = performance.now() - started;
@@ -269,7 +237,7 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
 
   function setMode(next: Mode) {
     if (next === mode) return;
-    const continuous = isWorking(mode) && isWorking(next);
+    const continuous = isWorkingGlowMode(mode) && isWorkingGlowMode(next);
     mode = next;
     if (continuous) {
       // Change labels without resetting the aurora or shimmer clock.

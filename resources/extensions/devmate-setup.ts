@@ -1,8 +1,7 @@
-import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isPlainObject, readJsonObject, writeJsonAtomic } from "./lib/atomic-json.ts";
 
 // Opt-in DevMate provider. Run /devmate-setup once to add it to models.json and seed auth.json.
 const PLACEHOLDER_KEY = "REPLACE_ME";
@@ -26,37 +25,6 @@ function agentDir(): string {
   return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-// Returns {} for a missing file; throws on invalid JSON so we never overwrite a broken file.
-function readJsonObject(path: string): Record<string, unknown> {
-  if (!existsSync(path)) return {};
-  const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-  const value: unknown = JSON.parse(raw);
-  if (!isPlainObject(value)) throw Error(`Expected a JSON object: ${path}`);
-  return value;
-}
-
-function writeJsonAtomic(path: string, value: unknown, mode?: number): void {
-  mkdirSync(dirname(path), { recursive: true, ...(mode === 0o600 ? { mode: 0o700 } : {}) });
-  const tempPath = `${path}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
-  const payload = `${JSON.stringify(value, null, 2)}\n`;
-  try {
-    writeFileSync(tempPath, payload, { encoding: "utf8", flag: "wx", ...(mode !== undefined ? { mode } : {}) });
-    if (mode !== undefined) chmodSync(tempPath, mode);
-    renameSync(tempPath, path);
-  } catch (error) {
-    try {
-      rmSync(tempPath, { force: true });
-    } catch {
-      // ignore temp cleanup errors
-    }
-    throw error;
-  }
-}
-
 export default function devmateSetup(pi: ExtensionAPI) {
   pi.registerCommand("devmate-setup", {
     description: "Add the DevMate provider to models.json and seed its API key placeholder in auth.json",
@@ -78,7 +46,7 @@ export default function devmateSetup(pi: ExtensionAPI) {
       const auth = readJsonObject(authPath);
       let keyNeeded = false;
       if (!Object.hasOwn(auth, "devmate")) {
-        writeJsonAtomic(authPath, { ...auth, devmate: { type: "api_key", key: PLACEHOLDER_KEY } }, 0o600);
+        writeJsonAtomic(authPath, { ...auth, devmate: { type: "api_key", key: PLACEHOLDER_KEY } }, { mode: 0o600 });
         keyNeeded = true;
       } else if (isPlainObject(auth.devmate) && auth.devmate.key === PLACEHOLDER_KEY) {
         keyNeeded = true;

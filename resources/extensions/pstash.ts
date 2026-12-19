@@ -34,6 +34,7 @@ import {
   type PickerMode,
   type StashedPrompt,
 } from "./lib/pstash.ts";
+import { createOverlayBox, maxOverlayRows } from "./lib/overlay-ui.ts";
 
 type PickerResult =
   | { type: "select"; prompt: StashedPrompt; query: string }
@@ -126,9 +127,7 @@ class PstashPicker implements Focusable {
   }
 
   private maxOverlayRows(): number {
-    const rows = this.tui.terminal.rows || 24;
-    const usable = Math.max(10, rows - 2);
-    return Math.min(usable, Math.max(10, Math.floor(rows * 0.82)));
+    return maxOverlayRows(this.tui, 0.82);
   }
 
   private listCapacity(shortcutRowCount = 2, hasPreview = true): number {
@@ -245,18 +244,7 @@ class PstashPicker implements Focusable {
     }
 
     const th = this.theme;
-    const boxWidth = Math.max(4, width);
-    const innerWidth = boxWidth - 2;
-    const contentWidth = Math.max(1, innerWidth - 2);
-    const border = (str: string) => th.fg("border", str);
-
-    const frame = (content: string): string => {
-      const body = visibleWidth(content) > contentWidth ? truncateToWidth(content, contentWidth, "…") : content;
-      const pad = Math.max(0, contentWidth - visibleWidth(body));
-      return `${border("│")} ${body}${" ".repeat(pad)} ${border("│")}`;
-    };
-
-    const divider = (): string => `${border("├")}${border("─".repeat(innerWidth))}${border("┤")}`;
+    const { contentWidth, frame, divider, topBorder, bottomBorder } = createOverlayBox(th, width);
 
     const query = this.searchInput.getValue().trim();
     const total = this.allPrompts.length;
@@ -274,7 +262,7 @@ class PstashPicker implements Focusable {
     const bodyBudget = Math.max(2, this.maxOverlayRows() - headerLines - footerLines);
 
     const lines: string[] = [];
-    lines.push(border(`╭${"─".repeat(innerWidth)}╮`));
+    lines.push(topBorder());
 
     // Header
     const countText = query
@@ -393,7 +381,7 @@ class PstashPicker implements Focusable {
       lines.push(frame(rendered));
     }
 
-    lines.push(border(`╰${"─".repeat(innerWidth)}╯`));
+    lines.push(bottomBorder());
 
     this.cachedWidth = width;
     this.cachedLines = lines;

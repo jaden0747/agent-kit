@@ -1,6 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename, isAbsolute, join, relative } from "node:path";
+import { writeJsonAtomic } from "./atomic-json.ts";
+import { sanitizeInlineText, sanitizeMultilineText } from "./terminal-text.ts";
+
+export { sanitizeInlineText as sanitizeInline, sanitizeMultilineText as sanitizeMultiline };
+
+const sanitizeInline = sanitizeInlineText;
+const sanitizeMultiline = sanitizeMultilineText;
 
 export const SLEEK_TOOLS = new Set([
   "read",
@@ -47,26 +53,11 @@ export function loadUiPolishPrefs(filePath: string): UiPolishPrefs {
 }
 
 export function saveUiPolishPrefs(filePath: string, prefs: UiPolishPrefs): void {
-  const dir = dirname(filePath);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmpPath = `${filePath}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  const payload =
-    JSON.stringify(
-      { version: 1, zen: prefs.zen, header: prefs.header, thinkingBox: prefs.thinkingBox },
-      null,
-      2,
-    ) + "\n";
-  try {
-    writeFileSync(tmpPath, payload, { flag: "wx", mode: 0o600 });
-    renameSync(tmpPath, filePath);
-  } catch (err) {
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup errors
-    }
-    throw err;
-  }
+  writeJsonAtomic(
+    filePath,
+    { version: 1, zen: prefs.zen, header: prefs.header, thinkingBox: prefs.thinkingBox },
+    { mode: 0o600, dirMode: 0o700 },
+  );
 }
 
 export function parseToggleMode(rawArgs: string): "on" | "off" | "toggle" | undefined {
@@ -75,25 +66,6 @@ export function parseToggleMode(rawArgs: string): "on" | "off" | "toggle" | unde
   if (value === "on" || value === "true" || value === "1") return "on";
   if (value === "off" || value === "false" || value === "0") return "off";
   return undefined;
-}
-
-export function sanitizeInline(text: string): string {
-  return text
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/[\x00-\x1f\x7f]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-export function sanitizeMultiline(text: string): string {
-  return text
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
-    .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 
 export function formatDuration(ms: number | undefined): string {

@@ -3,6 +3,7 @@ import { type Color, mixColors, rgbColor, sliceByColumn, truncateToWidth, visibl
 import { quotaLabel, type Quota } from "./quota.ts";
 import { dollars, latency } from "./session-stats.ts";
 import { auroraStops, compressionPhase } from "./prompt-glow.ts";
+import { sanitizeInlineText as clean } from "./terminal-text.ts";
 
 export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
 export type Outcome = "Done" | "Stopped" | "Error";
@@ -107,10 +108,6 @@ export class TokenCounter {
     const pulsing = Number.isFinite(this.pulseAt) && now - this.pulseAt < TOKEN_PULSE_MS;
     return rolling || pulsing;
   }
-}
-
-function clean(value: string) {
-  return value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").replace(/\s+/g, " ").trim();
 }
 
 function tail(value: string, width: number) {
