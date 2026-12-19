@@ -41,8 +41,11 @@ export function installPiModuleStubs() {
           source: `
 const state = globalThis[Symbol.for("agent-kit.piTestHarnessState")];
 export const VERSION = "1.10.0-test";
+export const CONFIG_DIR_NAME = ".pi";
+export const DEFAULT_COMPACTION_SETTINGS = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };
 export function getAgentDir() { return state.agentDir; }
 export function renderDiff(raw) { return raw; }
+export function estimateTokens(msg) { return Math.ceil(JSON.stringify(msg ?? "").length / 4); }
 export class CustomEditor {
   constructor(tui, theme, keybindings) {
     this.tui = tui;
@@ -51,8 +54,15 @@ export class CustomEditor {
     this.borderColor = (s) => s;
     this.paddingX = 0;
   }
+  renderTopBorder(width) {
+    const label = this._workingMessage ? "✻ " + this._workingMessage + " " : "";
+    return label + "─".repeat(Math.max(0, width - label.length));
+  }
+  renderBottomBorder(width) {
+    return "─".repeat(Math.max(0, width));
+  }
   render(width) {
-    return ["─".repeat(width), "", "─".repeat(width)];
+    return [this.renderTopBorder(width, 0), "", this.renderBottomBorder(width, 0)];
   }
 }
 `,
@@ -80,6 +90,11 @@ export function truncateToWidth(text, width, ellipsis = "…") {
   return chars.slice(0, width - ellipsis.length).join("") + ellipsis;
 }
 
+export function sliceByColumn(text, start, length) {
+  const chars = Array.from(stripVTControlCharacters(String(text ?? "")));
+  return chars.slice(Math.max(0, start), Math.max(0, start) + Math.max(0, length)).join("");
+}
+
 export function wrapTextWithAnsi(text, width) {
   state.wrapCalls += 1;
   const limit = Math.max(1, width);
@@ -104,12 +119,24 @@ export function rgbColor(r, g, b) {
 }
 
 export function mixColors(a, b, ratio) {
+  if (!a || !b) throw new TypeError("mixColors requires valid colors");
   const t = Math.max(0, Math.min(1, ratio));
   return {
     r: Math.round(a.r + (b.r - a.r) * t),
     g: Math.round(a.g + (b.g - a.g) * t),
     b: Math.round(a.b + (b.b - a.b) * t),
   };
+}
+
+export class Input {
+  constructor() {
+    this.value = "";
+    this.focused = false;
+  }
+  getValue() { return this.value; }
+  setValue(v) { this.value = String(v ?? ""); }
+  handleInput(data) { this.value += data; }
+  render(width) { return [truncateToWidth("> " + this.value, width, "…")]; }
 }
 
 export class Container {
@@ -153,14 +180,19 @@ export function createMockTheme() {
     bg: (_name, text) => text,
     bold: (text) => text,
     fgRgb: (_rgb, text) => text,
+    style: (text) => text,
     getThinkingBorderColor: () => (text) => text,
     colors: {
       accent: color,
       border: color,
+      dim: color,
+      thinkingOff: color,
+      thinkingMinimal: color,
       thinkingLow: color,
       thinkingMedium: color,
       thinkingHigh: color,
       thinkingXhigh: color,
+      thinkingMax: color,
     },
   };
 }
@@ -260,6 +292,9 @@ export function createMockPi() {
     getCommands() {
       return [...commands.keys()].map((name) => ({ name }));
     },
+    async exec() {
+      return { code: 1, stdout: "", stderr: "" };
+    },
   };
 
   return {
@@ -289,12 +324,28 @@ export function createMockContext({
   branch = [],
   tui = createMockTui(),
   theme = createMockTheme(),
+  uiOverrides = {},
 } = {}) {
   const notifications = [];
   const widgets = new Map();
   let headerComponent;
+  let footerComponent;
+  let editorComponent;
   let terminalInputHandlers = [];
+  let branchListeners = [];
   let hiddenThinkingLabel;
+  let workingMessage = "";
+  let editorText = "";
+
+  const footerData = {
+    getGitBranch: () => "main",
+    onBranchChange(cb) {
+      branchListeners.push(cb);
+      return () => {
+        branchListeners = branchListeners.filter((h) => h !== cb);
+      };
+    },
+  };
 
   const ctx = {
     mode,
@@ -302,11 +353,31 @@ export function createMockContext({
     model,
     thinkingLevel,
     hasUI: mode === "tui",
+    isProjectTrusted: () => true,
+    getContextUsage: () => ({ tokens: 1000, contextWindow: 100000, percent: 1 }),
+    getSystemPrompt: () => "system prompt",
     sessionManager: {
       getBranch: () => branch,
       getEntries: () => branch,
+      getLeafId: () => "leaf-1",
+      buildSessionProjection: () => ({
+        entries: branch.map((entry, index) =>
+          entry.sourceEntry
+            ? entry
+            : {
+                sourceEntry: {
+                  id: entry.id ?? `entry-${index + 1}`,
+                  type: entry.type ?? "message",
+                  timestamp: entry.timestamp ?? new Date(1_700_000_000_000 + index * 1000).toISOString(),
+                },
+                messages: entry.type === "message" && entry.message ? [entry.message] : [],
+              },
+        ),
+        messages: branch.filter((e) => e.type === "message").map((e) => e.message),
+      }),
     },
     ui: {
+      theme,
       notify(message, level = "info") {
         notifications.push({ message, level });
       },
@@ -314,8 +385,26 @@ export function createMockContext({
         hiddenThinkingLabel = label;
       },
       setToolsExpanded() {},
+      setWorkingIndicator() {},
+      setWorkingMessage(message = "") {
+        workingMessage = message;
+        if (editorComponent) editorComponent._workingMessage = workingMessage;
+      },
+      setEditorText(text) {
+        editorText = text;
+      },
+      getEditorComponent() {
+        return editorComponent;
+      },
+      setEditorComponent(factory) {
+        editorComponent = factory ? factory(tui, theme, { matches: () => false }) : undefined;
+        if (editorComponent) editorComponent._workingMessage = workingMessage;
+      },
       setHeader(factory) {
         headerComponent = factory ? factory(tui, theme) : undefined;
+      },
+      setFooter(factory) {
+        footerComponent = factory ? factory(tui, theme, footerData) : undefined;
       },
       setWidget(key, factory) {
         if (!factory) {
@@ -330,6 +419,15 @@ export function createMockContext({
           terminalInputHandlers = terminalInputHandlers.filter((h) => h !== handler);
         };
       },
+      async input() {
+        return undefined;
+      },
+      async confirm() {
+        return false;
+      },
+      async editor() {
+        return undefined;
+      },
       async custom(factory) {
         let closed = false;
         const component = factory(tui, theme, { matches: () => false }, () => {
@@ -337,6 +435,7 @@ export function createMockContext({
         });
         return { component, closed };
       },
+      ...uiOverrides,
     },
   };
 
@@ -349,11 +448,23 @@ export function createMockContext({
     get headerComponent() {
       return headerComponent;
     },
+    get footerComponent() {
+      return footerComponent;
+    },
+    get editorComponent() {
+      return editorComponent;
+    },
+    get editorText() {
+      return editorText;
+    },
     get hiddenThinkingLabel() {
       return hiddenThinkingLabel;
     },
     get terminalInputHandlerCount() {
       return terminalInputHandlers.length;
+    },
+    get branchListenerCount() {
+      return branchListeners.length;
     },
     sendTerminalInput(data) {
       for (const handler of [...terminalInputHandlers]) {

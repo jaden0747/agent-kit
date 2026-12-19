@@ -352,13 +352,13 @@ class ContextBloatOverlay implements Focusable {
     }
 
     const th = this.theme;
-    const boxWidth = Math.max(28, width);
+    const boxWidth = Math.max(4, width);
     const innerWidth = boxWidth - 2;
     const contentWidth = Math.max(1, innerWidth - 2);
     const border = (str: string) => th.fg("border", str);
 
-    const frame = (content: string, preserveRaw = false): string => {
-      const body = preserveRaw ? content : truncateToWidth(content, contentWidth, "…");
+    const frame = (content: string): string => {
+      const body = visibleWidth(content) > contentWidth ? truncateToWidth(content, contentWidth, "…") : content;
       const pad = Math.max(0, contentWidth - visibleWidth(body));
       return `${border("│")} ${body}${" ".repeat(pad)} ${border("│")}`;
     };
@@ -390,7 +390,7 @@ class ContextBloatOverlay implements Focusable {
     const titleSpace = Math.max(1, contentWidth - visibleWidth(badge) - 1);
     const clippedTitle = truncateToWidth(title, titleSpace, "…");
     const headerGap = Math.max(1, contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
-    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`, true));
+    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`));
 
     if (this.expandedItem) {
       // Expanded full detail view
@@ -428,10 +428,10 @@ class ContextBloatOverlay implements Focusable {
     } else {
       // Summary breakdown bar + filter input
       lines.push(divider());
-      lines.push(frame(this.renderSummaryBar(contentWidth), true));
+      lines.push(frame(this.renderSummaryBar(contentWidth)));
       lines.push(divider());
       const inputLine = this.searchInput.render(contentWidth)[0] ?? "";
-      lines.push(frame(inputLine, true));
+      lines.push(frame(inputLine));
       lines.push(divider());
 
       const headerLines = lines.length;
@@ -535,7 +535,7 @@ class ContextBloatOverlay implements Focusable {
 
   private renderItemsList(
     lines: string[],
-    frame: (content: string, preserveRaw?: boolean) => string,
+    frame: (content: string) => string,
     contentWidth: number,
     listSlotBudget: number,
   ): void {
@@ -609,7 +609,7 @@ class ContextBloatOverlay implements Focusable {
         const gap = contentWidth - visibleWidth(row) - visibleWidth(suffixPlain);
         row += `${" ".repeat(gap)}${th.fg("dim", suffixPlain)}`;
       }
-      lines.push(frame(row, true));
+      lines.push(frame(row));
     }
 
     if (total > maxVisible) {
@@ -621,7 +621,7 @@ class ContextBloatOverlay implements Focusable {
 
   private renderCategoriesList(
     lines: string[],
-    frame: (content: string, preserveRaw?: boolean) => string,
+    frame: (content: string) => string,
     contentWidth: number,
     listSlotBudget: number,
   ): void {
@@ -675,7 +675,7 @@ class ContextBloatOverlay implements Focusable {
       const metaPart =
         remaining >= 8 ? `  ${th.fg("dim", truncateToWidth(metaPlain, remaining, "…"))}` : "";
 
-      lines.push(frame(`${base}${metaPart}`, true));
+      lines.push(frame(`${base}${metaPart}`));
     }
 
     if (total > maxVisible) {

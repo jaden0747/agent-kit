@@ -145,8 +145,9 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   // Cache terminal-specific colors, not full editor lines (which include live status).
   const ramp = (from: Color, to: Color) => Array.from({ length: 64 }, (_, i) =>
     theme.style("─", { fg: mixColors(from, to, i / 63, "srgb") }));
-  const mint = ramp(theme.colors.dim, rgbColor(115, 255, 195));
-  const coral = ramp(theme.colors.dim, rgbColor(255, 116, 101));
+  const dimColor = theme.colors.dim ?? theme.colors.border ?? rgbColor(120, 120, 120);
+  const mint = ramp(dimColor, rgbColor(115, 255, 195));
+  const coral = ramp(dimColor, rgbColor(255, 116, 101));
   const stops = auroraStops;
   const aurora = stops.flatMap((color, i) => ramp(color, stops[(i + 1) % stops.length]!));
   const frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
@@ -229,7 +230,7 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
         off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
         low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
         high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
-      })[ctx.thinkingLevel ?? "off"];
+      })[ctx.thinkingLevel ?? "off"] ?? theme.colors.accent ?? rgbColor(116, 226, 255);
       const shaded = status.replace(word, () => letters.map((char, i) => {
         const distance = Math.abs(i - center);
         const glyph = i >= dotsStart ? (distance < 0.65 ? "˙" : distance < 1.65 ? "·" : ".") : char;

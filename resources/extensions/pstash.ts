@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type Theme } from "@earendil-works/pi-coding-agent";
 import {
   Input,
@@ -244,13 +245,13 @@ class PstashPicker implements Focusable {
     }
 
     const th = this.theme;
-    const boxWidth = Math.max(24, width);
+    const boxWidth = Math.max(4, width);
     const innerWidth = boxWidth - 2;
     const contentWidth = Math.max(1, innerWidth - 2);
     const border = (str: string) => th.fg("border", str);
 
-    const frame = (content: string, preserveRaw = false): string => {
-      const body = preserveRaw ? content : truncateToWidth(content, contentWidth, "…");
+    const frame = (content: string): string => {
+      const body = visibleWidth(content) > contentWidth ? truncateToWidth(content, contentWidth, "…") : content;
       const pad = Math.max(0, contentWidth - visibleWidth(body));
       return `${border("│")} ${body}${" ".repeat(pad)} ${border("│")}`;
     };
@@ -284,12 +285,12 @@ class PstashPicker implements Focusable {
     const titleSpace = Math.max(1, contentWidth - visibleWidth(badge) - 1);
     const clippedTitle = truncateToWidth(title, titleSpace, "…");
     const headerGap = Math.max(1, contentWidth - visibleWidth(clippedTitle) - visibleWidth(badge));
-    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`, true));
+    lines.push(frame(`${clippedTitle}${" ".repeat(headerGap)}${badge}`));
 
     // Search input
     lines.push(divider());
     const inputLine = this.searchInput.render(contentWidth)[0] ?? "";
-    lines.push(frame(inputLine, true));
+    lines.push(frame(inputLine));
     lines.push(divider());
 
     // Split bodyBudget between list and preview so the shortcut helper footer always fits.
@@ -320,10 +321,11 @@ class PstashPicker implements Focusable {
       this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, maxOffset));
 
       const slice = this.filtered.slice(this.scrollOffset, this.scrollOffset + maxVisible);
+      const maxNameBudget = Math.max(4, Math.min(contentWidth - 4, Math.floor(contentWidth * 0.36)));
       const nameColWidth = Math.max(
-        10,
+        Math.min(10, maxNameBudget),
         Math.min(
-          Math.floor(contentWidth * 0.36),
+          maxNameBudget,
           Math.max(...slice.map((item) => visibleWidth(sanitizeDisplayText(item.name)))) + 2,
         ),
       );
@@ -345,7 +347,7 @@ class PstashPicker implements Focusable {
           snippet = th.fg("muted", truncateToWidth(preview, remainingWidth, "…"));
         }
 
-        lines.push(frame(`${prefix}${styledName}${" ".repeat(namePad)}${snippet}`, true));
+        lines.push(frame(`${prefix}${styledName}${" ".repeat(namePad)}${snippet}`));
       }
 
       if (this.filtered.length > maxVisible) {
@@ -403,6 +405,41 @@ function storePath(): string {
   return defaultStorePath(getAgentDir());
 }
 
+let completionCache: { path: string; mtimeMs: number; size: number; prompts: StashedPrompt[] } | undefined;
+
+function invalidateCompletionCache(): void {
+  completionCache = undefined;
+}
+
+function loadCachedPromptsForCompletion(): StashedPrompt[] {
+  const path = storePath();
+  let mtimeMs = -1;
+  let size = -1;
+  try {
+    const info = statSync(path);
+    mtimeMs = info.mtimeMs;
+    size = info.size;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === "ENOENT") {
+      completionCache = { path, mtimeMs: -1, size: -1, prompts: [] };
+      return [];
+    }
+    throw err;
+  }
+  if (
+    completionCache &&
+    completionCache.path === path &&
+    completionCache.mtimeMs === mtimeMs &&
+    completionCache.size === size
+  ) {
+    return completionCache.prompts;
+  }
+  const prompts = loadPrompts(path);
+  completionCache = { path, mtimeMs, size, prompts };
+  return prompts;
+}
+
 function safeLoadPrompts(ctx?: ExtensionCommandContext): StashedPrompt[] | undefined {
   try {
     return loadPrompts(storePath());
@@ -416,6 +453,7 @@ function safeLoadPrompts(ctx?: ExtensionCommandContext): StashedPrompt[] | undef
 function safeSavePrompts(prompts: readonly StashedPrompt[], ctx: ExtensionCommandContext): boolean {
   try {
     savePrompts(storePath(), prompts);
+    invalidateCompletionCache();
     return true;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -426,7 +464,9 @@ function safeSavePrompts(prompts: readonly StashedPrompt[], ctx: ExtensionComman
 
 function insertPrompt(prompts: StashedPrompt[], prompt: StashedPrompt, ctx: ExtensionCommandContext): void {
   try {
-    savePrompts(storePath(), markPromptUsed(prompts, prompt.id));
+    const latest = safeLoadPrompts() ?? prompts;
+    savePrompts(storePath(), markPromptUsed(latest, prompt.id));
+    invalidateCompletionCache();
   } catch {
     // Still paste the prompt into the editor even if updating lastUsedAt fails.
   }
@@ -466,25 +506,31 @@ async function saveFlow(
     if (!name) return { prompts };
   }
 
-  const existing = findPromptByName(prompts, name);
+  const latestBeforeConfirm = safeLoadPrompts(ctx);
+  if (!latestBeforeConfirm) return { prompts };
+
+  const existing = findPromptByName(latestBeforeConfirm, name);
   if (existing) {
     const overwrite = await ctx.ui.confirm(
       "Overwrite saved prompt?",
       `"${existing.name}" already exists. Overwrite it?`,
     );
-    if (!overwrite) return { prompts };
+    if (!overwrite) return { prompts: latestBeforeConfirm };
   }
 
   const prefill = options.prefillText ?? existing?.text ?? "";
   const text = await ctx.ui.editor(`Prompt text for "${name}":`, prefill);
-  if (text === undefined) return { prompts };
+  if (text === undefined) return { prompts: latestBeforeConfirm };
   if (!text.trim()) {
     ctx.ui.notify("Prompt text cannot be empty.", "warning");
-    return { prompts };
+    return { prompts: latestBeforeConfirm };
   }
 
-  const { prompts: next, entry, replaced } = upsertPrompt(prompts, name, text);
-  if (!safeSavePrompts(next, ctx)) return { prompts };
+  const latest = safeLoadPrompts(ctx);
+  if (!latest) return { prompts: latestBeforeConfirm };
+
+  const { prompts: next, entry, replaced } = upsertPrompt(latest, name, text);
+  if (!safeSavePrompts(next, ctx)) return { prompts: latest };
   ctx.ui.notify(`${replaced ? "Updated" : "Saved"} prompt "${entry.name}"`, "info");
   return { prompts: next, saved: entry };
 }
@@ -505,10 +551,20 @@ async function editFlow(
     return { prompts, updated: target };
   }
 
-  const { prompts: next, entry } = updatePromptText(prompts, target.id, edited);
-  if (!safeSavePrompts(next, ctx)) return { prompts };
-  ctx.ui.notify(`Updated prompt "${entry.name}"`, "info");
-  return { prompts: next, updated: entry };
+  const latest = safeLoadPrompts(ctx);
+  if (!latest) return { prompts };
+
+  let result: { prompts: StashedPrompt[]; entry: StashedPrompt };
+  try {
+    result = updatePromptText(latest, target.id, edited);
+  } catch (err) {
+    ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
+    return { prompts: latest };
+  }
+
+  if (!safeSavePrompts(result.prompts, ctx)) return { prompts: latest };
+  ctx.ui.notify(`Updated prompt "${result.entry.name}"`, "info");
+  return { prompts: result.prompts, updated: result.entry };
 }
 
 async function renameFlow(
@@ -523,15 +579,18 @@ async function renameFlow(
     return { prompts, renamed: target };
   }
 
+  const latest = safeLoadPrompts(ctx);
+  if (!latest) return { prompts };
+
   let result: { prompts: StashedPrompt[]; entry: StashedPrompt };
   try {
-    result = renamePrompt(prompts, target.id, newName);
+    result = renamePrompt(latest, target.id, newName);
   } catch (err) {
     ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
-    return { prompts };
+    return { prompts: latest };
   }
 
-  if (!safeSavePrompts(result.prompts, ctx)) return { prompts };
+  if (!safeSavePrompts(result.prompts, ctx)) return { prompts: latest };
   ctx.ui.notify(`Renamed "${target.name}" → "${result.entry.name}"`, "info");
   return { prompts: result.prompts, renamed: result.entry };
 }
@@ -547,8 +606,11 @@ async function deleteFlow(
   );
   if (!confirmed) return { prompts, deleted: false };
 
-  const next = deletePrompt(prompts, target.id);
-  if (!safeSavePrompts(next, ctx)) return { prompts, deleted: false };
+  const latest = safeLoadPrompts(ctx);
+  if (!latest) return { prompts, deleted: false };
+
+  const next = deletePrompt(latest, target.id);
+  if (!safeSavePrompts(next, ctx)) return { prompts: latest, deleted: false };
   ctx.ui.notify(`Deleted prompt "${target.name}"`, "info");
   return { prompts: next, deleted: true };
 }
@@ -670,7 +732,7 @@ export default function pstash(pi: ExtensionAPI) {
     description: "Browse, save, edit, and insert frequently used prompts",
     getArgumentCompletions: (prefix: string) => {
       try {
-        return getPstashCompletions(prefix, loadPrompts(storePath()));
+        return getPstashCompletions(prefix, loadCachedPromptsForCompletion());
       } catch {
         return null;
       }

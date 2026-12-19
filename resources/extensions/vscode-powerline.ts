@@ -359,6 +359,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     clearQuota();
     alerts?.dispose();
     alerts = completionAlerts();
+    for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
+    subagents.clear();
     // Keep Pi's native editor and submit handler untouched during initial login.
     enableGlow(ctx);
     subscriptions.push(
@@ -402,6 +404,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       let settingsCheckedAt = -Infinity;
       let compaction = { enabled: true, reserveTokens: DEFAULT_COMPACTION_SETTINGS.reserveTokens };
       requestRender = () => tui.requestRender();
+      unsubscribeBranch?.();
       unsubscribeBranch = footerData.onBranchChange(() => {
         void refreshDirty();
         tui.requestRender();

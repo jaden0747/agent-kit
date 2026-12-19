@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import test from "node:test";
+import {
+  createMockContext,
+  createMockPi,
+  createMockTheme,
+  installPiModuleStubs,
+  setStubAgentDir,
+} from "./pi-extension-harness.mjs";
+
+installPiModuleStubs();
+
+const { default: vscodePowerline } = await import("../resources/extensions/vscode-powerline.ts");
+const { default: devmateSetup } = await import("../resources/extensions/devmate-setup.ts");
+const { default: pstashExtension } = await import("../resources/extensions/pstash.ts");
+const { default: contextBloatExtension } = await import("../resources/extensions/context-bloat.ts");
+const { installGlow } = await import("../resources/extensions/lib/prompt-glow.ts");
+const { defaultStorePath, loadPrompts, savePrompts, upsertPrompt } = await import("../resources/extensions/lib/pstash.ts");
+
+function makeTempDir(t) {
+  const dir = mkdtempSync(join(tmpdir(), "agent-kit-stability-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function visibleLen(line) {
+  return Array.from(stripVTControlCharacters(line)).length;
+}
+
+test("vscode-powerline does not leak bus or branch listeners across repeated session_start and resources_discover", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  vscodePowerline(harness.pi);
+
+  const session = createMockContext();
+
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("session_start", {}, session.ctx);
+
+  assert.equal(harness.busListenerCount("task:subagent:lifecycle"), 1);
+  assert.equal(harness.busListenerCount("subagent:async-started"), 1);
+  assert.equal(harness.busListenerCount("subagent:async-complete"), 1);
+
+  await harness.emit("resources_discover", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  assert.equal(session.branchListenerCount, 1);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+  assert.equal(harness.busListenerCount("task:subagent:lifecycle"), 0);
+  assert.equal(harness.busListenerCount("subagent:async-started"), 0);
+  assert.equal(harness.busListenerCount("subagent:async-complete"), 0);
+  assert.equal(session.branchListenerCount, 0);
+});
+
+test("devmate-setup writes models.json and auth.json atomically, strips BOM, and rejects null providers", async (t) => {
+  const dir = makeTempDir(t);
+  const prevDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevDir;
+  });
+
+  const harness = createMockPi();
+  devmateSetup(harness.pi);
+  const command = harness.commands.get("devmate-setup");
+  assert.ok(command);
+
+  // Seed UTF-8 BOM models.json and existing auth.json key for another provider
+  writeFileSync(join(dir, "models.json"), "\uFEFF{\"providers\":{\"existing\":{\"baseUrl\":\"https://example.test\"}}}\n");
+  writeFileSync(join(dir, "auth.json"), "{\"other\":{\"type\":\"api_key\",\"key\":\"keep-me\"}}\n");
+
+  const session = createMockContext();
+  await command.handler("", session.ctx);
+
+  const models = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
+  assert.ok(models.providers.existing);
+  assert.ok(models.providers.devmate);
+
+  const auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
+  assert.equal(auth.other.key, "keep-me");
+  assert.equal(auth.devmate.key, "REPLACE_ME");
+  if (process.platform !== "win32") {
+    assert.equal(statSync(join(dir, "auth.json")).mode & 0o777, 0o600);
+  }
+  assert.deepEqual(
+    readdirSync(dir).filter((name) => name.includes(".tmp-")),
+    [],
+    "no leftover temp files",
+  );
+
+  // Rejects providers: null cleanly
+  writeFileSync(join(dir, "models.json"), "{\"providers\":null}\n");
+  await assert.rejects(() => command.handler("", session.ctx), /Expected a JSON object for providers/);
+});
+
+test("pstash reloads disk state before saving to prevent lost updates and updates cached completions on file change", async (t) => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  const store = defaultStorePath(dir);
+
+  const initial = upsertPrompt([], "alpha", "first prompt").prompts;
+  savePrompts(store, initial);
+
+  const harness = createMockPi();
+  pstashExtension(harness.pi);
+  const command = harness.commands.get("pstash");
+  assert.ok(command);
+
+  // Completions work and cache initial prompts
+  const firstCompletions = command.getArgumentCompletions("al");
+  assert.equal(firstCompletions?.some((c) => c.value === "alpha"), true);
+
+  // Simulate another Pi session writing "concurrent" while user is editing a new prompt "beta"
+  const session = createMockContext({
+    uiOverrides: {
+      async editor() {
+        const external = upsertPrompt(loadPrompts(store), "concurrent", "from other session").prompts;
+        savePrompts(store, external);
+        return "beta body";
+      },
+    },
+  });
+
+  await command.handler("save beta", session.ctx);
+
+  const savedNames = loadPrompts(store).map((p) => p.name).sort();
+  assert.deepEqual(savedNames, ["alpha", "beta", "concurrent"], "concurrent session write must not be lost");
+
+  // Completions see newly saved prompts after cache invalidation / mtime change
+  const updatedCompletions = command.getArgumentCompletions("co");
+  assert.equal(updatedCompletions?.some((c) => c.value === "concurrent"), true);
+});
+
+test("pstash and context-bloat overlays never overflow narrow terminal widths", async (t) => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  const store = defaultStorePath(dir);
+  savePrompts(
+    store,
+    upsertPrompt(
+      upsertPrompt([], "very-long-prompt-name-exceeding-narrow-pane", "A long prompt body with lots of words").prompts,
+      "second-prompt",
+      "Second body line 1\nSecond body line 2",
+    ).prompts,
+  );
+
+  // Exercise PstashPicker.render directly through /pstash browse
+  const pstashHarness = createMockPi();
+  pstashExtension(pstashHarness.pi);
+  let pstashPicker;
+  const pstashSession = createMockContext({
+    uiOverrides: {
+      async custom(factory) {
+        pstashPicker = factory(pstashSession.tui, pstashSession.theme, { matches: () => false }, () => {});
+        return { type: "cancel" };
+      },
+    },
+  });
+  await pstashHarness.commands.get("pstash").handler("", pstashSession.ctx);
+  assert.ok(pstashPicker);
+
+  for (const width of [20, 28, 40]) {
+    const lines = pstashPicker.render(width);
+    for (const line of lines) {
+      assert.ok(visibleLen(line) <= width, `pstash line overflowed width ${width}: ${visibleLen(line)} > ${width}`);
+    }
+  }
+
+  // Exercise ContextBloatOverlay.render directly through /bloat across all view modes
+  const bloatHarness = createMockPi();
+  contextBloatExtension(bloatHarness.pi);
+  let bloatOverlay;
+  const bloatSession = createMockContext({
+    branch: [
+      { type: "message", message: { role: "user", content: [{ type: "text", text: "Inspect this huge repo file" }] } },
+      {
+        type: "message",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "t1", name: "read", arguments: { path: "very/long/path/to/some-component.ts" } }],
+        },
+      },
+      {
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: "t1",
+          toolName: "read",
+          content: [{ type: "text", text: "line\n".repeat(40) }],
+        },
+      },
+    ],
+    uiOverrides: {
+      async custom(factory) {
+        bloatOverlay = factory(bloatSession.tui, bloatSession.theme, { matches: () => false }, () => {});
+        return undefined;
+      },
+    },
+  });
+
+  for (const modeArg of ["largest", "categories", "timeline"]) {
+    await bloatHarness.commands.get("bloat").handler(modeArg, bloatSession.ctx);
+    assert.ok(bloatOverlay);
+    for (const width of [20, 28, 40]) {
+      const lines = bloatOverlay.render(width);
+      for (const line of lines) {
+        assert.ok(
+          visibleLen(line) <= width,
+          `context-bloat (${modeArg}) line overflowed width ${width}: ${visibleLen(line)} > ${width}`,
+        );
+      }
+    }
+  }
+});
+
+test("prompt-glow falls back safely when ctx.thinkingLevel is missing from theme.colors", () => {
+  const minimalTheme = createMockTheme();
+  minimalTheme.colors = { border: { r: 100, g: 100, b: 100 } };
+  const session = createMockContext({
+    theme: minimalTheme,
+    thinkingLevel: "unknown-level",
+  });
+
+  const setGlow = installGlow(session.ctx, 100);
+  assert.ok(setGlow);
+  setGlow("THINKING");
+
+  assert.doesNotThrow(() => {
+    const lines = session.editorComponent.render(60);
+    assert.equal(lines.length, 3);
+  });
+
+  // Stop the animation interval cleanly
+  setGlow("READY");
+});

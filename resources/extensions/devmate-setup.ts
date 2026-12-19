@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -25,18 +26,35 @@ function agentDir(): string {
   return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 // Returns {} for a missing file; throws on invalid JSON so we never overwrite a broken file.
-function readJsonObject(path: string): Record<string, any> {
+function readJsonObject(path: string): Record<string, unknown> {
   if (!existsSync(path)) return {};
-  const value = JSON.parse(readFileSync(path, "utf8"));
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error(`Expected a JSON object: ${path}`);
+  const raw = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
+  const value: unknown = JSON.parse(raw);
+  if (!isPlainObject(value)) throw Error(`Expected a JSON object: ${path}`);
   return value;
 }
 
-function writeJson(path: string, value: unknown, mode?: number): void {
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, mode === undefined ? undefined : { mode });
-  if (mode !== undefined) chmodSync(path, mode);
+function writeJsonAtomic(path: string, value: unknown, mode?: number): void {
+  mkdirSync(dirname(path), { recursive: true, ...(mode === 0o600 ? { mode: 0o700 } : {}) });
+  const tempPath = `${path}.tmp-${process.pid}-${Date.now()}-${randomBytes(4).toString("hex")}`;
+  const payload = `${JSON.stringify(value, null, 2)}\n`;
+  try {
+    writeFileSync(tempPath, payload, { encoding: "utf8", flag: "wx", ...(mode !== undefined ? { mode } : {}) });
+    if (mode !== undefined) chmodSync(tempPath, mode);
+    renameSync(tempPath, path);
+  } catch (error) {
+    try {
+      rmSync(tempPath, { force: true });
+    } catch {
+      // ignore temp cleanup errors
+    }
+    throw error;
+  }
 }
 
 export default function devmateSetup(pi: ExtensionAPI) {
@@ -48,21 +66,21 @@ export default function devmateSetup(pi: ExtensionAPI) {
       const authPath = join(dir, "auth.json");
 
       const models = readJsonObject(modelsPath);
-      if (models.providers !== undefined && (typeof models.providers !== "object" || Array.isArray(models.providers))) {
+      if (models.providers !== undefined && !isPlainObject(models.providers)) {
         throw Error(`Expected a JSON object for providers: ${modelsPath}`);
       }
-      const providers = models.providers ?? {};
+      const providers: Record<string, unknown> = isPlainObject(models.providers) ? models.providers : {};
       const alreadyCurrent = JSON.stringify(providers.devmate) === JSON.stringify(devmateProvider);
       if (!alreadyCurrent) {
-        writeJson(modelsPath, { ...models, providers: { ...providers, devmate: devmateProvider } });
+        writeJsonAtomic(modelsPath, { ...models, providers: { ...providers, devmate: devmateProvider } });
       }
 
       const auth = readJsonObject(authPath);
       let keyNeeded = false;
       if (!Object.hasOwn(auth, "devmate")) {
-        writeJson(authPath, { ...auth, devmate: { type: "api_key", key: PLACEHOLDER_KEY } }, 0o600);
+        writeJsonAtomic(authPath, { ...auth, devmate: { type: "api_key", key: PLACEHOLDER_KEY } }, 0o600);
         keyNeeded = true;
-      } else if (auth.devmate?.key === PLACEHOLDER_KEY) {
+      } else if (isPlainObject(auth.devmate) && auth.devmate.key === PLACEHOLDER_KEY) {
         keyNeeded = true;
       }
 
