@@ -22,6 +22,7 @@ export function installPiModuleStubs() {
 
   const codingAgentUrl = "pi-stub://coding-agent";
   const tuiUrl = "pi-stub://tui";
+  const piAiUrl = "pi-stub://pi-ai";
 
   registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -31,9 +32,43 @@ export function installPiModuleStubs() {
       if (specifier === "@earendil-works/pi-tui") {
         return { url: tuiUrl, shortCircuit: true };
       }
+      if (specifier === "@earendil-works/pi-ai" || specifier === "@earendil-works/pi-ai/compat") {
+        return { url: piAiUrl, shortCircuit: true };
+      }
       return nextResolve(specifier, context);
     },
     load(url, context, nextLoad) {
+      if (url === piAiUrl) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `
+export function openAICompletionsApi() {
+  return {
+    stream() { throw new Error("openAICompletionsApi.stream stub"); },
+    streamSimple() { throw new Error("openAICompletionsApi.streamSimple stub"); },
+  };
+}
+export function createProvider(input) {
+  const models = [...(input.models ?? [])];
+  const single = input.api && typeof input.api.stream === "function" ? input.api : undefined;
+  const byApi = single || !input.api ? undefined : input.api;
+  const apiFor = (model) => single ?? byApi?.[model.api];
+  return {
+    id: input.id,
+    name: input.name ?? input.id,
+    baseUrl: input.baseUrl,
+    headers: input.headers,
+    auth: input.auth,
+    getModels: () => models,
+    getAllModels: () => models,
+    stream: (model, context, options) => apiFor(model).stream(model, context, options),
+    streamSimple: (model, context, options) => apiFor(model).streamSimple(model, context, options),
+  };
+}
+`,
+        };
+      }
       if (url === codingAgentUrl) {
         return {
           format: "module",

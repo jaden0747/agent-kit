@@ -57,7 +57,146 @@ test("vscode-powerline does not leak bus or branch listeners across repeated ses
   assert.equal(session.branchListenerCount, 0);
 });
 
-test("devmate-setup writes models.json atomically, registers provider for /login devmate, strips legacy placeholder, and rejects null providers", async (t) => {
+test("devmate registers native API-key provider at startup for /login and resolves credentials cleanly", async (t) => {
+  const dir = makeTempDir(t);
+  const prevDir = process.env.PI_CODING_AGENT_DIR;
+  const prevBaseUrl = process.env.DEVMATE_BASE_URL;
+  const prevApiKey = process.env.DEVMATE_API_KEY;
+  const prevByomId = process.env.DEVMATE_BYOM_MODEL_ID;
+  const prevByomName = process.env.DEVMATE_BYOM_MODEL_NAME;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  delete process.env.DEVMATE_BASE_URL;
+  delete process.env.DEVMATE_API_KEY;
+  delete process.env.DEVMATE_BYOM_MODEL_ID;
+  delete process.env.DEVMATE_BYOM_MODEL_NAME;
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = prevDir;
+    if (prevBaseUrl === undefined) delete process.env.DEVMATE_BASE_URL;
+    else process.env.DEVMATE_BASE_URL = prevBaseUrl;
+    if (prevApiKey === undefined) delete process.env.DEVMATE_API_KEY;
+    else process.env.DEVMATE_API_KEY = prevApiKey;
+    if (prevByomId === undefined) delete process.env.DEVMATE_BYOM_MODEL_ID;
+    else process.env.DEVMATE_BYOM_MODEL_ID = prevByomId;
+    if (prevByomName === undefined) delete process.env.DEVMATE_BYOM_MODEL_NAME;
+    else process.env.DEVMATE_BYOM_MODEL_NAME = prevByomName;
+  });
+
+  const harness = createMockPi();
+  devmateSetup(harness.pi);
+
+  // Immediately available in /login -> Sign in with an API key -> DevMate without running /devmate-setup
+  const provider = harness.registeredProviders.get("devmate");
+  assert.ok(provider);
+  assert.equal(provider.id, "devmate");
+  assert.equal(provider.name, "DevMate");
+  assert.equal(provider.getModels().length, 7);
+  assert.equal(typeof provider.auth?.apiKey?.login, "function");
+
+  const emptyEnvCtx = { env: async () => undefined, fileExists: async () => false };
+  const signal = new AbortController().signal;
+
+  // Unconfigured initially and ignores legacy REPLACE_ME placeholder
+  assert.equal(await provider.auth.apiKey.check({ ctx: emptyEnvCtx, signal }), undefined);
+  assert.equal(
+    await provider.auth.apiKey.resolve({
+      ctx: emptyEnvCtx,
+      credential: { type: "api_key", key: "REPLACE_ME", env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" } },
+      signal,
+    }),
+    undefined,
+  );
+
+  // Fresh /login asks for API key + base URL and stores both in credential
+  const prompts = [];
+  const answers = ["sk-live-key", "https://devmate.example.test/api/v3/"];
+  const credential = await provider.auth.apiKey.login({
+    signal,
+    prompt: async (prompt) => {
+      prompts.push(prompt);
+      return answers.shift();
+    },
+    notify: () => {},
+  });
+  assert.equal(prompts.length, 2);
+  assert.equal(prompts[0].type, "secret");
+  assert.equal(prompts[1].type, "text");
+  assert.deepEqual(credential, {
+    type: "api_key",
+    key: "sk-live-key",
+    env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+  });
+
+  // Stored credential resolves both apiKey and baseUrl
+  const resolvedStored = await provider.auth.apiKey.resolve({ ctx: emptyEnvCtx, credential, signal });
+  assert.deepEqual(resolvedStored, {
+    auth: { apiKey: "sk-live-key", baseUrl: "https://devmate.example.test/api/v3" },
+    env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+    source: "stored credential",
+  });
+  assert.deepEqual(await provider.auth.apiKey.check({ ctx: emptyEnvCtx, credential, signal }), {
+    type: "api_key",
+    source: "stored credential",
+  });
+
+  // Re-login with stored baseUrl allows pressing Enter to keep existing URL
+  writeFileSync(join(dir, "auth.json"), JSON.stringify({ devmate: credential }) + "\n");
+  const keepUrlAnswers = ["sk-rotated-key", ""];
+  const rotated = await provider.auth.apiKey.login({
+    signal,
+    prompt: async () => keepUrlAnswers.shift(),
+    notify: () => {},
+  });
+  assert.deepEqual(rotated, {
+    type: "api_key",
+    key: "sk-rotated-key",
+    env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+  });
+
+  // When DEVMATE_BASE_URL is already set in env, /login only prompts for API key
+  process.env.DEVMATE_BASE_URL = "https://env.devmate.test/v3/";
+  const envPrompts = [];
+  const envCred = await provider.auth.apiKey.login({
+    signal,
+    prompt: async (prompt) => {
+      envPrompts.push(prompt);
+      return "sk-env-url-key";
+    },
+    notify: () => {},
+  });
+  assert.equal(envPrompts.length, 1);
+  assert.deepEqual(envCred, { type: "api_key", key: "sk-env-url-key" });
+
+  // Resolves pure env vars without stored credential
+  const envCtx = {
+    env: async (name) =>
+      name === "DEVMATE_API_KEY"
+        ? "sk-from-env"
+        : name === "DEVMATE_BASE_URL"
+          ? "https://env.devmate.test/v3/"
+          : undefined,
+    fileExists: async () => false,
+  };
+  assert.deepEqual(await provider.auth.apiKey.resolve({ ctx: envCtx, signal }), {
+    auth: { apiKey: "sk-from-env", baseUrl: "https://env.devmate.test/v3" },
+    env: { DEVMATE_BASE_URL: "https://env.devmate.test/v3" },
+    source: "DEVMATE_API_KEY",
+  });
+
+  // Rejects empty key and invalid base URL during login
+  delete process.env.DEVMATE_BASE_URL;
+  await assert.rejects(
+    () => provider.auth.apiKey.login({ signal, prompt: async () => "   ", notify: () => {} }),
+    /API key cannot be empty/,
+  );
+  const badUrlAnswers = ["sk-ok", "ftp://invalid.example.test"];
+  await assert.rejects(
+    () => provider.auth.apiKey.login({ signal, prompt: async () => badUrlAnswers.shift(), notify: () => {} }),
+    /must use http or https/,
+  );
+});
+
+test("devmate-setup writes models.json atomically, keeps native provider registered, strips legacy placeholder, and rejects null providers", async (t) => {
   const dir = makeTempDir(t);
   const prevDir = process.env.PI_CODING_AGENT_DIR;
   const prevBaseUrl = process.env.DEVMATE_BASE_URL;
@@ -109,11 +248,11 @@ test("devmate-setup writes models.json atomically, registers provider for /login
     "default model list must not hardcode a personal/org BYOM model ID",
   );
 
-  // Registers live so /login devmate works immediately without /reload
+  // Keeps native provider registered so /login devmate retains its guided API-key flow
   const liveProvider = harness.registeredProviders.get("devmate");
+  assert.equal(liveProvider?.id, "devmate");
   assert.equal(liveProvider?.name, "DevMate");
-  assert.equal(liveProvider?.baseUrl, "https://devmate.example.test/api/v3");
-  assert.equal(liveProvider?.apiKey, "$DEVMATE_API_KEY");
+  assert.equal(typeof liveProvider?.auth?.apiKey?.login, "function");
 
   // Legacy REPLACE_ME placeholder is removed without touching other providers
   const auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
@@ -129,19 +268,21 @@ test("devmate-setup writes models.json atomically, registers provider for /login
     "no leftover temp files",
   );
 
-  // Preserves an existing real DevMate credential in auth.json
+  // Preserves an existing real DevMate credential in auth.json and supports BYOM models without repeating --base-url
+  delete process.env.DEVMATE_BASE_URL;
   writeFileSync(
     join(dir, "auth.json"),
-    "{\"other\":{\"type\":\"api_key\",\"key\":\"keep-me\"},\"devmate\":{\"type\":\"api_key\",\"key\":\"real-key\"}}\n",
+    JSON.stringify({
+      other: { type: "api_key", key: "keep-me" },
+      devmate: { type: "api_key", key: "real-key", env: { DEVMATE_BASE_URL: "https://custom.devmate.test/v3" } },
+    }) + "\n",
   );
-  await command.handler(
-    '--base-url https://custom.devmate.test/v3 --byom-id byom:org:abc --byom-name "Team Flash"',
-    session.ctx,
-  );
+  await command.handler('--byom-id byom:org:abc --byom-name "Team Flash"', session.ctx);
   const updatedModels = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
   assert.equal(updatedModels.providers.devmate.baseUrl, "https://custom.devmate.test/v3");
   const byom = updatedModels.providers.devmate.models.find((model) => model.id === "byom:org:abc");
   assert.equal(byom?.name, "Team Flash");
+  assert.ok(harness.registeredProviders.get("devmate")?.getModels().some((model) => model.id === "byom:org:abc"));
   const preservedAuth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
   assert.equal(preservedAuth.devmate.key, "real-key");
   assert.match(session.notifications.at(-1)?.message ?? "", /already configured/i);
@@ -153,7 +294,6 @@ test("devmate-setup writes models.json atomically, registers provider for /login
   assert.deepEqual(readdirSync(cleanDir), ["models.json"]);
 
   // Missing or invalid base URL notifies cleanly without writing
-  delete process.env.DEVMATE_BASE_URL;
   const freshDir = makeTempDir(t);
   process.env.PI_CODING_AGENT_DIR = freshDir;
   const badSession = createMockContext();
