@@ -1,16 +1,19 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { VERSION, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { VERSION, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import type { UiPolishPrefs } from "../ui-polish.ts";
 import {
+  detectWorkspaceContext,
+  extractHeaderSessionInfo,
   formatHeaderMetadata,
   parseGitAheadBehind,
   parseGitChangedCount,
   projectDisplayName,
   type HeaderSessionInfo,
-  type UiPolishPrefs,
   type WorkspaceContextSnapshot,
-} from "../ui-polish.ts";
+} from "./header-meta.ts";
+import { getThinkboxShortcutConfig } from "./thinking-meta.ts";
 
 const execFileAsync = promisify(execFile);
 
@@ -40,6 +43,120 @@ export interface HeaderContextSnapshot {
   mcpCount: number;
   commands: string[];
   shortcutHint: string;
+}
+
+export function createInitialHeaderContext(): HeaderContextSnapshot {
+  return {
+    session: { turns: 0, resumed: false, forked: false },
+    workspace: { instructionFiles: [], hasProjectConfig: false },
+    projectTrusted: undefined,
+    skillCount: 0,
+    promptCount: 0,
+    dynamicTools: [],
+    mcpCount: 0,
+    commands: ["/thinkbox", "/zen"],
+    shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+  };
+}
+
+export function collectHeaderContext(
+  pi: ExtensionAPI,
+  ctx: ExtensionContext,
+  options: {
+    sessionReason?: string;
+    cachedWorkspace: WorkspaceContextSnapshot;
+    rescanWorkspace: boolean;
+  },
+): HeaderContextSnapshot {
+  let session: HeaderSessionInfo = { turns: 0, resumed: false, forked: false };
+  try {
+    const branch = (ctx.sessionManager.getBranch?.() ?? []) as ReadonlyArray<{
+      type: string;
+      message?: { role?: string; content?: unknown };
+    }>;
+    const header = ctx.sessionManager.getHeader?.();
+    session = extractHeaderSessionInfo(branch, {
+      parentSession: header?.parentSession,
+      sessionName: ctx.sessionManager.getSessionName?.(),
+      reason: options.sessionReason,
+    });
+  } catch {
+    session = { turns: 0, resumed: false, forked: false };
+  }
+
+  let workspace = options.cachedWorkspace;
+  if (options.rescanWorkspace) {
+    try {
+      workspace = detectWorkspaceContext(ctx.cwd);
+    } catch {
+      workspace = { instructionFiles: [], hasProjectConfig: false };
+    }
+  }
+
+  let projectTrusted: boolean | undefined;
+  try {
+    projectTrusted = typeof ctx.isProjectTrusted === "function" ? ctx.isProjectTrusted() : undefined;
+  } catch {
+    projectTrusted = undefined;
+  }
+
+  let skillCount = 0;
+  let promptCount = 0;
+  const commands: string[] = [];
+  try {
+    const allCommands = pi.getCommands?.() ?? [];
+    const names = new Set<string>();
+    for (const cmd of allCommands) {
+      names.add(cmd.name);
+      if (cmd.source === "skill") skillCount += 1;
+      else if (cmd.source === "prompt") promptCount += 1;
+    }
+    for (const candidate of ["pstash", "bloat", "thinkbox", "zen"]) {
+      if (names.has(candidate)) commands.push(`/${candidate}`);
+    }
+  } catch {
+    // ignore if getCommands unavailable
+  }
+  if (commands.length === 0) commands.push("/thinkbox", "/zen");
+
+  const dynamicSet = new Set<string>();
+  try {
+    for (const toolName of pi.getActiveTools?.() ?? []) {
+      if (typeof toolName === "string" && toolName.endsWith("_enable") && toolName.length > 7) {
+        dynamicSet.add(toolName.slice(0, -7));
+      }
+    }
+  } catch {
+    // ignore if getActiveTools unavailable
+  }
+
+  const mcpNames = new Set<string>();
+  try {
+    for (const server of pi.getMcpServers?.() ?? []) {
+      if (server?.name) mcpNames.add(server.name);
+    }
+    for (const tool of pi.getAllTools?.() ?? []) {
+      const name = tool?.name;
+      if (typeof name === "string" && name.startsWith("mcp__")) {
+        const second = name.indexOf("__", 5);
+        if (second > 5) mcpNames.add(name.slice(5, second));
+      }
+    }
+  } catch {
+    // ignore if MCP inspection unavailable
+  }
+
+  return {
+    session,
+    workspace,
+    projectTrusted,
+    skillCount,
+    promptCount,
+    dynamicTools: [...dynamicSet],
+    mcpCount: mcpNames.size,
+    commands,
+    shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+  };
 }
 
 export async function readGitState(cwd: string): Promise<GitHeaderState> {
