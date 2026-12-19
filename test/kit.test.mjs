@@ -4,7 +4,26 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
-import { files, configureAgents } from '../kit.mjs';
+import { files, configureAgents, languageConfig } from '../kit.mjs';
+
+test('language setup preserves overrides and selects managed clangd when missing', () => {
+  const defaults = languageConfig({}, false);
+  assert.equal(defaults.servers.clangd, undefined);
+  assert.equal(defaults.servers.bashls.command.at(-1), 'start');
+  assert.equal(defaults.filetypeOverrides.extensions['.sh'], 'shellscript');
+  assert.equal(defaults.filetypeOverrides.extensions['.mts'], 'typescript');
+  const system = languageConfig({}, true);
+  assert.equal(system.servers.clangd.install.type, 'system');
+  assert.deepEqual(languageConfig(system, false), defaults);
+  const custom = { servers: { clangd: { command: ['/custom/clangd'] }, pyright: { settings: {} } },
+    filetypeOverrides: { extensions: { '.sh': 'custom' } } };
+  const merged = languageConfig(custom, true);
+  assert.deepEqual(merged.servers.clangd, custom.servers.clangd);
+  assert.deepEqual(merged.servers.pyright, custom.servers.pyright);
+  assert.equal(merged.filetypeOverrides.extensions['.sh'], 'custom');
+  assert.deepEqual(languageConfig(merged, true), merged);
+  assert.throws(() => languageConfig({ servers: [] }, false));
+});
 
 test('role defaults preserve model, thinking, custom restrictions and reviewer isolation', () => {
   const roles = { worker: { model: 'custom', thinking: 'low' }, scout: { tools: ['read'] } };

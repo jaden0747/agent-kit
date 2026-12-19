@@ -45,15 +45,23 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 
 ## Coding workflow (Pi 1.10)
 
-After first-time server setup, register the configured binaries with `/lsp install vtsls` and `/lsp install clangd`. The adapter needs these lockfile entries even for system commands.
+Online install and update provision language servers under `~/.pi/agent/lsp/` using the pinned adapter. Run `node kit.mjs install --no-pi-update` to add missing servers without updating Pi. `--offline` skips server downloads. Restart Pi and use `/lsp` to check registrations.
 
-- `@narumitw/pi-auto-thinking` handles reasoning effort. Use `/auto-thinking explain` to inspect a decision or `/auto-thinking off` and `/auto-thinking on` to control it independently of navigation.
+| Language | Server | Manual install or retry |
+| --- | --- | --- |
+| Python | Pyright | `/lsp install pyright` |
+| C/C++ | clangd from PATH, otherwise managed release (requires `unzip`) | `/lsp install clangd` |
+| TypeScript/JavaScript | VTSLS + TypeScript on new installs | `/lsp install vtsls` |
+| Bash and `.sh` scripts | Bash Language Server | `/lsp install bashls` |
+
+Existing registered servers and custom commands are retained, including earlier `typescript-language-server` setups. Custom server definitions may need manual registration. Automatic installation uses npm-installed Pi's dependencies; for standalone Pi use the commands above. For accurate C++ navigation, generate `compile_commands.json` in your project. Bash support does not include PowerShell.
+
 - `/project-memory add <note>` or `remember: <note>` saves a note. `/project-memory` lists notes; `/project-memory clear` clears them. Up to 30 notes per working directory live in `~/.pi/agent/memory`, outside kit capture. Up to 1,200 characters ranked by prompt word overlap are sent to the model. Don't store secrets.
 - `/checklist` shows the branch's tasks; `/checklist clear` removes them. The agent can maintain up to ten steps with `kit_tasks`. Open steps are supplied after compaction.
 - `/navigation` shows mode and LSP availability. Type `/navigation ` for inline suggestions: `auto` (default) guides by task, `text` prefers search, `semantic` prefers available LSP, `off` disables guidance but keeps statistics. Modes are session-local and advisory. Hints flag repeated lookups within a request, large unbounded reads and LSP failures; they never block or truncate results.
 - `/navigation stats` counts grep/find/ls, reads with and without a line limit, and LSP. Reads over 8,000 characters count as large even with a limit. Estimated result tokens use text characters divided by four, excluding shell searches, images and provider overhead. Provider usage separately covers all completed assistant messages on the current branch, including cache tokens. `/navigation reset` clears navigation counters only.
 - For worker benchmarks, put `[kit-navigation:off]`, `[kit-navigation:auto]`, `[kit-navigation:text]` or `[kit-navigation:semantic]` on its own line in the initial worker task. Verify the mode with `kit_worker_status`. This selects guidance before the first model turn without changing the parent or siblings. Use final run metadata for totals including the worker's final answer.
-- `pi-lsp-adapter` provides on-demand diagnostics, hover, definitions, references and paginated document/workspace symbols (`lsp_more`). Positions are 1-based. Install `clangd` on PATH and `npm install -g typescript@5.9.3 typescript-language-server@5.1.3` separately. Setup seeds `~/.pi/agent/lsp.json` only if missing, using the system TypeScript server under the adapter's `vtsls` ID. Back up and move legacy array-based configs before installing. On Windows adjust the CLI path for nonstandard npm prefixes. Use `/lsp` to inspect servers.
+- `pi-lsp-adapter` provides on-demand diagnostics, hover, definitions, references and paginated document/workspace symbols (`lsp_more`). Positions are 1-based. Setup merges file mappings and server defaults into `~/.pi/agent/lsp.json`. Back up and move legacy array-based configs before installing.
 
 ### Native subagents
 

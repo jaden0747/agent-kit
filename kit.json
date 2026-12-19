@@ -20,12 +20,12 @@
       "npm:pi-openai-codex-compat@0.0.44",
       "npm:pi-antigravity-acp-provider@0.1.26",
       "npm:pi-web-access@0.48.0",
-      "npm:pi-lsp-adapter@0.2.1",
-      "npm:@narumitw/pi-auto-thinking@0.1.15"
+      "npm:pi-lsp-adapter@0.2.1"
     ]
   },
   "removed": {
     "packages": [
+      "npm:@narumitw/pi-auto-thinking",
       "npm:pi-lsp",
       "npm:@dietrichgebert/ponytail",
       "npm:@juicesharp/rpiv-ask-user-question",

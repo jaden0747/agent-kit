@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 const home = homedir();
@@ -341,6 +342,68 @@ export function configureAgents(settings, managed, platform = process.platform) 
   }
 }
 
+const bashls = {
+  id: 'bashls', displayName: 'Bash Language Server', filetypes: ['shellscript'], rootMarkers: ['.git'],
+  install: { type: 'npm', packages: { 'bash-language-server': '5.8.1' }, bin: 'bash-language-server' },
+  command: ['{installBin}/bash-language-server', 'start'], env: {}, settings: {}, initializationOptions: {}, lazy: true,
+};
+const systemClang = { install: { type: 'system', command: ['clangd', '--background-index'] }, command: ['clangd', '--background-index'] };
+const lspConfig = join(agent, 'lsp.json');
+export function languageConfig(config, hasClang) {
+  const result = structuredClone(config);
+  const servers = result.servers ??= {};
+  if (!servers || typeof servers !== 'object' || Array.isArray(servers)) throw Error('Expected an object for lsp.json servers');
+  // Retire the previous kit's system TypeScript override only when its CLI is absent.
+  const oldTs = servers.vtsls?.command;
+  if (Array.isArray(oldTs) && oldTs.length === 3 && oldTs[0] === process.execPath &&
+      oldTs[2] === '--stdio' && typeof oldTs[1] === 'string' &&
+      normalize(oldTs[1]).endsWith('/typescript-language-server/lib/cli.mjs') && !existsSync(oldTs[1]) &&
+      JSON.stringify(servers.vtsls) === JSON.stringify({ install: { type: 'system', command: oldTs }, command: oldTs })) {
+    delete servers.vtsls;
+  }
+  servers.bashls ??= bashls;
+  if (hasClang) servers.clangd ??= systemClang;
+  else if (JSON.stringify(servers.clangd) === JSON.stringify(systemClang)) delete servers.clangd;
+  const rules = result.filetypeOverrides ??= {};
+  rules.extensions = { '.sh': 'shellscript', '.bash': 'shellscript', '.pyi': 'python',
+    '.mts': 'typescript', '.cts': 'typescript', '.mjs': 'javascript', '.cjs': 'javascript', ...rules.extensions };
+  rules.exactFilenames = { '.bashrc': 'shellscript', '.bash_profile': 'shellscript', ...rules.exactFilenames };
+  return result;
+}
+
+async function installLanguages() {
+  const { servers } = json(lspConfig);
+  const lock = join(agent, 'lsp/lsp.lock.json');
+  const installed = existsSync(lock) ? json(lock).servers : {};
+  const missing = ['pyright', 'vtsls', 'bashls', 'clangd'].filter(id => {
+    const command = installed?.[id]?.resolvedCommand;
+    if (command?.[0] && existsSync(command[0]) &&
+        (!command[1] || !isAbsolute(command[1]) || existsSync(command[1]))) return false;
+    const override = servers[id];
+    return !override || JSON.stringify(override) === JSON.stringify(id === 'bashls' ? bashls : id === 'clangd' ? systemClang : null);
+  });
+  if (!missing.length) return;
+  // Use the pinned adapter's installers and lockfile writer, not a second package layout.
+  const root = exec('npm', ['root', '-g'], { cwd: home, encoding: 'utf8' }).trim();
+  const pi = createRequire(join(root, '@earendil-works/pi-coding-agent/package.json'));
+  const plugins = createRequire(npmPackageJson);
+  const load = plugins('jiti').createJiti(import.meta.filename, {
+    alias: { 'typebox/value': pi.resolve('typebox/value'), typebox: pi.resolve('typebox') },
+  });
+  const src = join(npmDir, 'node_modules/pi-lsp-adapter/src');
+  const { LspInstallManager } = load(join(src, 'install/manager.ts'));
+  const { BUILTIN_CATALOG } = load(join(src, 'registry/builtin.ts'));
+  const catalog = structuredClone(BUILTIN_CATALOG);
+  catalog.servers.bashls = bashls;
+  if (servers.clangd && missing.includes('clangd')) Object.assign(catalog.servers.clangd, systemClang);
+  const manager = new LspInstallManager({ catalog });
+  for (const id of missing) {
+    console.log(`Installing LSP server ${id}...`);
+    try { await manager.installServer(id); }
+    catch (error) { console.warn(`LSP ${id}: ${error.message}. Retry with /lsp install ${id}`); }
+  }
+}
+
 function planInstallChanges(imageGeneration, managed, merged) {
   const currentFileSet = new Set();
   const changes = [];
@@ -361,14 +424,12 @@ function planInstallChanges(imageGeneration, managed, merged) {
   }
   configureAgents(merged, managed);
   plan('.pi/agent/settings.json', format(merged), 0o600);
-  if (managed.has('pi-lsp-adapter') && !existsSync(join(agent, 'lsp.json'))) {
-    const windows = process.platform === 'win32';
-    const cli = join(process.env.APPDATA || join(home, 'AppData/Roaming'), 'npm/node_modules/typescript-language-server/lib/cli.mjs');
-    const system = command => ({ install: { type: 'system', command }, command });
-    plan('.pi/agent/lsp.json', format({ warmup: false, installMode: 'off', servers: {
-      vtsls: system(windows ? [process.execPath, cli, '--stdio'] : ['typescript-language-server', '--stdio']),
-      clangd: system(['clangd', '--background-index']),
-    } }), 0o600);
+  if (managed.has('pi-lsp-adapter')) {
+    assertNoSymlink(lspConfig);
+    const config = existsSync(lspConfig) ? json(lspConfig) : { warmup: false, installMode: 'off' };
+    const clang = (process.env.PATH ?? '').split(delimiter).some(dir =>
+      isAbsolute(dir) && existsSync(join(dir, process.platform === 'win32' ? 'clangd.exe' : 'clangd')));
+    plan('.pi/agent/lsp.json', format(languageConfig(config, clang)), 0o600);
   }
   if (imageGeneration !== undefined) {
     if (typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration in kit.json');
@@ -429,7 +490,7 @@ function verifyInstalledState(config, packagesToRemove) {
   }
 }
 
-function install(args = []) {
+async function install(args = []) {
   const skipPiUpdate = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-pi-update');
   const { pi, imageGeneration, settings: config, removed } = json(manifest);
   validatePinnedPackages(config.packages);
@@ -473,6 +534,10 @@ function install(args = []) {
   // Pi skips pinned sources during update, even when not yet installed.
   for (const source of missing) run('pi', ['install', source, '--no-approve']);
   verifyInstalledState(config, packagesToRemove);
+  if (managed.has('pi-lsp-adapter') && !args.includes('--offline') && process.env.PI_OFFLINE !== '1') {
+    try { await installLanguages(); }
+    catch (error) { console.warn(`Language server setup skipped: ${error.message}. Use /lsp install <serverId> in Pi.`); }
+  }
 
   write(stateFile, format({
     files: [...currentFileSet].sort(),
@@ -520,7 +585,7 @@ if (isMain) {
     capture();
   } else if (cmd === 'install') {
     assertAllowedFlags(cmd, args, ['--no-pi-update', '--offline']);
-    install(args);
+    await install(args);
   } else if (cmd === 'update') {
     assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--offline']);
     update(args);
