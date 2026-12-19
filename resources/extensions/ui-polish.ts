@@ -23,6 +23,8 @@ import {
 import {
   defaultPrefsPath,
   describeToolHeader,
+  detectWorkspaceContext,
+  extractHeaderSessionInfo,
   extractLatestThinkingFromBranch,
   extractThinkingFromContent,
   formatDuration,
@@ -31,6 +33,8 @@ import {
   getThinkboxShortcutConfig,
   loadUiPolishPrefs,
   matchThinkingBoxFallbackInput,
+  parseGitAheadBehind,
+  parseGitChangedCount,
   parseThinkingCommandArgs,
   parseToggleMode,
   projectDisplayName,
@@ -42,7 +46,9 @@ import {
   stabilizeHardwareCursorFrame,
   summarizeToolResult,
   transformAssistantMarkdown,
+  type HeaderSessionInfo,
   type UiPolishPrefs,
+  type WorkspaceContextSnapshot,
 } from "./lib/ui-polish.ts";
 import {
   createGlowBorderPainter,
@@ -79,21 +85,40 @@ class StaticLinesComponent implements Component {
 interface GitHeaderState {
   branch: string | null;
   dirty: boolean;
+  changedCount: number;
+  ahead: number;
+  behind: number;
 }
+
+const EMPTY_GIT_STATE: GitHeaderState = {
+  branch: null,
+  dirty: false,
+  changedCount: 0,
+  ahead: 0,
+  behind: 0,
+};
 
 async function readGitState(cwd: string): Promise<GitHeaderState> {
   try {
-    const [{ stdout: branchOut }, { stdout: statusOut }] = await Promise.all([
+    const [{ stdout: branchOut }, { stdout: statusOut }, aheadBehindRes] = await Promise.all([
       execFileAsync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd, timeout: 1500 }),
-      execFileAsync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd, timeout: 1500 }),
+      execFileAsync("git", ["status", "--porcelain", "--untracked-files=normal"], { cwd, timeout: 1500 }),
+      execFileAsync("git", ["rev-list", "--left-right", "--count", "@{u}...HEAD"], { cwd, timeout: 1500 }).catch(
+        () => ({ stdout: "" }),
+      ),
     ]);
     const branch = branchOut.trim();
+    const changedCount = parseGitChangedCount(statusOut);
+    const { ahead, behind } = parseGitAheadBehind(aheadBehindRes.stdout);
     return {
       branch: branch && branch !== "HEAD" ? branch : null,
-      dirty: statusOut.trim().length > 0,
+      dirty: changedCount > 0,
+      changedCount,
+      ahead,
+      behind,
     };
   } catch {
-    return { branch: null, dirty: false };
+    return { ...EMPTY_GIT_STATE };
   }
 }
 
@@ -284,12 +309,24 @@ function renderSleekToolResult(
   });
 }
 
+interface HeaderContextSnapshot {
+  session: HeaderSessionInfo;
+  workspace: WorkspaceContextSnapshot;
+  projectTrusted?: boolean;
+  skillCount: number;
+  promptCount: number;
+  dynamicTools: string[];
+  mcpCount: number;
+  commands: string[];
+  shortcutHint: string;
+}
+
 function buildHeaderComponent(
   ctx: ExtensionContext,
   theme: Theme,
   getPrefs: () => UiPolishPrefs,
   getGit: () => GitHeaderState,
-  getCommands: () => string[],
+  getHeaderContext: () => HeaderContextSnapshot,
 ): Component {
   const projectName = projectDisplayName(ctx.cwd);
   return {
@@ -297,30 +334,39 @@ function buildHeaderComponent(
     render(width: number): string[] {
       const prefs = getPrefs();
       const git = getGit();
-      const model =
-        ctx.model && !(ctx.model.provider === "unknown" && ctx.model.id === "unknown")
-          ? ctx.model.id
-          : undefined;
+      const hctx = getHeaderContext();
+      const hasModel = Boolean(
+        ctx.model && !(ctx.model.provider === "unknown" && ctx.model.id === "unknown"),
+      );
       const meta = formatHeaderMetadata({
         version: VERSION,
         projectName,
         branch: git.branch,
         dirty: git.dirty,
-        model,
-        thinking: ctx.thinkingLevel ?? "off",
+        changedCount: git.changedCount,
+        ahead: git.ahead,
+        behind: git.behind,
+        hasModel,
         zen: prefs.zen,
-        commands: getCommands(),
+        commands: hctx.commands,
+        shortcutHint: hctx.shortcutHint,
+        session: hctx.session,
+        instructionFiles: hctx.workspace.instructionFiles,
+        hasProjectConfig: hctx.workspace.hasProjectConfig,
+        projectTrusted: hctx.projectTrusted,
+        skillCount: hctx.skillCount,
+        promptCount: hctx.promptCount,
+        dynamicTools: hctx.dynamicTools,
+        mcpCount: hctx.mcpCount,
       });
 
       const outerWidth = Math.max(24, width);
 
       // Zen mode: whisper-quiet single-line header
       if (prefs.zen) {
-        const left = `${theme.fg("accent", theme.bold("pi"))} ${theme.fg("dim", "·")} ${theme.fg("text", projectName)}`;
-        const rightParts: string[] = [];
-        if (git.branch) rightParts.push(`${git.branch}${git.dirty ? "*" : ""}`);
-        rightParts.push("zen");
-        const right = theme.fg("dim", rightParts.join(" · "));
+        const sessionSuffix = meta.zenSessionSuffix ? ` ${theme.fg("dim", `· ${meta.zenSessionSuffix}`)}` : "";
+        const left = `${theme.fg("accent", theme.bold("pi"))} ${theme.fg("dim", "·")} ${theme.fg("text", projectName)}${sessionSuffix}`;
+        const right = theme.fg("dim", meta.titleRight);
         const gap = Math.max(1, outerWidth - 2 - visibleWidth(left) - visibleWidth(right));
         const line =
           visibleWidth(left) + visibleWidth(right) + 1 <= outerWidth - 2
@@ -329,17 +375,19 @@ function buildHeaderComponent(
         return ["", line];
       }
 
-      // Standard framed startup header
-      const boxWidth = Math.min(outerWidth, 96);
+      // Standard framed startup header (match full footer width)
+      const boxWidth = outerWidth;
       const innerWidth = Math.max(16, boxWidth - 2);
       const contentWidth = Math.max(10, innerWidth - 2);
       const border = (s: string) => theme.fg("border", s);
 
-      // Top border with embedded title & branch badge
-      const leftTitle = ` ${theme.fg("accent", theme.bold(`pi v${VERSION}`))} ${theme.fg("dim", "·")} ${theme.fg("text", theme.bold(projectName))} `;
-      const rightTitle = meta.titleRight
-        ? ` ${theme.fg(git.dirty ? "warning" : "success", meta.titleRight)} `
-        : "";
+      // Top border with embedded version, session state & git delta badge
+      const sessionTone =
+        hctx.session.sessionName || hctx.session.resumed || hctx.session.forked ? "text" : "muted";
+      const sessionLabel =
+        sessionTone === "text" ? theme.fg("text", theme.bold(meta.sessionTitle)) : theme.fg("muted", meta.sessionTitle);
+      const leftTitle = ` ${theme.fg("accent", theme.bold(`pi v${VERSION}`))} ${theme.fg("dim", "·")} ${sessionLabel} `;
+      const rightTitle = meta.titleRight ? ` ${theme.fg(meta.titleRightTone, meta.titleRight)} ` : "";
       const titleFill = Math.max(1, innerWidth - visibleWidth(leftTitle) - visibleWidth(rightTitle) - 2);
       const topLine =
         visibleWidth(leftTitle) + visibleWidth(rightTitle) + 3 <= innerWidth
@@ -352,19 +400,32 @@ function buildHeaderComponent(
         return `${border("│")} ${clipped}${" ".repeat(pad)} ${border("│")}`;
       };
 
-      const modelBlock = `${theme.fg("muted", "Model")}  ${theme.fg("text", meta.modelSegment)}`;
-      const cmdBlock = meta.commandsSegment
-        ? `${theme.fg("muted", "Keys")}  ${theme.fg("dim", meta.commandsSegment)}`
-        : "";
-
       const lines = ["", topLine];
-      if (cmdBlock && visibleWidth(modelBlock) + visibleWidth(cmdBlock) + 3 <= contentWidth) {
-        const gap = contentWidth - visibleWidth(modelBlock) - visibleWidth(cmdBlock);
-        lines.push(frame(`${modelBlock}${" ".repeat(gap)}${cmdBlock}`));
-      } else {
-        lines.push(frame(modelBlock));
-        if (cmdBlock) lines.push(frame(cmdBlock));
+
+      if (meta.setupWarning) {
+        lines.push(frame(`${theme.fg("muted", "Setup  ")}  ${theme.fg("warning", meta.setupWarning)}`));
       }
+
+      const badgesText = meta.contextBadges
+        .map((badge) => theme.fg(badge.tone, badge.text))
+        .join(theme.fg("dim", " · "));
+      lines.push(frame(`${theme.fg("muted", "Context")}  ${badgesText}`));
+
+      if (meta.lastPromptSegment) {
+        lines.push(frame(`${theme.fg("muted", "Last   ")}  ${theme.fg("dim", meta.lastPromptSegment)}`));
+      }
+
+      if (meta.commandsSegment) {
+        const cmdBlock = `${theme.fg("muted", "Cmds   ")}  ${theme.fg("dim", meta.commandsSegment)}`;
+        const hintBlock = meta.shortcutHint ? theme.fg("dim", meta.shortcutHint) : "";
+        if (hintBlock && visibleWidth(cmdBlock) + visibleWidth(hintBlock) + 3 <= contentWidth) {
+          const gap = contentWidth - visibleWidth(cmdBlock) - visibleWidth(hintBlock);
+          lines.push(frame(`${cmdBlock}${" ".repeat(gap)}${hintBlock}`));
+        } else {
+          lines.push(frame(cmdBlock));
+        }
+      }
+
       lines.push(`${border("╰")}${border("─".repeat(innerWidth))}${border("╯")}`);
       return lines;
     },
@@ -789,7 +850,20 @@ function installCursorStabilizer(tui: TUI): () => void {
 
 export default function uiPolishExtension(pi: ExtensionAPI) {
   let prefs: UiPolishPrefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
-  let gitState: GitHeaderState = { branch: null, dirty: false };
+  let gitState: GitHeaderState = { ...EMPTY_GIT_STATE };
+  let sessionReason: string | undefined;
+  let lastWorkspaceCwd: string | undefined;
+  let headerContext: HeaderContextSnapshot = {
+    session: { turns: 0, resumed: false, forked: false },
+    workspace: { instructionFiles: [], hasProjectConfig: false },
+    projectTrusted: undefined,
+    skillCount: 0,
+    promptCount: 0,
+    dynamicTools: [],
+    mcpCount: 0,
+    commands: ["/thinkbox", "/zen"],
+    shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+  };
   let thinkingState: ThinkingState = { text: "", streaming: false };
   const thinkingScroll: ThinkingScrollState = {
     offset: 0,
@@ -962,18 +1036,99 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
   };
 
-  const quickCommands = (): string[] => {
-    const out: string[] = [];
+  const refreshHeaderContext = (ctx: ExtensionContext, opts: { reason?: string; rescanWorkspace?: boolean } = {}) => {
+    if (opts.reason !== undefined) sessionReason = opts.reason;
+
+    let session: HeaderSessionInfo = { turns: 0, resumed: false, forked: false };
     try {
-      const names = new Set((pi.getCommands?.() ?? []).map((c) => c.name));
+      const branch = (ctx.sessionManager.getBranch?.() ?? []) as ReadonlyArray<{
+        type: string;
+        message?: { role?: string; content?: unknown };
+      }>;
+      const header = ctx.sessionManager.getHeader?.();
+      session = extractHeaderSessionInfo(branch, {
+        parentSession: header?.parentSession,
+        sessionName: ctx.sessionManager.getSessionName?.(),
+        reason: sessionReason,
+      });
+    } catch {
+      session = { turns: 0, resumed: false, forked: false };
+    }
+
+    let workspace = headerContext.workspace;
+    if (opts.rescanWorkspace || lastWorkspaceCwd !== ctx.cwd) {
+      lastWorkspaceCwd = ctx.cwd;
+      try {
+        workspace = detectWorkspaceContext(ctx.cwd);
+      } catch {
+        workspace = { instructionFiles: [], hasProjectConfig: false };
+      }
+    }
+
+    let projectTrusted: boolean | undefined;
+    try {
+      projectTrusted = typeof ctx.isProjectTrusted === "function" ? ctx.isProjectTrusted() : undefined;
+    } catch {
+      projectTrusted = undefined;
+    }
+
+    let skillCount = 0;
+    let promptCount = 0;
+    const commands: string[] = [];
+    try {
+      const allCommands = pi.getCommands?.() ?? [];
+      const names = new Set<string>();
+      for (const cmd of allCommands) {
+        names.add(cmd.name);
+        if (cmd.source === "skill") skillCount += 1;
+        else if (cmd.source === "prompt") promptCount += 1;
+      }
       for (const candidate of ["pstash", "bloat", "thinkbox", "zen"]) {
-        if (names.has(candidate)) out.push(`/${candidate}`);
+        if (names.has(candidate)) commands.push(`/${candidate}`);
       }
     } catch {
       // ignore if getCommands unavailable
     }
-    if (out.length === 0) out.push("/thinkbox", "/zen");
-    return out;
+    if (commands.length === 0) commands.push("/thinkbox", "/zen");
+
+    const dynamicSet = new Set<string>();
+    try {
+      for (const toolName of pi.getActiveTools?.() ?? []) {
+        if (typeof toolName === "string" && toolName.endsWith("_enable") && toolName.length > 7) {
+          dynamicSet.add(toolName.slice(0, -7));
+        }
+      }
+    } catch {
+      // ignore if getActiveTools unavailable
+    }
+
+    const mcpNames = new Set<string>();
+    try {
+      for (const server of pi.getMcpServers?.() ?? []) {
+        if (server?.name) mcpNames.add(server.name);
+      }
+      for (const tool of pi.getAllTools?.() ?? []) {
+        const name = tool?.name;
+        if (typeof name === "string" && name.startsWith("mcp__")) {
+          const second = name.indexOf("__", 5);
+          if (second > 5) mcpNames.add(name.slice(5, second));
+        }
+      }
+    } catch {
+      // ignore if MCP inspection unavailable
+    }
+
+    headerContext = {
+      session,
+      workspace,
+      projectTrusted,
+      skillCount,
+      promptCount,
+      dynamicTools: [...dynamicSet],
+      mcpCount: mcpNames.size,
+      commands,
+      shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+    };
   };
 
   const installHeader = (ctx: ExtensionContext) => {
@@ -985,7 +1140,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
     ctx.ui.setHeader((tui, theme) => {
       requestHeaderRedraw = () => tui.requestRender();
-      return buildHeaderComponent(ctx, theme, () => prefs, () => gitState, quickCommands);
+      return buildHeaderComponent(ctx, theme, () => prefs, () => gitState, () => headerContext);
     });
   };
 
@@ -1055,7 +1210,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   );
 
   // 3. Clean Startup / Session Header + sync initial Zen & Thinking Box state
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     lastCtx = ctx;
     prefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
     thinkingWidgetMounted = false;
@@ -1096,6 +1251,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
         });
       }
     }
+    refreshHeaderContext(ctx, { reason: event.reason, rescanWorkspace: true });
     installHeader(ctx);
     applyZenState(ctx, false);
     hydrateThinkingFromBranch(ctx);
@@ -1109,7 +1265,14 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   });
 
   pi.on("session_tree", (_event, ctx) => {
+    refreshHeaderContext(ctx);
     hydrateThinkingFromBranch(ctx);
+    requestHeaderRedraw?.();
+  });
+
+  pi.on("session_info_changed", (_event, ctx) => {
+    refreshHeaderContext(ctx);
+    requestHeaderRedraw?.();
   });
 
   pi.on("model_select", () => {
@@ -1202,7 +1365,13 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       syncThinkingWidget(ctx);
     }
     void readGitState(ctx.cwd).then((nextGit) => {
-      if (nextGit.branch !== gitState.branch || nextGit.dirty !== gitState.dirty) {
+      if (
+        nextGit.branch !== gitState.branch ||
+        nextGit.dirty !== gitState.dirty ||
+        nextGit.changedCount !== gitState.changedCount ||
+        nextGit.ahead !== gitState.ahead ||
+        nextGit.behind !== gitState.behind
+      ) {
         gitState = nextGit;
         requestHeaderRedraw?.();
       }

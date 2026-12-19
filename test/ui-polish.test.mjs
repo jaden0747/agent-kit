@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
   DEFAULT_UI_POLISH_PREFS,
   describeToolHeader,
+  detectWorkspaceContext,
+  extractHeaderSessionInfo,
   extractLatestThinkingFromBranch,
   extractThinkingFromContent,
   formatDuration,
+  formatGitHeaderBadge,
   formatHeaderMetadata,
   formatThinkingTokens,
   formatZenFooterParts,
@@ -16,6 +19,8 @@ import {
   loadUiPolishPrefs,
   matchThinkingBoxFallbackInput,
   parseDiffStats,
+  parseGitAheadBehind,
+  parseGitChangedCount,
   parseThinkingCommandArgs,
   parseToggleMode,
   saveUiPolishPrefs,
@@ -152,20 +157,93 @@ test("transformAssistantMarkdown enhances alerts and task checklists while prese
 });
 
 test("header metadata and Zen footer parts format cleanly", () => {
-  const meta = formatHeaderMetadata({
+  const newMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    branch: "main",
+    dirty: false,
+    changedCount: 0,
+    ahead: 0,
+    behind: 0,
+    hasModel: false,
+    zen: false,
+    commands: ["/pstash", "/bloat", "/zen"],
+    shortcutHint: "Alt+Shift+T thinkbox",
+    projectTrusted: false,
+  });
+  assert.equal(newMeta.titleLeft, "pi v1.10.0 · new session");
+  assert.equal(newMeta.sessionTitle, "new session");
+  assert.equal(newMeta.titleRight, "main · clean");
+  assert.equal(newMeta.titleRightTone, "success");
+  assert.equal(newMeta.setupWarning, "No model configured — run /login or /model");
+  assert.deepEqual(newMeta.contextBadges, [{ text: "untrusted", tone: "warning" }]);
+  assert.equal(newMeta.lastPromptSegment, "");
+  assert.equal(newMeta.commandsSegment, "/pstash  /bloat  /zen");
+  assert.equal(newMeta.shortcutHint, "Alt+Shift+T thinkbox");
+
+  const resumedMeta = formatHeaderMetadata({
     version: "1.10.0",
     projectName: "agent-kit",
     branch: "main",
     dirty: true,
-    model: "gemini-4-neon",
-    thinking: "high",
+    changedCount: 3,
+    ahead: 2,
+    behind: 1,
+    hasModel: true,
     zen: false,
     commands: ["/pstash", "/bloat", "/zen"],
+    session: {
+      turns: 4,
+      resumed: true,
+      forked: false,
+      lastPrompt: "fix the header layout",
+    },
+    instructionFiles: ["AGENTS.md"],
+    hasProjectConfig: true,
+    projectTrusted: true,
+    skillCount: 2,
+    promptCount: 1,
+    dynamicTools: ["web", "subagents"],
+    mcpCount: 3,
   });
-  assert.equal(meta.titleLeft, "pi v1.10.0 · agent-kit");
-  assert.equal(meta.titleRight, "main *");
-  assert.equal(meta.modelSegment, "gemini-4-neon · high");
-  assert.equal(meta.commandsSegment, "/pstash  /bloat  /zen");
+  assert.equal(resumedMeta.titleLeft, "pi v1.10.0 · resumed · 4 turns");
+  assert.equal(resumedMeta.titleRight, "main · ↑2 · ↓1 · 3 changed");
+  assert.equal(resumedMeta.titleRightTone, "warning");
+  assert.equal(resumedMeta.setupWarning, "");
+  assert.deepEqual(resumedMeta.contextBadges, [
+    { text: "AGENTS.md", tone: "text" },
+    { text: ".pi trusted", tone: "success" },
+    { text: "2 skills", tone: "muted" },
+    { text: "1 prompt", tone: "muted" },
+    { text: "dynamic: web+subagents", tone: "muted" },
+    { text: "3 MCP", tone: "muted" },
+  ]);
+  assert.equal(resumedMeta.lastPromptSegment, '"fix the header layout"');
+
+  // Forked sessions with turns prefer "forked" over "resumed".
+  const forkedMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    zen: false,
+    commands: ["/zen"],
+    session: { turns: 2, resumed: true, forked: true },
+  });
+  assert.equal(forkedMeta.sessionTitle, "forked · 2 turns");
+  assert.equal(forkedMeta.zenSessionSuffix, "forked");
+  assert.deepEqual(forkedMeta.contextBadges, [{ text: "no project instructions", tone: "muted" }]);
+
+  const zenMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    branch: "feat/ui",
+    dirty: true,
+    zen: true,
+    commands: [],
+    session: { turns: 6, resumed: true, forked: false },
+  });
+  assert.equal(zenMeta.titleLeft, "pi · agent-kit");
+  assert.equal(zenMeta.titleRight, "feat/ui · * · zen");
+  assert.equal(zenMeta.zenSessionSuffix, "resumed (6t)");
 
   const zenParts = formatZenFooterParts({
     model: "gemini-4-neon",
@@ -177,6 +255,69 @@ test("header metadata and Zen footer parts format cleanly", () => {
   });
   assert.equal(zenParts.left, "zen · gemini-4-neon (medium)");
   assert.equal(zenParts.right, "42% ctx · main*");
+});
+
+test("startup header helpers extract session info, git deltas, and workspace context", (t) => {
+  // Session info: skill-wrapped prompt, ANSI stripping, turn counting, fork detection.
+  const session = extractHeaderSessionInfo(
+    [
+      { type: "message", message: { role: "user", content: "first prompt" } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
+      {
+        type: "message",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: '<skill name="review">\ninstructions\n</skill>\n\x1b[32mcheck\x1b[0m\nthis PR',
+            },
+          ],
+        },
+      },
+    ],
+    { parentSession: "/tmp/parent.jsonl", sessionName: "  UI\nPolish  " },
+  );
+  assert.deepEqual(session, {
+    turns: 2,
+    resumed: true,
+    forked: true,
+    sessionName: "UI Polish",
+    lastPrompt: "/skill:review check this PR",
+  });
+
+  // Git delta parsers and badge formatting.
+  assert.equal(parseGitChangedCount(""), 0);
+  assert.equal(parseGitChangedCount(" M a.ts\n?? b.ts\r\nA  c.ts\n"), 3);
+  assert.deepEqual(parseGitAheadBehind("2\t5\n"), { behind: 2, ahead: 5 });
+  assert.deepEqual(parseGitAheadBehind(""), { behind: 0, ahead: 0 });
+  assert.deepEqual(formatGitHeaderBadge({ branch: null, dirty: true }), { text: "", tone: "muted" });
+  assert.deepEqual(formatGitHeaderBadge({ branch: "main", ahead: 1, changedCount: 0 }), {
+    text: "main · ↑1",
+    tone: "success",
+  });
+  assert.deepEqual(formatGitHeaderBadge({ branch: "main", behind: 2, changedCount: 0 }), {
+    text: "main · ↓2",
+    tone: "warning",
+  });
+
+  // Workspace context stops at .git boundary and detects .pi config.
+  const outer = makeTempDir(t);
+  writeFileSync(join(outer, "AGENTS.md"), "# outer\n");
+  const repo = join(outer, "repo");
+  const nested = join(repo, "packages", "app");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(join(nested, ".pi"), { recursive: true });
+  writeFileSync(join(repo, "AGENTS.md"), "# repo\n");
+  writeFileSync(join(nested, ".pi", "AGENTS.md"), "# local pi\n");
+  writeFileSync(join(nested, "CLAUDE.md"), "# claude\n");
+  writeFileSync(join(nested, ".pi", "settings.json"), "{}\n");
+
+  const workspace = detectWorkspaceContext(nested);
+  assert.deepEqual(workspace, {
+    instructionFiles: [".pi/AGENTS.md", "CLAUDE.md", "../../AGENTS.md"],
+    hasProjectConfig: true,
+  });
 });
 
 test("thinking-box helpers parse args, extract branch thinking, format tokens, and slice tail", () => {
