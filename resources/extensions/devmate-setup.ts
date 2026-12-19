@@ -4,8 +4,11 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isPlainObject, readJsonObject, writeJsonAtomic } from "./lib/atomic-json.ts";
 
 // Opt-in DevMate provider. Run /devmate-setup --base-url <url> (or set DEVMATE_BASE_URL)
-// to add it to models.json and seed auth.json.
-const PLACEHOLDER_KEY = "REPLACE_ME";
+// to save it to models.json and register it live for `/login devmate`.
+const LEGACY_PLACEHOLDER_KEY = "REPLACE_ME";
+const DEVMATE_PROVIDER_ID = "devmate";
+const DEVMATE_PROVIDER_NAME = "DevMate";
+const DEVMATE_API_KEY_ENV = "DEVMATE_API_KEY";
 const USAGE =
   "Usage: /devmate-setup --base-url <https://...> [--byom-id <id>] [--byom-name <name>] (or set DEVMATE_BASE_URL)";
 
@@ -13,15 +16,17 @@ export interface DevmateModelConfig {
   id: string;
   name: string;
   reasoning: boolean;
-  input: string[];
+  input: ("text" | "image")[];
   contextWindow: number;
   maxTokens: number;
   cost: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
 export interface DevmateProviderConfig {
+  name: string;
   baseUrl: string;
   api: "openai-completions";
+  apiKey: string;
   models: DevmateModelConfig[];
 }
 
@@ -142,8 +147,10 @@ export function buildDevmateProvider(options: DevmateSetupOptions): DevmateProvi
     });
   }
   return {
+    name: DEVMATE_PROVIDER_NAME,
     baseUrl: options.baseUrl,
     api: "openai-completions",
+    apiKey: `$${DEVMATE_API_KEY_ENV}`,
     models,
   };
 }
@@ -152,9 +159,13 @@ function agentDir(): string {
   return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
+function isLegacyPlaceholder(entry: unknown): boolean {
+  return isPlainObject(entry) && entry.type === "api_key" && entry.key === LEGACY_PLACEHOLDER_KEY;
+}
+
 export default function devmateSetup(pi: ExtensionAPI) {
   pi.registerCommand("devmate-setup", {
-    description: "Add the DevMate provider to models.json and seed its API key placeholder in auth.json",
+    description: "Save the DevMate provider to models.json and register it for /login devmate",
     handler: async (args, ctx) => {
       let setupOptions: DevmateSetupOptions;
       try {
@@ -174,26 +185,34 @@ export default function devmateSetup(pi: ExtensionAPI) {
         throw Error(`Expected a JSON object for providers: ${modelsPath}`);
       }
       const providers: Record<string, unknown> = isPlainObject(models.providers) ? models.providers : {};
-      const alreadyCurrent = JSON.stringify(providers.devmate) === JSON.stringify(devmateProvider);
+      const alreadyCurrent = JSON.stringify(providers[DEVMATE_PROVIDER_ID]) === JSON.stringify(devmateProvider);
       if (!alreadyCurrent) {
-        writeJsonAtomic(modelsPath, { ...models, providers: { ...providers, devmate: devmateProvider } });
+        writeJsonAtomic(modelsPath, {
+          ...models,
+          providers: { ...providers, [DEVMATE_PROVIDER_ID]: devmateProvider },
+        });
       }
+
+      // Register live so `/login devmate` works immediately without `/reload`.
+      pi.registerProvider(DEVMATE_PROVIDER_ID, devmateProvider);
 
       const auth = readJsonObject(authPath);
-      let keyNeeded = false;
-      if (!Object.hasOwn(auth, "devmate")) {
-        writeJsonAtomic(authPath, { ...auth, devmate: { type: "api_key", key: PLACEHOLDER_KEY } }, { mode: 0o600 });
-        keyNeeded = true;
-      } else if (isPlainObject(auth.devmate) && auth.devmate.key === PLACEHOLDER_KEY) {
-        keyNeeded = true;
+      let hasStoredAuth = Object.hasOwn(auth, DEVMATE_PROVIDER_ID);
+      if (hasStoredAuth && isLegacyPlaceholder(auth[DEVMATE_PROVIDER_ID])) {
+        const cleanedAuth = { ...auth };
+        delete cleanedAuth[DEVMATE_PROVIDER_ID];
+        writeJsonAtomic(authPath, cleanedAuth, { mode: 0o600 });
+        hasStoredAuth = false;
       }
+      const hasEnvKey = Boolean(process.env[DEVMATE_API_KEY_ENV]?.trim());
 
       const steps = [
-        alreadyCurrent ? "models.json already has the DevMate provider" : "DevMate provider written to models.json",
-        keyNeeded
-          ? `Replace "${PLACEHOLDER_KEY}" with your DevMate API key in ${authPath}`
-          : "DevMate API key already present in auth.json (left untouched)",
-        "Run /reload (or restart pi) to load the DevMate models",
+        alreadyCurrent
+          ? "DevMate provider is already up to date in models.json"
+          : "DevMate provider saved to models.json and registered",
+        hasStoredAuth || hasEnvKey
+          ? `DevMate credentials already configured (run /login ${DEVMATE_PROVIDER_ID} to update)`
+          : `Run /login ${DEVMATE_PROVIDER_ID} (or set ${DEVMATE_API_KEY_ENV}) to sign in`,
       ];
       ctx.ui.notify(steps.join(". ") + ".", "info");
     },

@@ -244,6 +244,7 @@ export function createMockPi() {
   const busListeners = new Map();
   const commands = new Map();
   const shortcuts = new Map();
+  const registeredProviders = new Map();
   const toolRenderers = [];
   const markdownTransformers = [];
 
@@ -280,6 +281,13 @@ export function createMockPi() {
     registerCommand(name, definition) {
       commands.set(name, definition);
     },
+    registerProvider(nameOrProvider, config) {
+      if (typeof nameOrProvider === "string") {
+        registeredProviders.set(nameOrProvider, config);
+      } else if (nameOrProvider && typeof nameOrProvider === "object" && "id" in nameOrProvider) {
+        registeredProviders.set(nameOrProvider.id, nameOrProvider);
+      }
+    },
     registerShortcut(key, definition) {
       shortcuts.set(key, definition);
     },
@@ -301,6 +309,7 @@ export function createMockPi() {
     pi,
     commands,
     shortcuts,
+    registeredProviders,
     toolRenderers,
     markdownTransformers,
     eventHandlers,

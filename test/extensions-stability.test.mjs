@@ -57,14 +57,16 @@ test("vscode-powerline does not leak bus or branch listeners across repeated ses
   assert.equal(session.branchListenerCount, 0);
 });
 
-test("devmate-setup writes models.json and auth.json atomically, strips BOM, and rejects null providers", async (t) => {
+test("devmate-setup writes models.json atomically, registers provider for /login devmate, strips legacy placeholder, and rejects null providers", async (t) => {
   const dir = makeTempDir(t);
   const prevDir = process.env.PI_CODING_AGENT_DIR;
   const prevBaseUrl = process.env.DEVMATE_BASE_URL;
+  const prevApiKey = process.env.DEVMATE_API_KEY;
   const prevByomId = process.env.DEVMATE_BYOM_MODEL_ID;
   const prevByomName = process.env.DEVMATE_BYOM_MODEL_NAME;
   process.env.PI_CODING_AGENT_DIR = dir;
   process.env.DEVMATE_BASE_URL = "https://devmate.example.test/api/v3/";
+  delete process.env.DEVMATE_API_KEY;
   delete process.env.DEVMATE_BYOM_MODEL_ID;
   delete process.env.DEVMATE_BYOM_MODEL_NAME;
   t.after(() => {
@@ -72,6 +74,8 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
     else process.env.PI_CODING_AGENT_DIR = prevDir;
     if (prevBaseUrl === undefined) delete process.env.DEVMATE_BASE_URL;
     else process.env.DEVMATE_BASE_URL = prevBaseUrl;
+    if (prevApiKey === undefined) delete process.env.DEVMATE_API_KEY;
+    else process.env.DEVMATE_API_KEY = prevApiKey;
     if (prevByomId === undefined) delete process.env.DEVMATE_BYOM_MODEL_ID;
     else process.env.DEVMATE_BYOM_MODEL_ID = prevByomId;
     if (prevByomName === undefined) delete process.env.DEVMATE_BYOM_MODEL_NAME;
@@ -83,9 +87,12 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
   const command = harness.commands.get("devmate-setup");
   assert.ok(command);
 
-  // Seed UTF-8 BOM models.json and existing auth.json key for another provider
+  // Seed UTF-8 BOM models.json and existing auth.json key for another provider plus legacy placeholder
   writeFileSync(join(dir, "models.json"), "\uFEFF{\"providers\":{\"existing\":{\"baseUrl\":\"https://example.test\"}}}\n");
-  writeFileSync(join(dir, "auth.json"), "{\"other\":{\"type\":\"api_key\",\"key\":\"keep-me\"}}\n");
+  writeFileSync(
+    join(dir, "auth.json"),
+    "{\"other\":{\"type\":\"api_key\",\"key\":\"keep-me\"},\"devmate\":{\"type\":\"api_key\",\"key\":\"REPLACE_ME\"}}\n",
+  );
 
   const session = createMockContext();
   await command.handler("", session.ctx);
@@ -93,26 +100,40 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
   const models = JSON.parse(readFileSync(join(dir, "models.json"), "utf8"));
   assert.ok(models.providers.existing);
   assert.ok(models.providers.devmate);
+  assert.equal(models.providers.devmate.name, "DevMate");
   assert.equal(models.providers.devmate.baseUrl, "https://devmate.example.test/api/v3");
+  assert.equal(models.providers.devmate.apiKey, "$DEVMATE_API_KEY");
   assert.equal(
     models.providers.devmate.models.some((model) => model.id.startsWith("byom:")),
     false,
     "default model list must not hardcode a personal/org BYOM model ID",
   );
 
+  // Registers live so /login devmate works immediately without /reload
+  const liveProvider = harness.registeredProviders.get("devmate");
+  assert.equal(liveProvider?.name, "DevMate");
+  assert.equal(liveProvider?.baseUrl, "https://devmate.example.test/api/v3");
+  assert.equal(liveProvider?.apiKey, "$DEVMATE_API_KEY");
+
+  // Legacy REPLACE_ME placeholder is removed without touching other providers
   const auth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
   assert.equal(auth.other.key, "keep-me");
-  assert.equal(auth.devmate.key, "REPLACE_ME");
+  assert.equal(Object.hasOwn(auth, "devmate"), false);
   if (process.platform !== "win32") {
     assert.equal(statSync(join(dir, "auth.json")).mode & 0o777, 0o600);
   }
+  assert.match(session.notifications.at(-1)?.message ?? "", /\/login devmate/);
   assert.deepEqual(
     readdirSync(dir).filter((name) => name.includes(".tmp-")),
     [],
     "no leftover temp files",
   );
 
-  // CLI flags override env and optionally attach a custom BYOM model
+  // Preserves an existing real DevMate credential in auth.json
+  writeFileSync(
+    join(dir, "auth.json"),
+    "{\"other\":{\"type\":\"api_key\",\"key\":\"keep-me\"},\"devmate\":{\"type\":\"api_key\",\"key\":\"real-key\"}}\n",
+  );
   await command.handler(
     '--base-url https://custom.devmate.test/v3 --byom-id byom:org:abc --byom-name "Team Flash"',
     session.ctx,
@@ -121,6 +142,15 @@ test("devmate-setup writes models.json and auth.json atomically, strips BOM, and
   assert.equal(updatedModels.providers.devmate.baseUrl, "https://custom.devmate.test/v3");
   const byom = updatedModels.providers.devmate.models.find((model) => model.id === "byom:org:abc");
   assert.equal(byom?.name, "Team Flash");
+  const preservedAuth = JSON.parse(readFileSync(join(dir, "auth.json"), "utf8"));
+  assert.equal(preservedAuth.devmate.key, "real-key");
+  assert.match(session.notifications.at(-1)?.message ?? "", /already configured/i);
+
+  // Fresh setup without auth.json does not create auth.json
+  const cleanDir = makeTempDir(t);
+  process.env.PI_CODING_AGENT_DIR = cleanDir;
+  await command.handler("--base-url https://fresh.devmate.test/v3", session.ctx);
+  assert.deepEqual(readdirSync(cleanDir), ["models.json"]);
 
   // Missing or invalid base URL notifies cleanly without writing
   delete process.env.DEVMATE_BASE_URL;
