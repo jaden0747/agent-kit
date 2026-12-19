@@ -7,6 +7,14 @@ import { sanitizeInlineText as clean } from "./terminal-text.ts";
 
 export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
 export type Outcome = "Done" | "Stopped" | "Error";
+export type VimMode =
+  | "normal"
+  | "insert"
+  | "replace"
+  | "search"
+  | "visual"
+  | "visual-line"
+  | "visual-block";
 export type IdleIndicator = {
   text: string;
   shortText?: string;
@@ -25,6 +33,7 @@ type State = {
   agents?: number;
   sparkline?: string;
   outcome?: Outcome;
+  vimMode?: VimMode;
   idle?: IdleIndicator;
   model?: string;
   provider?: string;
@@ -47,6 +56,50 @@ const mint = rgbColor(113, 220, 181);
 const cyan = rgbColor(126, 214, 235);
 const amber = rgbColor(255, 200, 117);
 const coral = rgbColor(255, 119, 106);
+
+const VIM_MODES: Record<VimMode, { label: string; shortLabel: string }> = {
+  normal: { label: "NORMAL", shortLabel: "N" },
+  insert: { label: "INSERT", shortLabel: "I" },
+  visual: { label: "VISUAL", shortLabel: "V" },
+  "visual-line": { label: "V-LINE", shortLabel: "VL" },
+  "visual-block": { label: "V-BLOCK", shortLabel: "VB" },
+  replace: { label: "REPLACE", shortLabel: "R" },
+  search: { label: "SEARCH", shortLabel: "/" },
+};
+
+export function parseVimMode(payload: unknown): VimMode | undefined {
+  if (!payload || typeof payload !== "object" || !("mode" in payload)) return undefined;
+  const { mode } = payload as { mode?: unknown };
+  return typeof mode === "string" && Object.hasOwn(VIM_MODES, mode) ? (mode as VimMode) : undefined;
+}
+
+function thinkingColor(theme: Theme, thinking: State["thinking"]): Color {
+  const colors = theme.colors;
+  const byLevel: Record<State["thinking"], Color | undefined> = {
+    off: colors?.thinkingOff,
+    minimal: colors?.thinkingMinimal,
+    low: colors?.thinkingLow,
+    medium: colors?.thinkingMedium,
+    high: colors?.thinkingHigh,
+    xhigh: colors?.thinkingXhigh,
+    max: colors?.thinkingMax,
+  };
+  return byLevel[thinking] ?? colors?.accent ?? mint;
+}
+
+export function renderVimModeBadge(
+  theme: Theme,
+  mode: VimMode,
+  compact = false,
+  thinking: State["thinking"] = "off",
+): string {
+  const { label, shortLabel } = VIM_MODES[mode];
+  return theme.style(` ${compact ? shortLabel : label} `, {
+    fg: surface,
+    bg: thinkingColor(theme, thinking),
+    bold: true,
+  });
+}
 
 const TOKEN_ROLL_MS = 1600;
 const TOKEN_PULSE_MS = 2000;
@@ -140,6 +193,7 @@ interface StatuslinePainter {
   space: (count: number) => string;
   accent: (text: string) => string;
   shimmer: (text: string) => string;
+  modeBadge: (mode: VimMode, compact?: boolean) => string;
 }
 
 function createStatuslinePainter(theme: Theme, thinking: State["thinking"]): StatuslinePainter {
@@ -156,7 +210,8 @@ function createStatuslinePainter(theme: Theme, thinking: State["thinking"]): Sta
       return paint(char, mixColors(auroraStops[stopIndex]!, next, phase - stopIndex, "srgb"));
     }).join("");
   };
-  return { paint, space, accent, shimmer };
+  const modeBadge = (mode: VimMode, compact = false) => renderVimModeBadge(theme, mode, compact, thinking);
+  return { paint, space, accent, shimmer, modeBadge };
 }
 
 function createRowComposer(room: number, pad: number, space: (count: number) => string) {
@@ -171,7 +226,7 @@ function createRowComposer(room: number, pad: number, space: (count: number) => 
 }
 
 function composeTopRow(room: number, state: State, painter: StatuslinePainter): [string, string] {
-  const { paint, space, accent, shimmer } = painter;
+  const { paint, space, accent, shimmer, modeBadge } = painter;
   const { outcome, elapsed } = state;
   const label = outcome === "Done" ? "✓ Done" : outcome;
   const color = outcome === "Done" ? mint : outcome === "Error" ? coral : outcome ? amber : cyan;
@@ -180,6 +235,29 @@ function composeTopRow(room: number, state: State, painter: StatuslinePainter): 
   let right = paint(truncateToWidth(timing, room, ""), color);
   let available = Math.max(0, room - visibleWidth(right) - (right ? 2 : 0));
   const path = clean(state.path);
+
+  let modePrefix = "";
+  let modeHasGap = false;
+  if (state.vimMode) {
+    const full = modeBadge(state.vimMode, false);
+    const short = modeBadge(state.vimMode, true);
+    const picked =
+      visibleWidth(full) + 8 <= available
+        ? full
+        : visibleWidth(short) <= available
+          ? short
+          : "";
+    if (picked) {
+      available -= visibleWidth(picked);
+      if (path && available >= 3) {
+        modePrefix = picked + space(2);
+        available -= 2;
+        modeHasGap = true;
+      } else {
+        modePrefix = picked;
+      }
+    }
+  }
 
   // Reserve a readable badge before optional Git details and throughput take the space.
   const idle = state.idle;
@@ -211,8 +289,8 @@ function composeTopRow(room: number, state: State, painter: StatuslinePainter): 
     available -= visibleWidth(git);
   }
 
-  const folder = tail(path, Math.min(available, 64));
-  let left = accent(folder) + git;
+  const folder = path && (!modePrefix || modeHasGap) ? tail(path, Math.min(available, 64)) : "";
+  let left = modePrefix + accent(folder) + git;
   available -= visibleWidth(folder);
   for (const status of state.statuses) {
     const value = clean(status);

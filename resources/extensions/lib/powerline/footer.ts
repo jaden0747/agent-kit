@@ -3,7 +3,7 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { type CachepointIdleTracker } from "../cachepoint-idle.ts";
 import { type Quota } from "../quota.ts";
 import { type RunMetrics } from "../run-metrics.ts";
-import { type Outcome, renderStatusline, TokenCounter } from "../statusline.ts";
+import { type Outcome, renderStatusline, renderVimModeBadge, TokenCounter, type VimMode } from "../statusline.ts";
 import { formatZenFooterParts } from "../ui-polish.ts";
 import {
   collectTotals,
@@ -22,6 +22,7 @@ export interface PowerlineFooterSnapshot {
   subagentsCount: number;
   metrics: RunMetrics | undefined;
   outcome: Outcome | undefined;
+  vimMode: VimMode | undefined;
   idle: CachepointIdleTracker;
   cachepointLoaded: boolean;
   pendingInput: number;
@@ -43,17 +44,34 @@ function renderZenFooter(
   width: number,
   theme: Parameters<typeof renderStatusline>[1],
   input: Parameters<typeof formatZenFooterParts>[0],
+  vimMode?: VimMode,
 ): string[] {
   const parts = formatZenFooterParts(input);
-  const usable = Math.max(12, width - 2);
+  const usable = Math.max(0, width - 2);
+  let badge = "";
+  let badgeGap = "";
+  if (vimMode) {
+    const full = renderVimModeBadge(theme, vimMode, false, input.thinking);
+    const short = renderVimModeBadge(theme, vimMode, true, input.thinking);
+    if (visibleWidth(full) + 6 <= usable) {
+      badge = full;
+      badgeGap = " ";
+    } else if (visibleWidth(short) <= usable) {
+      badge = short;
+      badgeGap = visibleWidth(short) + 2 <= usable ? " " : "";
+    }
+  }
+  const remaining = Math.max(0, usable - visibleWidth(badge) - visibleWidth(badgeGap));
   const leftStyled = theme.fg("dim", parts.left);
   const rightStyled = parts.right ? theme.fg("dim", parts.right) : "";
-  const gap = rightStyled ? usable - visibleWidth(leftStyled) - visibleWidth(rightStyled) : 0;
-  const line =
+  const gap = rightStyled ? remaining - visibleWidth(leftStyled) - visibleWidth(rightStyled) : 0;
+  const body =
     rightStyled && gap >= 2
-      ? ` ${leftStyled}${" ".repeat(gap)}${rightStyled}`
-      : ` ${truncateToWidth(leftStyled, usable, "…")}`;
-  return [line];
+      ? `${leftStyled}${" ".repeat(gap)}${rightStyled}`
+      : remaining > 0
+        ? truncateToWidth(leftStyled, remaining, "…")
+        : "";
+  return [` ${badge}${badgeGap}${body}`];
 }
 
 export class PowerlineFooterController {
@@ -165,14 +183,19 @@ export class PowerlineFooterController {
             .map(([, value]) => value);
 
           if (snapshot.zenMode) {
-            return renderZenFooter(width, theme, {
-              model: model?.id,
-              thinking: model ? ctx.thinkingLevel ?? "off" : "off",
-              percent: context?.percent,
-              branch: footerData.getGitBranch(),
-              dirty: snapshot.dirty,
-              running: snapshot.running,
-            });
+            return renderZenFooter(
+              width,
+              theme,
+              {
+                model: model?.id,
+                thinking: model ? ctx.thinkingLevel ?? "off" : "off",
+                percent: context?.percent,
+                branch: footerData.getGitBranch(),
+                dirty: snapshot.dirty,
+                running: snapshot.running,
+              },
+              snapshot.vimMode,
+            );
           }
 
           const providerQuotas = snapshot.showQuota ? snapshot.quotasForProvider(model?.provider) : [];
@@ -184,6 +207,7 @@ export class PowerlineFooterController {
             elapsed: snapshot.metrics?.format(false),
             performance: snapshot.metrics?.format(),
             outcome: snapshot.outcome,
+            vimMode: snapshot.vimMode,
             idle: model && snapshot.idle.indicator({
               installed: snapshot.cachepointLoaded || !!cachepointStatus,
               running: snapshot.running,

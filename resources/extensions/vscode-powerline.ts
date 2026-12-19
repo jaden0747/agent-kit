@@ -1,4 +1,5 @@
 import { estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isKeyRelease, isKeyRepeat, matchesKey } from "@earendil-works/pi-tui";
 import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
 import { completionAlerts } from "./lib/completion.ts";
 import { dashboard } from "./lib/dashboard.ts";
@@ -18,10 +19,11 @@ import { type Activity, installGlow, toolActivity } from "./lib/prompt-glow.ts";
 import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { forecast } from "./lib/session-stats.ts";
-import { type Outcome } from "./lib/statusline.ts";
+import { type Outcome, parseVimMode, type VimMode } from "./lib/statusline.ts";
 import { defaultPrefsPath, loadUiPolishPrefs } from "./lib/ui-polish.ts";
 
 const GLOW_RATES = { low: 12.5, high: 20 } as const;
+const DOUBLE_CTRL_C_MS = 500;
 type GlowRateName = keyof typeof GLOW_RATES;
 
 export default function vscodePowerline(pi: ExtensionAPI) {
@@ -31,6 +33,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let metrics: RunMetrics | undefined;
   let alerts: ReturnType<typeof completionAlerts>;
   let outcome: Outcome | undefined;
+  let vimMode: VimMode | undefined;
+  let lastNormalCtrlCAt = 0;
   let running = false;
   let waiting = false;
   let generating = false;
@@ -259,11 +263,39 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     subagents.clear();
     // Keep Pi's native editor and submit handler untouched during initial login.
     enableGlow(ctx);
+    lastNormalCtrlCAt = 0;
     subscriptions.push(
       pi.events.on("task:subagent:lifecycle", (payload) => trackSubagentRun(payload)),
       pi.events.on("subagent:async-started", (payload) => trackSubagentRun(payload, true)),
       pi.events.on("subagent:async-complete", (payload) => trackSubagentRun(payload, false)),
+      pi.events.on("vimify:ModeChanged", (payload) => {
+        const next = parseVimMode(payload);
+        if (!next || next === vimMode) return;
+        vimMode = next;
+        if (next !== "normal") lastNormalCtrlCAt = 0;
+        requestRender();
+      }),
     );
+    if (typeof ctx.ui.onTerminalInput === "function") {
+      subscriptions.push(
+        ctx.ui.onTerminalInput((data) => {
+          if (isKeyRelease(data) || isKeyRepeat(data)) return undefined;
+          if (vimMode !== "normal" || waiting || !matchesKey(data, "ctrl+c")) {
+            lastNormalCtrlCAt = 0;
+            return undefined;
+          }
+          const now = Date.now();
+          if (lastNormalCtrlCAt > 0 && now - lastNormalCtrlCAt < DOUBLE_CTRL_C_MS) {
+            lastNormalCtrlCAt = 0;
+            if (typeof ctx.isIdle === "function" && !ctx.isIdle()) ctx.abort?.();
+            ctx.shutdown?.();
+            return { consume: true };
+          }
+          lastNormalCtrlCAt = now;
+          return undefined;
+        }),
+      );
+    }
     metrics = undefined;
     outcome = undefined;
     running = waiting = generating = failed = false;
@@ -272,9 +304,12 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     stopIdleTimer();
     idle.clear();
     try {
-      cachepointLoaded = pi.getCommands?.().some((cmd) => cmd.name === "cachepoint-status") ?? false;
+      const commands = pi.getCommands?.() ?? [];
+      cachepointLoaded = commands.some((cmd) => cmd.name === "cachepoint-status");
+      vimMode = commands.some((cmd) => cmd.name === "vimify") ? "insert" : undefined;
     } catch {
       cachepointLoaded = false;
+      vimMode = undefined;
     }
     activeTools.clear();
     activity = "READY";
@@ -297,6 +332,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         subagentsCount: subagents.size,
         metrics,
         outcome,
+        vimMode,
         idle,
         cachepointLoaded,
         pendingInput,
@@ -496,6 +532,8 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     stopIdleTimer();
     idle.clear();
     pendingInput = pendingOutput = 0;
+    vimMode = undefined;
+    lastNormalCtrlCAt = 0;
     ++gitRevision;
     for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
     subagents.clear();

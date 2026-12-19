@@ -14,7 +14,9 @@ import {
 
 installPiModuleStubs();
 
-const { TokenCounter, compact, renderStatusline } = await import("../resources/extensions/lib/statusline.ts");
+const { TokenCounter, compact, parseVimMode, renderStatusline, renderVimModeBadge } = await import(
+  "../resources/extensions/lib/statusline.ts"
+);
 const {
   CachepointIdleTracker,
   cachepointWindow,
@@ -130,6 +132,128 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   assert.match(stripVTControlCharacters(noModelLines[1]), /No model/);
 
   assert.deepEqual(renderStatusline(0, theme, baseState), ["", ""]);
+});
+
+test("vim mode badge parses valid payloads, styles flat solid pills, and fits all widths", () => {
+  const styles = [];
+  const baseTheme = createMockTheme();
+  const theme = {
+    ...baseTheme,
+    style: (text, opts) => {
+      styles.push({ text, opts });
+      return text;
+    },
+  };
+
+  const expected = [
+    ["normal", " NORMAL ", " N "],
+    ["insert", " INSERT ", " I "],
+    ["visual", " VISUAL ", " V "],
+    ["visual-line", " V-LINE ", " VL "],
+    ["visual-block", " V-BLOCK ", " VB "],
+    ["replace", " REPLACE ", " R "],
+    ["search", " SEARCH ", " / "],
+  ];
+
+  for (const [mode, fullLabel, shortLabel] of expected) {
+    assert.equal(parseVimMode({ mode, previousMode: "insert" }), mode);
+    styles.length = 0;
+    assert.equal(renderVimModeBadge(theme, mode), fullLabel);
+    assert.equal(styles[0].opts.bold, true);
+    assert.deepEqual(styles[0].opts.fg, { r: 24, g: 24, b: 24 });
+    assert.ok(styles[0].opts.bg);
+    assert.equal(renderVimModeBadge(theme, mode, true), shortLabel);
+  }
+
+  // All mode badges track the active effort/thinking level theme color.
+  const effortColors = {
+    off: { r: 108, g: 118, b: 123 },
+    minimal: { r: 104, g: 128, b: 141 },
+    low: { r: 84, g: 137, b: 164 },
+    medium: { r: 97, g: 133, b: 204 },
+    high: { r: 151, g: 118, b: 229 },
+    xhigh: { r: 222, g: 84, b: 193 },
+    max: { r: 254, g: 84, b: 98 },
+  };
+  const effortTheme = {
+    ...theme,
+    colors: {
+      ...theme.colors,
+      thinkingOff: effortColors.off,
+      thinkingMinimal: effortColors.minimal,
+      thinkingLow: effortColors.low,
+      thinkingMedium: effortColors.medium,
+      thinkingHigh: effortColors.high,
+      thinkingXhigh: effortColors.xhigh,
+      thinkingMax: effortColors.max,
+    },
+  };
+  for (const [level, expectedColor] of Object.entries(effortColors)) {
+    for (const [mode] of expected) {
+      styles.length = 0;
+      renderVimModeBadge(effortTheme, mode, false, level);
+      assert.deepEqual(styles[0].opts.bg, expectedColor, `${mode} badge should match thinking=${level}`);
+    }
+  }
+
+  for (const bad of [null, undefined, "normal", {}, { mode: "command" }, { mode: 123 }, { mode: "toString" }]) {
+    assert.equal(parseVimMode(bad), undefined);
+  }
+
+  const baseState = {
+    path: "/Users/dev/workspace/agent-kit",
+    branch: "main",
+    dirty: true,
+    statuses: [],
+    elapsed: "4.2s",
+    performance: "48 tok/s · 200 out",
+    diff: { added: 12, removed: 3 },
+    outcome: "Done",
+    model: "claude-sonnet-4",
+    provider: "anthropic",
+    thinking: "medium",
+    tokens: 45_000,
+    maximum: 200_000,
+    percent: 22.5,
+    autoOff: false,
+    totals: { input: 30_000, output: 15_000, cost: 0.14 },
+  };
+
+  for (const [mode, fullLabel, shortLabel] of expected) {
+    const wide = stripVTControlCharacters(renderStatusline(120, theme, { ...baseState, vimMode: mode })[0]);
+    assert.ok(wide.startsWith(` ${fullLabel}`), `expected top row to start with '${fullLabel}', got '${wide}'`);
+
+    for (const width of [12, 20, 48, 80, 120]) {
+      const lines = renderStatusline(width, theme, { ...baseState, vimMode: mode });
+      assert.equal(lines.length, 2);
+      for (const line of lines) {
+        assert.ok(
+          stripVTControlCharacters(line).length <= width,
+          `statusline with vimMode=${mode} overflowed width ${width}: ${stripVTControlCharacters(line).length}`,
+        );
+      }
+    }
+
+    const narrow = stripVTControlCharacters(renderStatusline(20, theme, { ...baseState, vimMode: mode })[0]);
+    assert.ok(narrow.startsWith(` ${shortLabel}`), `expected narrow top row to start with '${shortLabel}', got '${narrow}'`);
+  }
+
+  // Omitted when vimMode is undefined.
+  const withoutVim = stripVTControlCharacters(renderStatusline(120, theme, baseState)[0]);
+  assert.doesNotMatch(withoutVim, /NORMAL|INSERT|VISUAL|REPLACE|SEARCH/);
+
+  // Shown even before a model is selected.
+  const noModelTop = stripVTControlCharacters(
+    renderStatusline(80, theme, { ...baseState, model: undefined, vimMode: "normal" })[0],
+  );
+  assert.ok(noModelTop.startsWith("  NORMAL "));
+
+  // renderStatusline forwards state.thinking so the INSERT badge matches the effort color.
+  styles.length = 0;
+  renderStatusline(80, effortTheme, { ...baseState, thinking: "high", vimMode: "insert" });
+  const insertStyle = styles.find((entry) => entry.text === " INSERT ");
+  assert.ok(insertStyle, "expected INSERT badge style call");
+  assert.deepEqual(insertStyle.opts.bg, effortColors.high);
 });
 
 test("cachepoint-idle helpers and tracker model retention, windows, Codex WS, and indicators", () => {

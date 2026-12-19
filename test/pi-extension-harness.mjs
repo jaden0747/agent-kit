@@ -243,6 +243,14 @@ export function matchesKey(data, keyId) {
   return state.matchesKeyImpl(data, keyId);
 }
 
+export function isKeyRelease(data) {
+  return typeof data === "string" && data.includes(":3") && !data.includes("\x1b[200~");
+}
+
+export function isKeyRepeat(data) {
+  return typeof data === "string" && data.includes(":2") && !data.includes("\x1b[200~");
+}
+
 export function rgbColor(r, g, b) {
   return { r, g, b };
 }

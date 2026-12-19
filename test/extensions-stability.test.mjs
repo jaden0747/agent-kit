@@ -10,6 +10,7 @@ import {
   createMockTheme,
   installPiModuleStubs,
   setStubAgentDir,
+  setStubMatchesKey,
 } from "./pi-extension-harness.mjs";
 
 installPiModuleStubs();
@@ -48,6 +49,8 @@ test("vscode-powerline does not leak bus or branch listeners across repeated ses
   assert.equal(harness.busListenerCount("task:subagent:lifecycle"), 1);
   assert.equal(harness.busListenerCount("subagent:async-started"), 1);
   assert.equal(harness.busListenerCount("subagent:async-complete"), 1);
+  assert.equal(harness.busListenerCount("vimify:ModeChanged"), 1);
+  assert.equal(session.terminalInputHandlerCount, 1);
 
   await harness.emit("resources_discover", {}, session.ctx);
   await harness.emit("resources_discover", {}, session.ctx);
@@ -57,7 +60,145 @@ test("vscode-powerline does not leak bus or branch listeners across repeated ses
   assert.equal(harness.busListenerCount("task:subagent:lifecycle"), 0);
   assert.equal(harness.busListenerCount("subagent:async-started"), 0);
   assert.equal(harness.busListenerCount("subagent:async-complete"), 0);
+  assert.equal(harness.busListenerCount("vimify:ModeChanged"), 0);
+  assert.equal(session.terminalInputHandlerCount, 0);
   assert.equal(session.branchListenerCount, 0);
+});
+
+test("vscode-powerline shows pi-vimify mode pill in standard and zen footers", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  let hasVimify = false;
+  harness.pi.getCommands = () => (hasVimify ? [{ name: "vimify" }] : []);
+  vscodePowerline(harness.pi);
+
+  const session = createMockContext();
+
+  // Hidden when pi-vimify is not loaded.
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  let top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
+  assert.doesNotMatch(top, /INSERT|NORMAL/);
+
+  // Defaults to INSERT when vimify command is present.
+  hasVimify = true;
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
+  assert.ok(top.startsWith("  INSERT "));
+
+  // Updates live on vimify:ModeChanged and ignores invalid payloads.
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "normal", previousMode: "insert" });
+  top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
+  assert.ok(top.startsWith("  NORMAL "));
+
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "bogus", previousMode: "normal" });
+  top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
+  assert.ok(top.startsWith("  NORMAL "));
+
+  // Also renders inside zen footer.
+  harness.pi.events.emit("ui-polish:zen", { enabled: true });
+  const zenLines = session.footerComponent.render(80);
+  assert.equal(zenLines.length, 1);
+  const zenText = stripVTControlCharacters(zenLines[0]);
+  assert.ok(zenText.startsWith("  NORMAL  zen"), `unexpected zen footer: '${zenText}'`);
+
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "visual-block", previousMode: "normal" });
+  const zenVisual = stripVTControlCharacters(session.footerComponent.render(80)[0]);
+  assert.ok(zenVisual.startsWith("  V-BLOCK  zen"), `unexpected zen visual footer: '${zenVisual}'`);
+
+  // Narrow zen footer degrades cleanly without overflowing width.
+  const narrowZen = stripVTControlCharacters(session.footerComponent.render(16)[0]);
+  assert.ok(narrowZen.length <= 16, `narrow zen overflowed 16: '${narrowZen}' (${narrowZen.length})`);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+});
+
+test("vscode-powerline exits Pi on double Ctrl+C in normal mode without breaking single Ctrl+C or other modes", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  let now = 1_000;
+  const origNow = Date.now;
+  Date.now = () => now;
+  setStubMatchesKey((data, keyId) => keyId === "ctrl+c" && (data === "\x03" || data.startsWith("\x1b[99;5")));
+  t.after(() => {
+    Date.now = origNow;
+    setStubMatchesKey(undefined);
+  });
+
+  const harness = createMockPi();
+  harness.pi.getCommands = () => [{ name: "vimify" }];
+  vscodePowerline(harness.pi);
+
+  const session = createMockContext();
+  let idle = true;
+  const calls = [];
+  session.ctx.isIdle = () => idle;
+  session.ctx.abort = () => calls.push("abort");
+  session.ctx.shutdown = () => calls.push("shutdown");
+
+  await harness.emit("session_start", {}, session.ctx);
+
+  // Double Ctrl+C in INSERT mode does not exit.
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  now += 100;
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  assert.deepEqual(calls, []);
+
+  // Switch to NORMAL mode.
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "normal", previousMode: "insert" });
+
+  // Kitty release and repeat events do not trigger exit on a single press.
+  assert.equal(session.sendTerminalInput("\x1b[99;5u"), undefined);
+  now += 50;
+  assert.equal(session.sendTerminalInput("\x1b[99;5:2u"), undefined);
+  now += 50;
+  assert.equal(session.sendTerminalInput("\x1b[99;5:3u"), undefined);
+  assert.deepEqual(calls, []);
+
+  // An intervening key resets the sequence.
+  assert.equal(session.sendTerminalInput("j"), undefined);
+  now += 50;
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  assert.deepEqual(calls, []);
+
+  // A second Ctrl+C after the 500ms window does not exit.
+  now += 500;
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  assert.deepEqual(calls, []);
+
+  // Switching to VISUAL resets the sequence.
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "visual", previousMode: "normal" });
+  now += 50;
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  assert.deepEqual(calls, []);
+
+  // Back in NORMAL mode, an active UI prompt suppresses exit.
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "normal", previousMode: "visual" });
+  await harness.emit("ui_prompt_start", {}, session.ctx);
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  now += 100;
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  assert.deepEqual(calls, []);
+  await harness.emit("ui_prompt_end", {}, session.ctx);
+
+  // Double Ctrl+C in NORMAL mode when idle calls shutdown without abort and consumes the 2nd press.
+  assert.equal(session.sendTerminalInput("\x03"), undefined);
+  now += 200;
+  assert.deepEqual(session.sendTerminalInput("\x03"), { consume: true });
+  assert.deepEqual(calls, ["shutdown"]);
+
+  // Kitty release between two presses still allows double Ctrl+C to exit, and aborts when busy.
+  calls.length = 0;
+  idle = false;
+  now += 1_000;
+  assert.equal(session.sendTerminalInput("\x1b[99;5u"), undefined);
+  now += 50;
+  assert.equal(session.sendTerminalInput("\x1b[99;5:3u"), undefined);
+  now += 100;
+  assert.deepEqual(session.sendTerminalInput("\x1b[99;5u"), { consume: true });
+  assert.deepEqual(calls, ["abort", "shutdown"]);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
 });
 
 test("devmate registers native API-key provider at startup for /login and resolves credentials cleanly", async (t) => {
