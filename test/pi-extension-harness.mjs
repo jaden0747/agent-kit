@@ -23,6 +23,7 @@ export function installPiModuleStubs() {
   const codingAgentUrl = "pi-stub://coding-agent";
   const tuiUrl = "pi-stub://tui";
   const piAiUrl = "pi-stub://pi-ai";
+  const piAiProvidersAllUrl = "pi-stub://pi-ai-providers-all";
 
   registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -35,9 +36,102 @@ export function installPiModuleStubs() {
       if (specifier === "@earendil-works/pi-ai" || specifier === "@earendil-works/pi-ai/compat") {
         return { url: piAiUrl, shortCircuit: true };
       }
+      if (specifier === "@earendil-works/pi-ai/providers/all") {
+        return { url: piAiProvidersAllUrl, shortCircuit: true };
+      }
       return nextResolve(specifier, context);
     },
     load(url, context, nextLoad) {
+      if (url === piAiProvidersAllUrl) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `
+const CATALOG = {
+  anthropic: [
+    {
+      id: "claude-opus-5-5",
+      name: "Claude Opus 5.5",
+      api: "anthropic-messages",
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1000000,
+      maxTokens: 128000,
+      cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    },
+    {
+      id: "claude-sonnet-5-5",
+      name: "Claude Sonnet 5.5",
+      api: "anthropic-messages",
+      provider: "anthropic",
+      baseUrl: "https://api.anthropic.com",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1000000,
+      maxTokens: 128000,
+      cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    },
+  ],
+  openai: [
+    {
+      id: "gpt-5.4",
+      name: "GPT-5.4",
+      api: "openai-responses",
+      provider: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+      cost: {
+        input: 2.5,
+        output: 15,
+        cacheRead: 0.25,
+        cacheWrite: 0,
+        tiers: [{ inputTokensAbove: 272000, input: 5, output: 22.5, cacheRead: 0.5, cacheWrite: 0 }],
+      },
+    },
+  ],
+  google: [
+    {
+      id: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      api: "google-generative-ai",
+      provider: "google",
+      baseUrl: "https://generativelanguage.googleapis.com",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1048576,
+      maxTokens: 65536,
+      cost: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+    },
+  ],
+  openrouter: [
+    {
+      id: "deepseek/deepseek-r1",
+      name: "DeepSeek R1",
+      api: "openai-completions",
+      provider: "openrouter",
+      baseUrl: "https://openrouter.ai/api/v1",
+      reasoning: true,
+      input: ["text"],
+      contextWindow: 163840,
+      maxTokens: 32768,
+      cost: { input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0 },
+    },
+  ],
+};
+export function getBuiltinProviders() {
+  return Object.keys(CATALOG);
+}
+export function getBuiltinModels(provider) {
+  return CATALOG[provider] ?? [];
+}
+`,
+        };
+      }
       if (url === piAiUrl) {
         return {
           format: "module",

@@ -15,7 +15,10 @@ import {
 installPiModuleStubs();
 
 const { default: vscodePowerline } = await import("../resources/extensions/vscode-powerline.ts");
-const { default: devmateSetup } = await import("../resources/extensions/devmate-setup.ts");
+const { buildDevmateNativeProvider, default: devmateSetup } = await import("../resources/extensions/devmate-setup.ts");
+const { extractGatewayCost, lookupBuiltinCatalogModel, parseDevmateModelsResponse } = await import(
+  "../resources/extensions/lib/devmate-models.ts"
+);
 const { default: pstashExtension } = await import("../resources/extensions/pstash.ts");
 const { default: contextBloatExtension } = await import("../resources/extensions/context-bloat.ts");
 const { installGlow } = await import("../resources/extensions/lib/prompt-glow.ts");
@@ -193,6 +196,251 @@ test("devmate registers native API-key provider at startup for /login and resolv
   await assert.rejects(
     () => provider.auth.apiKey.login({ signal, prompt: async () => badUrlAnswers.shift(), notify: () => {} }),
     /must use http or https/,
+  );
+});
+
+test("devmate model parser extracts gateway pricing, resolves Pi catalog pricing/metadata, and filters non-chat models", () => {
+  // Normalized built-in catalog lookups across prefixes, version separators, and date suffixes
+  assert.equal(lookupBuiltinCatalogModel("anthropic/claude-opus-5-5")?.cost.input, 4);
+  assert.equal(lookupBuiltinCatalogModel("claude-sonnet-5.5")?.cost.output, 10);
+  assert.equal(lookupBuiltinCatalogModel("us.anthropic.claude-sonnet-5-5-20260101-v1:0")?.cost.cacheWrite, 2.5);
+  assert.equal(lookupBuiltinCatalogModel("deepseek-r1")?.cost.input, 0.55);
+
+  // Gateway pricing extraction across OpenRouter, LiteLLM per-token, per-million, and Pi cost formats
+  assert.deepEqual(
+    extractGatewayCost({
+      pricing: {
+        prompt: "0.000003",
+        completion: "0.000015",
+        input_cache_read: "0.0000003",
+        input_cache_write: "0.00000375",
+      },
+    }),
+    { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  );
+  assert.deepEqual(
+    extractGatewayCost({
+      model_info: {
+        input_cost_per_token: 0.0000015,
+        output_cost_per_token: 0.000006,
+        cache_read_input_token_cost: 0.00000015,
+      },
+    }),
+    { input: 1.5, output: 6, cacheRead: 0.15, cacheWrite: 0 },
+  );
+  assert.deepEqual(
+    extractGatewayCost({
+      cost: { input: 2.25, output: 9, cache_read: 0.2 },
+    }),
+    { input: 2.25, output: 9, cacheRead: 0.2, cacheWrite: 0 },
+  );
+
+  // End-to-end /models payload parsing + non-chat filtering
+  const baseUrl = "https://devmate.example.test/api/v3";
+  const parsed = parseDevmateModelsResponse(
+    {
+      data: [
+        // Plain OpenAI entry: inherits pricing (including tiers), contextWindow, maxTokens, reasoning, vision from Pi catalog
+        { id: "gpt-5.4", object: "model" },
+        // Provider-prefixed with gateway override pricing (gateway takes precedence over catalog)
+        {
+          id: "anthropic/claude-opus-5-5",
+          pricing: { prompt: "0.000006", completion: "0.00003" },
+          context_length: 500000,
+        },
+        // Zero-cost placeholder for a known paid model falls back to Pi catalog pricing
+        {
+          id: "claude-sonnet-5-5",
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+        // Explicit :free model preserves zero pricing
+        {
+          id: "deepseek-r1:free",
+          pricing: { prompt: "0", completion: "0" },
+        },
+        // Unknown custom model with LiteLLM metadata
+        {
+          id: "acme-coder-v2",
+          display_name: "ACME Coder v2",
+          max_input_tokens: 262144,
+          max_output_tokens: 32768,
+          supports_reasoning: true,
+          supports_vision: true,
+          input_cost_per_million_tokens: 0.8,
+          output_cost_per_million_tokens: 3.2,
+        },
+        // Non-chat models must be filtered out
+        { id: "text-embedding-3-large", object: "model" },
+        { id: "whisper-1", object: "model" },
+        { id: "dall-e-3", object: "model" },
+        { id: "omni-moderation-latest", object: "model" },
+        { id: "custom-embed", mode: "embedding" },
+        { id: "image-only-model", architecture: { output_modalities: ["image"] } },
+      ],
+    },
+    { baseUrl },
+  );
+
+  assert.deepEqual(
+    parsed.map((model) => model.id),
+    ["gpt-5.4", "anthropic/claude-opus-5-5", "claude-sonnet-5-5", "deepseek-r1:free", "acme-coder-v2"],
+  );
+
+  const gpt54 = parsed.find((model) => model.id === "gpt-5.4");
+  assert.equal(gpt54?.cost.input, 2.5);
+  assert.equal(gpt54?.cost.output, 15);
+  assert.equal(gpt54?.cost.tiers?.[0]?.inputTokensAbove, 272000);
+  assert.equal(gpt54?.contextWindow, 272000);
+  assert.equal(gpt54?.reasoning, true);
+  assert.deepEqual(gpt54?.input, ["text", "image"]);
+
+  const opus = parsed.find((model) => model.id === "anthropic/claude-opus-5-5");
+  assert.equal(opus?.cost.input, 6);
+  assert.equal(opus?.cost.output, 30);
+  assert.equal(opus?.contextWindow, 500000);
+  assert.equal(opus?.reasoning, true);
+
+  const sonnet = parsed.find((model) => model.id === "claude-sonnet-5-5");
+  assert.equal(sonnet?.cost.input, 2);
+  assert.equal(sonnet?.cost.cacheWrite, 2.5);
+
+  const freeModel = parsed.find((model) => model.id === "deepseek-r1:free");
+  assert.equal(freeModel?.cost.input, 0);
+  assert.equal(freeModel?.cost.output, 0);
+
+  const custom = parsed.find((model) => model.id === "acme-coder-v2");
+  assert.equal(custom?.name, "ACME Coder v2");
+  assert.equal(custom?.contextWindow, 262144);
+  assert.equal(custom?.maxTokens, 32768);
+  assert.equal(custom?.reasoning, true);
+  assert.deepEqual(custom?.input, ["text", "image"]);
+  assert.equal(custom?.cost.input, 0.8);
+  assert.equal(custom?.cost.output, 3.2);
+});
+
+test("devmate refreshModels restores cached models, discovers live /models with pricing, handles 404 gracefully, and keeps BYOM", async () => {
+  const requests = [];
+  let nextStatus = 200;
+  let nextBody = {
+    data: [
+      { id: "gpt-5.4" },
+      { id: "claude-opus-5-5" },
+      { id: "text-embedding-3-small" },
+    ],
+  };
+
+  const mockFetch = async (url, init) => {
+    requests.push({ url: String(url), auth: init?.headers?.Authorization });
+    return {
+      ok: nextStatus >= 200 && nextStatus < 300,
+      status: nextStatus,
+      json: async () => nextBody,
+    };
+  };
+
+  const provider = buildDevmateNativeProvider({
+    byomId: "byom:org:team-model",
+    byomName: "Team Model",
+    env: {},
+    fetchImpl: mockFetch,
+  });
+
+  // Starts with baseline models (7 defaults + 1 explicit BYOM)
+  assert.equal(provider.getModels().length, 8);
+
+  // Phase 1: restores cached models offline without hitting the network
+  const persisted = [];
+  const cachedModel = {
+    id: "cached-gemini",
+    name: "Cached Gemini",
+    api: "openai-completions",
+    provider: "devmate",
+    baseUrl: "https://devmate.example.test/api/v3",
+    reasoning: true,
+    input: ["text"],
+    contextWindow: 1000000,
+    maxTokens: 65536,
+    cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+  };
+  await provider.refreshModels({
+    allowNetwork: false,
+    signal: new AbortController().signal,
+    stored: { models: [cachedModel], checkedAt: 1000 },
+    publish: async (publication) => {
+      if (publication.persist) persisted.push(publication.persist);
+      publication.update?.();
+      return true;
+    },
+  });
+  assert.equal(requests.length, 0);
+  assert.deepEqual(
+    provider.getModels().map((model) => model.id),
+    ["cached-gemini", "byom:org:team-model"],
+  );
+
+  // Phase 2: fetches live /models with Bearer token, replaces cached list, persists with pricing, keeps BYOM
+  await provider.refreshModels({
+    allowNetwork: true,
+    signal: new AbortController().signal,
+    credential: {
+      type: "api_key",
+      key: "sk-devmate-secret",
+      env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+    },
+    publish: async (publication) => {
+      if (publication.persist) persisted.push(publication.persist);
+      publication.update?.();
+      return true;
+    },
+  });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, "https://devmate.example.test/api/v3/models");
+  assert.equal(requests[0].auth, "Bearer sk-devmate-secret");
+  assert.deepEqual(
+    provider.getModels().map((model) => model.id),
+    ["gpt-5.4", "claude-opus-5-5", "byom:org:team-model"],
+  );
+  assert.equal(provider.getModels().find((model) => model.id === "gpt-5.4")?.cost.input, 2.5);
+  assert.equal(provider.getModels().find((model) => model.id === "claude-opus-5-5")?.cost.output, 20);
+  assert.equal(persisted.length, 1);
+  assert.equal(persisted[0].models.length, 3);
+
+  // Gateway without /models (404) keeps existing list silently without throwing
+  nextStatus = 404;
+  await provider.refreshModels({
+    allowNetwork: true,
+    signal: new AbortController().signal,
+    credential: {
+      type: "api_key",
+      key: "sk-devmate-secret",
+      env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+    },
+    publish: async () => true,
+  });
+  assert.deepEqual(
+    provider.getModels().map((model) => model.id),
+    ["gpt-5.4", "claude-opus-5-5", "byom:org:team-model"],
+  );
+
+  // Server error (500) throws so Pi surfaces warning while retaining previously discovered models
+  nextStatus = 500;
+  await assert.rejects(
+    () =>
+      provider.refreshModels({
+        allowNetwork: true,
+        signal: new AbortController().signal,
+        credential: {
+          type: "api_key",
+          key: "sk-devmate-secret",
+          env: { DEVMATE_BASE_URL: "https://devmate.example.test/api/v3" },
+        },
+        publish: async () => true,
+      }),
+    /500/,
+  );
+  assert.deepEqual(
+    provider.getModels().map((model) => model.id),
+    ["gpt-5.4", "claude-opus-5-5", "byom:org:team-model"],
   );
 });
 
