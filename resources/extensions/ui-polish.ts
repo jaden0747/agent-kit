@@ -39,7 +39,6 @@ import {
   saveUiPolishPrefs,
   SLEEK_TOOLS,
   sliceThinkingWindow,
-  stabilizeHardwareCursorFrame,
   summarizeToolResult,
   transformAssistantMarkdown,
   type UiPolishPrefs,
@@ -285,21 +284,22 @@ function renderSleekToolResult(
 }
 
 function buildHeaderComponent(
-  ctx: ExtensionContext,
+  getCtx: () => ExtensionContext,
   theme: Theme,
   getPrefs: () => UiPolishPrefs,
   getGit: () => GitHeaderState,
   getCommands: () => string[],
 ): Component {
-  const projectName = projectDisplayName(ctx.cwd);
   return {
     invalidate() {},
     render(width: number): string[] {
+      const currentCtx = getCtx();
+      const projectName = projectDisplayName(currentCtx.cwd);
       const prefs = getPrefs();
       const git = getGit();
       const model =
-        ctx.model && !(ctx.model.provider === "unknown" && ctx.model.id === "unknown")
-          ? ctx.model.id
+        currentCtx.model && !(currentCtx.model.provider === "unknown" && currentCtx.model.id === "unknown")
+          ? currentCtx.model.id
           : undefined;
       const meta = formatHeaderMetadata({
         version: VERSION,
@@ -307,7 +307,7 @@ function buildHeaderComponent(
         branch: git.branch,
         dirty: git.dirty,
         model,
-        thinking: ctx.thinkingLevel ?? "off",
+        thinking: currentCtx.thinkingLevel ?? "off",
         zen: prefs.zen,
         commands: getCommands(),
       });
@@ -398,25 +398,27 @@ interface ThinkingScrollState {
   lastContentWidth: number;
 }
 
-interface HardwareCursorGuard {
-  suppress(tui: TUI): void;
-  restore(): void;
-}
-
 function buildThinkingBoxComponent(
   tui: TUI,
   theme: Theme,
-  ctx: ExtensionContext,
+  getCtx: () => ExtensionContext,
   getState: () => ThinkingState,
   isZen: () => boolean,
   scroll: ThinkingScrollState,
-  cursorGuard: HardwareCursorGuard,
   onOpenFull: () => void,
 ): Component {
   const frames = ["◐", "◓", "◑", "◒"];
   const painter = createGlowBorderPainter(theme);
+  let cachedWrapText: string | undefined;
+  let cachedWrapWidth = -1;
+  let cachedWrappedLines: string[] = [];
+
   return {
-    invalidate() {},
+    invalidate() {
+      cachedWrapText = undefined;
+      cachedWrapWidth = -1;
+      cachedWrappedLines = [];
+    },
     handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
       if (event.type === "wheel") {
         if (scroll.maxScroll <= 0) return undefined;
@@ -442,7 +444,7 @@ function buildThinkingBoxComponent(
       const state = getState();
       const hasText = state.text.trim().length > 0;
 
-      const level = ctx.thinkingLevel ?? "off";
+      const level = getCtx().thinkingLevel ?? "off";
       const borderColor = theme.getThinkingBorderColor
         ? theme.getThinkingBorderColor(level)
         : (s: string) => theme.fg("border", s);
@@ -467,13 +469,6 @@ function buildThinkingBoxComponent(
               active: true,
             }
           : undefined;
-
-      // In tmux/terminals without DEC 2026 sync, redrawing animated ThinkingBox rows
-      // above the editor with showHardwareCursor=true visibly jumps the hardware cursor
-      // between the two boxes. Temporarily use Pi's in-band cursor while animating and
-      // restore the user's hardware cursor as soon as the animation settles.
-      if (glowState) cursorGuard.suppress(tui);
-      else cursorGuard.restore();
 
       const paintGlyph = (ch: string, col: number, bottom: boolean): string =>
         glowState ? painter.paintText(ch, glowState, (col + 0.5) / totalWidth, bottom) : borderColor(ch);
@@ -550,7 +545,12 @@ function buildThinkingBoxComponent(
       } else {
         const rows = tui.terminal?.rows || 24;
         const maxBodyLines = isZen() ? 3 : rows <= 20 ? 4 : 6;
-        const wrapped = wrapPlainLines(state.text, contentWidth);
+        if (cachedWrapText !== state.text || cachedWrapWidth !== contentWidth) {
+          cachedWrappedLines = wrapPlainLines(state.text, contentWidth);
+          cachedWrapText = state.text;
+          cachedWrapWidth = contentWidth;
+        }
+        const wrapped = cachedWrappedLines;
 
         // Keep the user's scrolled reading position rock-steady as new lines stream in.
         if (
@@ -624,6 +624,9 @@ class FullThinkingOverlay implements Component {
   private scrollOffset = 0;
   private lastTotalLines = 0;
   private lastPageSize = 10;
+  private cachedWrapText: string | undefined;
+  private cachedWrapWidth = -1;
+  private cachedWrappedLines: string[] = [];
 
   constructor(
     tui: TUI,
@@ -641,7 +644,11 @@ class FullThinkingOverlay implements Component {
     this.level = level;
   }
 
-  invalidate(): void {}
+  invalidate(): void {
+    this.cachedWrapText = undefined;
+    this.cachedWrapWidth = -1;
+    this.cachedWrappedLines = [];
+  }
 
   private maxOverlayRows(): number {
     const rows = this.tui.terminal.rows || 24;
@@ -711,7 +718,12 @@ class FullThinkingOverlay implements Component {
       return `${borderColor("│")} ${clipped}${" ".repeat(fill)} ${borderColor("│")}`;
     };
 
-    const wrapped = wrapPlainLines(this.state.text, contentWidth);
+    if (this.cachedWrapText !== this.state.text || this.cachedWrapWidth !== contentWidth) {
+      this.cachedWrappedLines = wrapPlainLines(this.state.text, contentWidth);
+      this.cachedWrapText = this.state.text;
+      this.cachedWrapWidth = contentWidth;
+    }
+    const wrapped = this.cachedWrappedLines;
     const bodyBudget = Math.max(3, this.maxOverlayRows() - 6);
     const needsStatus = wrapped.length > bodyBudget;
     const pageSize = Math.max(1, bodyBudget - (needsStatus ? 1 : 0));
@@ -757,35 +769,6 @@ class FullThinkingOverlay implements Component {
 }
 
 const THINKING_WIDGET_KEY = "ui-polish:thinking";
-const CURSOR_STABILIZER_KEY = Symbol.for("agent-kit.cursorStabilizer");
-
-function installCursorStabilizer(tui: TUI): () => void {
-  const terminal = (tui as unknown as {
-    terminal?: {
-      write?: (data: string) => void;
-      [CURSOR_STABILIZER_KEY]?: () => void;
-    };
-  }).terminal;
-  if (!terminal || typeof terminal.write !== "function") return () => {};
-  if (terminal[CURSOR_STABILIZER_KEY]) return terminal[CURSOR_STABILIZER_KEY]!;
-
-  const hadOwnWrite = Object.prototype.hasOwnProperty.call(terminal, "write");
-  const originalWrite = terminal.write;
-  terminal.write = function stabilizedWrite(data: string) {
-    return originalWrite.call(this, typeof data === "string" ? stabilizeHardwareCursorFrame(data) : data);
-  };
-
-  const restore = () => {
-    if (hadOwnWrite) {
-      terminal.write = originalWrite;
-    } else {
-      delete terminal.write;
-    }
-    delete terminal[CURSOR_STABILIZER_KEY];
-  };
-  terminal[CURSOR_STABILIZER_KEY] = restore;
-  return restore;
-}
 
 export default function uiPolishExtension(pi: ExtensionAPI) {
   let prefs: UiPolishPrefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
@@ -799,40 +782,25 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   };
   let thinkingWidgetMounted = false;
   let fullOverlayOpen = false;
+  let activeUiPrompts = 0;
+  let activeTui: TUI | undefined;
+  let activeThinkingBlockIndex: number | undefined;
+  let pendingBlockSeparator = false;
   let thinkingTimer: ReturnType<typeof setInterval> | undefined;
   let requestThinkingRedraw: (() => void) | undefined;
   let requestHeaderRedraw: (() => void) | undefined;
-  let restoreCursorStabilizer: (() => void) | undefined;
   let unsubscribeFallbackKeys: (() => void) | undefined;
   let lastCtx: ExtensionContext | undefined;
-
-  let cursorSuppressedTui: TUI | undefined;
-  const cursorGuard: HardwareCursorGuard = {
-    suppress(tui: TUI) {
-      if (cursorSuppressedTui) return;
-      const typed = tui as TUI & {
-        getShowHardwareCursor?: () => boolean;
-        setShowHardwareCursor?: (enabled: boolean) => void;
-      };
-      if (typed.getShowHardwareCursor?.() === true) {
-        cursorSuppressedTui = tui;
-        typed.setShowHardwareCursor?.(false);
-      }
-    },
-    restore() {
-      if (!cursorSuppressedTui) return;
-      const target = cursorSuppressedTui as TUI & {
-        setShowHardwareCursor?: (enabled: boolean) => void;
-      };
-      cursorSuppressedTui = undefined;
-      target.setShowHardwareCursor?.(true);
-    },
-  };
 
   const resetThinkingScroll = () => {
     thinkingScroll.offset = 0;
     thinkingScroll.maxScroll = 0;
     thinkingScroll.lastTotalLines = 0;
+  };
+
+  const resetThinkingStreamTracking = () => {
+    activeThinkingBlockIndex = undefined;
+    pendingBlockSeparator = false;
   };
 
   const scrollThinkingBox = (linesUp: number) => {
@@ -904,8 +872,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
         ctx.ui.setWidget(THINKING_WIDGET_KEY, undefined);
         thinkingWidgetMounted = false;
         requestThinkingRedraw = undefined;
+        activeTui = undefined;
       }
-      cursorGuard.restore();
       stopThinkingTimer();
       return;
     }
@@ -914,16 +882,15 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       ctx.ui.setWidget(
         THINKING_WIDGET_KEY,
         (tui, theme) => {
-          restoreCursorStabilizer = installCursorStabilizer(tui);
+          activeTui = tui;
           requestThinkingRedraw = () => tui.requestRender();
           return buildThinkingBoxComponent(
             tui,
             theme,
-            ctx,
+            () => lastCtx ?? ctx,
             () => thinkingState,
             () => prefs.zen,
             thinkingScroll,
-            cursorGuard,
             () => {
               void openFullThinkingOverlay(lastCtx ?? ctx);
             },
@@ -942,6 +909,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   const hydrateThinkingFromBranch = (ctx: ExtensionContext) => {
     resetThinkingScroll();
+    resetThinkingStreamTracking();
     try {
       const branch = ctx.sessionManager.getBranch?.() ?? [];
       const latest = extractLatestThinkingFromBranch(
@@ -984,8 +952,9 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       return;
     }
     ctx.ui.setHeader((tui, theme) => {
+      activeTui = tui;
       requestHeaderRedraw = () => tui.requestRender();
-      return buildHeaderComponent(ctx, theme, () => prefs, () => gitState, quickCommands);
+      return buildHeaderComponent(() => lastCtx ?? ctx, theme, () => prefs, () => gitState, quickCommands);
     });
   };
 
@@ -1056,10 +1025,16 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   // 3. Clean Startup / Session Header + sync initial Zen & Thinking Box state
   pi.on("session_start", (_event, ctx) => {
+    stopThinkingTimer();
+    resetThinkingStreamTracking();
+    activeUiPrompts = 0;
+    fullOverlayOpen = false;
+    activeTui = undefined;
     lastCtx = ctx;
     prefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
     thinkingWidgetMounted = false;
     requestThinkingRedraw = undefined;
+    requestHeaderRedraw = undefined;
     if (ctx.mode === "tui") {
       // Suppress Pi's inline "Thinking..." placeholder since the Thinking Box shows it.
       ctx.ui.setHiddenThinkingLabel("");
@@ -1071,7 +1046,9 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       unsubscribeFallbackKeys = undefined;
       if (typeof ctx.ui.onTerminalInput === "function") {
         unsubscribeFallbackKeys = ctx.ui.onTerminalInput((data) => {
-          if (fullOverlayOpen) return undefined;
+          if (fullOverlayOpen || activeUiPrompts > 0 || activeTui?.hasOverlay?.()) {
+            return undefined;
+          }
           const action = matchThinkingBoxFallbackInput(data, {
             platform: process.platform,
             matchesKey,
@@ -1108,29 +1085,49 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
   });
 
+  pi.on("ui_prompt_start", () => {
+    activeUiPrompts += 1;
+  });
+
+  pi.on("ui_prompt_end", () => {
+    activeUiPrompts = Math.max(0, activeUiPrompts - 1);
+  });
+
   pi.on("session_tree", (_event, ctx) => {
+    lastCtx = ctx;
     hydrateThinkingFromBranch(ctx);
   });
 
-  pi.on("model_select", () => {
+  pi.on("model_select", (_event, ctx) => {
+    lastCtx = ctx;
     requestHeaderRedraw?.();
     requestThinkingRedraw?.();
   });
 
-  pi.on("thinking_level_select", () => {
+  pi.on("thinking_level_select", (_event, ctx) => {
+    lastCtx = ctx;
     requestHeaderRedraw?.();
     requestThinkingRedraw?.();
   });
 
   // Live thinking box stream tracking
   pi.on("message_update", (event, ctx) => {
+    lastCtx = ctx;
     if (ctx.mode !== "tui") return;
     const ev = event.assistantMessageEvent;
     if (!ev) return;
 
     if (ev.type === "thinking_start") {
       if (!thinkingState.streaming) resetThinkingScroll();
-      const existing = extractThinkingFromContent((event.message as { content?: unknown }).content);
+      const content = (event.message as { content?: unknown }).content;
+      const existing = extractThinkingFromContent(content);
+      const currentBlock = Array.isArray(content)
+        ? (content[ev.contentIndex] as { thinking?: unknown } | undefined)
+        : undefined;
+      const currentBlockHasText =
+        typeof currentBlock?.thinking === "string" && currentBlock.thinking.trim().length > 0;
+      activeThinkingBlockIndex = ev.contentIndex;
+      pendingBlockSeparator = existing.length > 0 && !currentBlockHasText;
       thinkingState = {
         text: existing,
         streaming: true,
@@ -1142,8 +1139,20 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
 
     if (ev.type === "thinking_delta") {
-      const fromMessage = extractThinkingFromContent((event.message as { content?: unknown }).content);
-      const nextText = fromMessage || `${thinkingState.text}${ev.delta}`;
+      let nextText: string;
+      if (typeof ev.delta === "string" && ev.delta.length > 0) {
+        const switchedBlock =
+          activeThinkingBlockIndex !== undefined &&
+          ev.contentIndex !== activeThinkingBlockIndex &&
+          thinkingState.text.length > 0;
+        const separator = (pendingBlockSeparator || switchedBlock) && thinkingState.text.length > 0 ? "\n\n" : "";
+        pendingBlockSeparator = false;
+        activeThinkingBlockIndex = ev.contentIndex;
+        nextText = `${thinkingState.text}${separator}${ev.delta}`;
+      } else {
+        const fromMessage = extractThinkingFromContent((event.message as { content?: unknown }).content);
+        nextText = fromMessage || thinkingState.text;
+      }
       thinkingState = {
         text: nextText,
         streaming: true,
@@ -1155,6 +1164,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
 
     if (ev.type === "thinking_end") {
+      resetThinkingStreamTracking();
       const fromMessage = extractThinkingFromContent((event.message as { content?: unknown }).content);
       const nextText = fromMessage || ev.content || thinkingState.text;
       thinkingState = {
@@ -1169,9 +1179,11 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   });
 
   pi.on("message_end", (event, ctx) => {
+    lastCtx = ctx;
     if (ctx.mode !== "tui") return;
     const msg = event.message as { role?: string; content?: unknown };
     if (msg.role !== "assistant") return;
+    resetThinkingStreamTracking();
     const extracted = extractThinkingFromContent(msg.content);
     if (extracted) {
       thinkingState = {
@@ -1190,8 +1202,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
   });
 
-  pi.on("agent_end", (_event, ctx) => {
+  pi.on("agent_settled", (_event, ctx) => {
+    lastCtx = ctx;
     if (ctx.mode !== "tui") return;
+    resetThinkingStreamTracking();
     if (thinkingState.streaming) {
       thinkingState = {
         ...thinkingState,
@@ -1276,6 +1290,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
       if (action === "clear") {
         resetThinkingScroll();
+        resetThinkingStreamTracking();
         thinkingState = { text: "", streaming: false };
         syncThinkingWidget(ctx);
         ctx.ui.notify("Thinking box cleared.", "info");
@@ -1350,9 +1365,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   // Keep reference clean on shutdown
   pi.on("session_shutdown", () => {
     stopThinkingTimer();
-    cursorGuard.restore();
-    restoreCursorStabilizer?.();
-    restoreCursorStabilizer = undefined;
+    resetThinkingStreamTracking();
+    activeUiPrompts = 0;
+    fullOverlayOpen = false;
+    activeTui = undefined;
     unsubscribeFallbackKeys?.();
     unsubscribeFallbackKeys = undefined;
     thinkingWidgetMounted = false;

@@ -22,10 +22,22 @@ import {
   shortenToolPath,
   sliceThinkingTail,
   sliceThinkingWindow,
-  stabilizeHardwareCursorFrame,
   summarizeToolResult,
   transformAssistantMarkdown,
 } from "../resources/extensions/lib/ui-polish.ts";
+import {
+  createMockContext,
+  createMockPi,
+  createMockTui,
+  getWrapCallCount,
+  installPiModuleStubs,
+  resetWrapCallCount,
+  setStubAgentDir,
+  setStubMatchesKey,
+} from "./pi-extension-harness.mjs";
+
+installPiModuleStubs();
+const { default: uiPolishExtension } = await import("../resources/extensions/ui-polish.ts");
 
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "ui-polish-test-"));
@@ -266,17 +278,6 @@ test("sliceThinkingWindow supports bottom-anchored scrolling and clamps bounds c
   assert.deepEqual(fits.lines, ["A", "B"]);
 });
 
-test("stabilizeHardwareCursorFrame hides cursor during synchronized row writes without double-injecting", () => {
-  const frame = "\x1b[?2026h\x1b[5;1H\x1b[2Khello\x1b[20;3H\x1b[?25h\x1b[?2026l";
-  const stabilized = stabilizeHardwareCursorFrame(frame);
-  assert.equal(stabilized, "\x1b[?2026h\x1b[?25l\x1b[5;1H\x1b[2Khello\x1b[20;3H\x1b[?25h\x1b[?2026l");
-  assert.equal(stabilizeHardwareCursorFrame(stabilized), stabilized);
-
-  // Non-synchronized writes or chunks without cursor visibility restore stay untouched.
-  assert.equal(stabilizeHardwareCursorFrame("plain text"), "plain text");
-  assert.equal(stabilizeHardwareCursorFrame("\x1b[?2026hno cursor toggle\x1b[?2026l"), "\x1b[?2026hno cursor toggle\x1b[?2026l");
-});
-
 test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+key under Kitty protocol", () => {
   const kittyActiveMatcher = () => false;
   const legacyMatcher = (data, keyId) =>
@@ -325,5 +326,217 @@ test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ct
     });
   }
 });
+
+test("ui-polish never mutates hardware cursor in render() or monkey-patches terminal.write", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+
+  const tui = createMockTui({ showHardwareCursor: true });
+  const originalWrite = tui.terminal.write;
+  const session = createMockContext({ tui, thinkingLevel: "high" });
+
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "" }] },
+      assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    },
+    session.ctx,
+  );
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "Step 1" }] },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Step 1" },
+    },
+    session.ctx,
+  );
+
+  const widget = session.widgets.get("ui-polish:thinking");
+  assert.ok(widget, "thinking widget should mount");
+  widget.render(80);
+  widget.render(80);
+
+  assert.equal(tui.terminal.write, originalWrite, "terminal.write must not be monkey-patched");
+  assert.equal(tui.cursorToggleCalls, 0, "render() must never call setShowHardwareCursor()");
+  assert.equal(tui.getShowHardwareCursor(), true);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+});
+
+test("ui-polish memoizes thinking-box wrapping and preserves multi-block thinking_delta separators", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+
+  const session = createMockContext({ thinkingLevel: "medium" });
+  await harness.emit("session_start", {}, session.ctx);
+
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "" }] },
+      assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    },
+    session.ctx,
+  );
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "Block one" }] },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Block " },
+    },
+    session.ctx,
+  );
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "Block one" }] },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "one" },
+    },
+    session.ctx,
+  );
+  // Second thinking block starts empty while first block already has text
+  await harness.emit(
+    "message_update",
+    {
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Block one" },
+          { type: "thinking", thinking: "" },
+        ],
+      },
+      assistantMessageEvent: { type: "thinking_start", contentIndex: 1 },
+    },
+    session.ctx,
+  );
+  await harness.emit(
+    "message_update",
+    {
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "Block one" },
+          { type: "thinking", thinking: "Block two" },
+        ],
+      },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 1, delta: "Block two" },
+    },
+    session.ctx,
+  );
+
+  const widget = session.widgets.get("ui-polish:thinking");
+  assert.ok(widget);
+
+  resetWrapCallCount();
+  const firstRender = widget.render(80).join("\n");
+  const wrapCallsAfterFirst = getWrapCallCount();
+  assert.ok(wrapCallsAfterFirst > 0, "first render wraps text");
+  assert.match(firstRender, /Block one/);
+  assert.match(firstRender, /Block two/);
+
+  // Repeated renders at identical (text, width) must hit memoization cache
+  widget.render(80);
+  widget.render(80);
+  widget.render(80);
+  assert.equal(getWrapCallCount(), wrapCallsAfterFirst, "memoization avoids re-wrapping on 20 FPS ticks");
+
+  // Width change recomputes wrap
+  widget.render(60);
+  assert.ok(getWrapCallCount() > wrapCallsAfterFirst, "width change invalidates wrap cache");
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+});
+
+test("ui-polish guards fallback terminal input during UI prompts and overlays", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  setStubMatchesKey(() => false);
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+
+  const tui = createMockTui();
+  const session = createMockContext({ tui });
+  await harness.emit("session_start", {}, session.ctx);
+
+  // Active ui_prompt prevents fallback shortcut consumption
+  await harness.emit("ui_prompt_start", { kind: "custom" }, session.ctx);
+  assert.equal(session.sendTerminalInput("\x1bt"), undefined, "yields while ui_prompt is active");
+  assert.ok(session.widgets.has("ui-polish:thinking"), "thinking box not toggled while modal is open");
+
+  await harness.emit("ui_prompt_end", { kind: "custom" }, session.ctx);
+
+  // Active TUI overlay also prevents consumption
+  tui.setOverlayOpen(true);
+  assert.equal(session.sendTerminalInput("\x1bt"), undefined, "yields while TUI overlay is open");
+  tui.setOverlayOpen(false);
+
+  // Once clear, fallback toggles the thinking box cleanly
+  assert.deepEqual(session.sendTerminalInput("\x1bt"), { consume: true });
+  assert.equal(session.widgets.has("ui-polish:thinking"), false, "thinking box toggled off after modal closes");
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+});
+
+test("ui-polish settles thinking on agent_settled (not agent_end) and reads live ctx in header/widget", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+
+  assert.equal(harness.eventHandlers.has("agent_end"), false, "should not listen to agent_end");
+  assert.equal(harness.eventHandlers.has("agent_settled"), true, "should listen to agent_settled");
+
+  const session = createMockContext({
+    model: { provider: "anthropic", id: "initial-model" },
+    thinkingLevel: "low",
+  });
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "" }] },
+      assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    },
+    session.ctx,
+  );
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: "Working..." }] },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "Working..." },
+    },
+    session.ctx,
+  );
+
+  // Updated context object (simulating Pi passing a fresh ctx on model/thinking changes)
+  const updatedCtx = {
+    ...session.ctx,
+    model: { provider: "anthropic", id: "updated-model" },
+    thinkingLevel: "xhigh",
+  };
+  await harness.emit("model_select", {}, updatedCtx);
+  await harness.emit("thinking_level_select", {}, updatedCtx);
+
+  const headerText = session.headerComponent.render(96).join("\n");
+  assert.match(headerText, /updated-model/, "header reflects latest ctx.model");
+  assert.match(headerText, /xhigh/, "header reflects latest ctx.thinkingLevel");
+
+  const widget = session.widgets.get("ui-polish:thinking");
+  assert.match(widget.render(80).join("\n"), /xhigh/, "thinking box reflects latest ctx.thinkingLevel");
+  assert.match(widget.render(80).join("\n"), /Thinking/, "still streaming before agent_settled");
+
+  await harness.emit("agent_settled", { aborted: false }, updatedCtx);
+  assert.match(widget.render(80).join("\n"), /Thought/, "settled after agent_settled");
+
+  // Second session_start replaces fallback listener cleanly without leaking
+  await harness.emit("session_start", {}, session.ctx);
+  assert.equal(session.terminalInputHandlerCount, 1, "no leaked terminal input handlers across session_start");
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+  assert.equal(session.terminalInputHandlerCount, 0, "terminal input handler cleaned up on shutdown");
+});
+
 
 

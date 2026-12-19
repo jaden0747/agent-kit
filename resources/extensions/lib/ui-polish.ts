@@ -673,24 +673,6 @@ export function sliceThinkingWindow(
   };
 }
 
-const SYNC_BEGIN = "\x1b[?2026h";
-const HIDE_CURSOR = "\x1b[?25l";
-const SHOW_CURSOR = "\x1b[?25h";
-
-/**
- * In fullscreen mode (especially inside tmux with showHardwareCursor enabled),
- * Pi's alt-screen renderer moves the hardware cursor across updated rows without
- * hiding it first. Injecting DECTCEM hide right after BSU (when the frame itself
- * explicitly restores cursor visibility at the end) keeps the cursor locked in
- * the prompt editor instead of visibly jumping into animated widgets above it.
- */
-export function stabilizeHardwareCursorFrame(chunk: string): string {
-  if (!chunk.startsWith(SYNC_BEGIN)) return chunk;
-  if (chunk.startsWith(`${SYNC_BEGIN}${HIDE_CURSOR}`)) return chunk;
-  if (!chunk.includes(SHOW_CURSOR) && !chunk.includes(HIDE_CURSOR)) return chunk;
-  return `${SYNC_BEGIN}${HIDE_CURSOR}${chunk.slice(SYNC_BEGIN.length)}`;
-}
-
 export type ThinkingBoxShortcutAction = "toggle" | "scrollUp" | "scrollDown";
 
 export interface ThinkingBoxFallbackOptions {

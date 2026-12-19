@@ -1,0 +1,369 @@
+import { registerHooks } from "node:module";
+import { stripVTControlCharacters } from "node:util";
+
+const HARNESS_STATE_KEY = Symbol.for("agent-kit.piTestHarnessState");
+
+function getHarnessState() {
+  if (!globalThis[HARNESS_STATE_KEY]) {
+    globalThis[HARNESS_STATE_KEY] = {
+      installed: false,
+      agentDir: "/tmp/pi-test-agent",
+      wrapCalls: 0,
+      matchesKeyImpl: () => false,
+    };
+  }
+  return globalThis[HARNESS_STATE_KEY];
+}
+
+export function installPiModuleStubs() {
+  const state = getHarnessState();
+  if (state.installed) return;
+  state.installed = true;
+
+  const codingAgentUrl = "pi-stub://coding-agent";
+  const tuiUrl = "pi-stub://tui";
+
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === "@earendil-works/pi-coding-agent") {
+        return { url: codingAgentUrl, shortCircuit: true };
+      }
+      if (specifier === "@earendil-works/pi-tui") {
+        return { url: tuiUrl, shortCircuit: true };
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url === codingAgentUrl) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `
+const state = globalThis[Symbol.for("agent-kit.piTestHarnessState")];
+export const VERSION = "1.10.0-test";
+export function getAgentDir() { return state.agentDir; }
+export function renderDiff(raw) { return raw; }
+export class CustomEditor {
+  constructor(tui, theme, keybindings) {
+    this.tui = tui;
+    this.theme = theme;
+    this.keybindings = keybindings;
+    this.borderColor = (s) => s;
+    this.paddingX = 0;
+  }
+  render(width) {
+    return ["─".repeat(width), "", "─".repeat(width)];
+  }
+}
+`,
+        };
+      }
+      if (url === tuiUrl) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: `
+import { stripVTControlCharacters } from "node:util";
+const state = globalThis[Symbol.for("agent-kit.piTestHarnessState")];
+
+export function visibleWidth(text) {
+  return Array.from(stripVTControlCharacters(String(text ?? ""))).length;
+}
+
+export function truncateToWidth(text, width, ellipsis = "…") {
+  const str = String(text ?? "");
+  const plain = stripVTControlCharacters(str);
+  const chars = Array.from(plain);
+  if (chars.length <= width) return str;
+  if (width <= 0) return "";
+  if (width === 1) return ellipsis.slice(0, 1);
+  return chars.slice(0, width - ellipsis.length).join("") + ellipsis;
+}
+
+export function wrapTextWithAnsi(text, width) {
+  state.wrapCalls += 1;
+  const limit = Math.max(1, width);
+  const plain = String(text ?? "");
+  if (!plain) return [""];
+  const out = [];
+  let remaining = plain;
+  while (remaining.length > limit) {
+    out.push(remaining.slice(0, limit));
+    remaining = remaining.slice(limit);
+  }
+  out.push(remaining);
+  return out;
+}
+
+export function matchesKey(data, keyId) {
+  return state.matchesKeyImpl(data, keyId);
+}
+
+export function rgbColor(r, g, b) {
+  return { r, g, b };
+}
+
+export function mixColors(a, b, ratio) {
+  const t = Math.max(0, Math.min(1, ratio));
+  return {
+    r: Math.round(a.r + (b.r - a.r) * t),
+    g: Math.round(a.g + (b.g - a.g) * t),
+    b: Math.round(a.b + (b.b - a.b) * t),
+  };
+}
+
+export class Container {
+  constructor() { this.children = []; }
+  addChild(child) { this.children.push(child); }
+  render(width) { return this.children.flatMap((c) => c.render(width)); }
+}
+
+export class Text {
+  constructor(text = "") { this.text = text; }
+  render() { return this.text.split("\\n"); }
+}
+`,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+}
+
+export function setStubAgentDir(dir) {
+  getHarnessState().agentDir = dir;
+}
+
+export function setStubMatchesKey(impl) {
+  getHarnessState().matchesKeyImpl = impl ?? (() => false);
+}
+
+export function resetWrapCallCount() {
+  getHarnessState().wrapCalls = 0;
+}
+
+export function getWrapCallCount() {
+  return getHarnessState().wrapCalls;
+}
+
+export function createMockTheme() {
+  const color = { r: 120, g: 160, b: 220 };
+  return {
+    fg: (_name, text) => text,
+    bg: (_name, text) => text,
+    bold: (text) => text,
+    fgRgb: (_rgb, text) => text,
+    getThinkingBorderColor: () => (text) => text,
+    colors: {
+      accent: color,
+      border: color,
+      thinkingLow: color,
+      thinkingMedium: color,
+      thinkingHigh: color,
+      thinkingXhigh: color,
+    },
+  };
+}
+
+export function createMockTui({ rows = 30, showHardwareCursor = true, overlayOpen = false } = {}) {
+  let hardwareCursor = showHardwareCursor;
+  let overlay = overlayOpen;
+  let renderRequests = 0;
+  let cursorToggleCalls = 0;
+  const writes = [];
+  const terminal = {
+    rows,
+    write(chunk) {
+      writes.push(chunk);
+    },
+  };
+  return {
+    terminal,
+    getShowHardwareCursor() {
+      return hardwareCursor;
+    },
+    setShowHardwareCursor(enabled) {
+      cursorToggleCalls += 1;
+      hardwareCursor = enabled;
+    },
+    hasOverlay() {
+      return overlay;
+    },
+    setOverlayOpen(open) {
+      overlay = open;
+    },
+    requestRender() {
+      renderRequests += 1;
+    },
+    get renderRequests() {
+      return renderRequests;
+    },
+    get cursorToggleCalls() {
+      return cursorToggleCalls;
+    },
+    get writes() {
+      return writes;
+    },
+  };
+}
+
+export function createMockPi() {
+  const eventHandlers = new Map();
+  const busListeners = new Map();
+  const commands = new Map();
+  const shortcuts = new Map();
+  const toolRenderers = [];
+  const markdownTransformers = [];
+
+  const pi = {
+    on(event, handler) {
+      const list = eventHandlers.get(event) ?? [];
+      list.push(handler);
+      eventHandlers.set(event, list);
+      return () => {
+        const current = eventHandlers.get(event);
+        if (!current) return;
+        const idx = current.indexOf(handler);
+        if (idx >= 0) current.splice(idx, 1);
+      };
+    },
+    events: {
+      on(channel, handler) {
+        const list = busListeners.get(channel) ?? [];
+        list.push(handler);
+        busListeners.set(channel, list);
+        return () => {
+          const current = busListeners.get(channel);
+          if (!current) return;
+          const idx = current.indexOf(handler);
+          if (idx >= 0) current.splice(idx, 1);
+        };
+      },
+      emit(channel, payload) {
+        for (const handler of [...(busListeners.get(channel) ?? [])]) {
+          handler(payload);
+        }
+      },
+    },
+    registerCommand(name, definition) {
+      commands.set(name, definition);
+    },
+    registerShortcut(key, definition) {
+      shortcuts.set(key, definition);
+    },
+    registerToolRenderer(fn) {
+      toolRenderers.push(fn);
+    },
+    registerMarkdownTransformer(fn, options) {
+      markdownTransformers.push({ fn, options });
+    },
+    getCommands() {
+      return [...commands.keys()].map((name) => ({ name }));
+    },
+  };
+
+  return {
+    pi,
+    commands,
+    shortcuts,
+    toolRenderers,
+    markdownTransformers,
+    eventHandlers,
+    busListeners,
+    async emit(event, payload, ctx) {
+      for (const handler of [...(eventHandlers.get(event) ?? [])]) {
+        await handler(payload, ctx);
+      }
+    },
+    busListenerCount(channel) {
+      return (busListeners.get(channel) ?? []).length;
+    },
+  };
+}
+
+export function createMockContext({
+  mode = "tui",
+  cwd = "/tmp/project",
+  model = { provider: "anthropic", id: "claude-sonnet-4" },
+  thinkingLevel = "medium",
+  branch = [],
+  tui = createMockTui(),
+  theme = createMockTheme(),
+} = {}) {
+  const notifications = [];
+  const widgets = new Map();
+  let headerComponent;
+  let terminalInputHandlers = [];
+  let hiddenThinkingLabel;
+
+  const ctx = {
+    mode,
+    cwd,
+    model,
+    thinkingLevel,
+    hasUI: mode === "tui",
+    sessionManager: {
+      getBranch: () => branch,
+      getEntries: () => branch,
+    },
+    ui: {
+      notify(message, level = "info") {
+        notifications.push({ message, level });
+      },
+      setHiddenThinkingLabel(label) {
+        hiddenThinkingLabel = label;
+      },
+      setToolsExpanded() {},
+      setHeader(factory) {
+        headerComponent = factory ? factory(tui, theme) : undefined;
+      },
+      setWidget(key, factory) {
+        if (!factory) {
+          widgets.delete(key);
+        } else {
+          widgets.set(key, factory(tui, theme));
+        }
+      },
+      onTerminalInput(handler) {
+        terminalInputHandlers.push(handler);
+        return () => {
+          terminalInputHandlers = terminalInputHandlers.filter((h) => h !== handler);
+        };
+      },
+      async custom(factory) {
+        let closed = false;
+        const component = factory(tui, theme, { matches: () => false }, () => {
+          closed = true;
+        });
+        return { component, closed };
+      },
+    },
+  };
+
+  return {
+    ctx,
+    tui,
+    theme,
+    notifications,
+    widgets,
+    get headerComponent() {
+      return headerComponent;
+    },
+    get hiddenThinkingLabel() {
+      return hiddenThinkingLabel;
+    },
+    get terminalInputHandlerCount() {
+      return terminalInputHandlers.length;
+    },
+    sendTerminalInput(data) {
+      for (const handler of [...terminalInputHandlers]) {
+        const res = handler(data);
+        if (res?.consume) return res;
+      }
+      return undefined;
+    },
+    stripAnsi(lines) {
+      return lines.map((l) => stripVTControlCharacters(l));
+    },
+  };
+}
