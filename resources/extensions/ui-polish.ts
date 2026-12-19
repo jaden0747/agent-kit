@@ -7,6 +7,8 @@ import { matchesKey, type TUI } from "@earendil-works/pi-tui";
 import { getPromptGlowState } from "./lib/prompt-glow.ts";
 import {
   defaultPrefsPath,
+  detectWorkspaceContext,
+  extractHeaderSessionInfo,
   extractLatestThinkingFromBranch,
   extractThinkingFromContent,
   getThinkboxShortcutConfig,
@@ -17,9 +19,17 @@ import {
   saveUiPolishPrefs,
   SLEEK_TOOLS,
   transformAssistantMarkdown,
+  type HeaderSessionInfo,
   type UiPolishPrefs,
+  type WorkspaceContextSnapshot,
 } from "./lib/ui-polish.ts";
-import { buildHeaderComponent, readGitState, type GitHeaderState } from "./lib/ui-polish/header.ts";
+import {
+  buildHeaderComponent,
+  EMPTY_GIT_STATE,
+  readGitState,
+  type GitHeaderState,
+  type HeaderContextSnapshot,
+} from "./lib/ui-polish/header.ts";
 import {
   buildThinkingBoxComponent,
   type ThinkingScrollState,
@@ -32,7 +42,20 @@ const THINKING_WIDGET_KEY = "ui-polish:thinking";
 
 export default function uiPolishExtension(pi: ExtensionAPI) {
   let prefs: UiPolishPrefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
-  let gitState: GitHeaderState = { branch: null, dirty: false };
+  let gitState: GitHeaderState = { ...EMPTY_GIT_STATE };
+  let sessionReason: string | undefined;
+  let lastWorkspaceCwd: string | undefined;
+  let headerContext: HeaderContextSnapshot = {
+    session: { turns: 0, resumed: false, forked: false },
+    workspace: { instructionFiles: [], hasProjectConfig: false },
+    projectTrusted: undefined,
+    skillCount: 0,
+    promptCount: 0,
+    dynamicTools: [],
+    mcpCount: 0,
+    commands: ["/thinkbox", "/zen"],
+    shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+  };
   let thinkingState: ThinkingState = { text: "", streaming: false };
   const thinkingScroll: ThinkingScrollState = {
     offset: 0,
@@ -190,18 +213,99 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
   };
 
-  const quickCommands = (): string[] => {
-    const out: string[] = [];
+  const refreshHeaderContext = (ctx: ExtensionContext, opts: { reason?: string; rescanWorkspace?: boolean } = {}) => {
+    if (opts.reason !== undefined) sessionReason = opts.reason;
+
+    let session: HeaderSessionInfo = { turns: 0, resumed: false, forked: false };
     try {
-      const names = new Set((pi.getCommands?.() ?? []).map((c) => c.name));
+      const branch = (ctx.sessionManager.getBranch?.() ?? []) as ReadonlyArray<{
+        type: string;
+        message?: { role?: string; content?: unknown };
+      }>;
+      const header = ctx.sessionManager.getHeader?.();
+      session = extractHeaderSessionInfo(branch, {
+        parentSession: header?.parentSession,
+        sessionName: ctx.sessionManager.getSessionName?.(),
+        reason: sessionReason,
+      });
+    } catch {
+      session = { turns: 0, resumed: false, forked: false };
+    }
+
+    let workspace = headerContext.workspace;
+    if (opts.rescanWorkspace || lastWorkspaceCwd !== ctx.cwd) {
+      lastWorkspaceCwd = ctx.cwd;
+      try {
+        workspace = detectWorkspaceContext(ctx.cwd);
+      } catch {
+        workspace = { instructionFiles: [], hasProjectConfig: false };
+      }
+    }
+
+    let projectTrusted: boolean | undefined;
+    try {
+      projectTrusted = typeof ctx.isProjectTrusted === "function" ? ctx.isProjectTrusted() : undefined;
+    } catch {
+      projectTrusted = undefined;
+    }
+
+    let skillCount = 0;
+    let promptCount = 0;
+    const commands: string[] = [];
+    try {
+      const allCommands = pi.getCommands?.() ?? [];
+      const names = new Set<string>();
+      for (const cmd of allCommands) {
+        names.add(cmd.name);
+        if (cmd.source === "skill") skillCount += 1;
+        else if (cmd.source === "prompt") promptCount += 1;
+      }
       for (const candidate of ["pstash", "bloat", "thinkbox", "zen"]) {
-        if (names.has(candidate)) out.push(`/${candidate}`);
+        if (names.has(candidate)) commands.push(`/${candidate}`);
       }
     } catch {
       // ignore if getCommands unavailable
     }
-    if (out.length === 0) out.push("/thinkbox", "/zen");
-    return out;
+    if (commands.length === 0) commands.push("/thinkbox", "/zen");
+
+    const dynamicSet = new Set<string>();
+    try {
+      for (const toolName of pi.getActiveTools?.() ?? []) {
+        if (typeof toolName === "string" && toolName.endsWith("_enable") && toolName.length > 7) {
+          dynamicSet.add(toolName.slice(0, -7));
+        }
+      }
+    } catch {
+      // ignore if getActiveTools unavailable
+    }
+
+    const mcpNames = new Set<string>();
+    try {
+      for (const server of pi.getMcpServers?.() ?? []) {
+        if (server?.name) mcpNames.add(server.name);
+      }
+      for (const tool of pi.getAllTools?.() ?? []) {
+        const name = tool?.name;
+        if (typeof name === "string" && name.startsWith("mcp__")) {
+          const second = name.indexOf("__", 5);
+          if (second > 5) mcpNames.add(name.slice(5, second));
+        }
+      }
+    } catch {
+      // ignore if MCP inspection unavailable
+    }
+
+    headerContext = {
+      session,
+      workspace,
+      projectTrusted,
+      skillCount,
+      promptCount,
+      dynamicTools: [...dynamicSet],
+      mcpCount: mcpNames.size,
+      commands,
+      shortcutHint: `${getThinkboxShortcutConfig().toggleHint} thinkbox`,
+    };
   };
 
   const installHeader = (ctx: ExtensionContext) => {
@@ -214,7 +318,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     ctx.ui.setHeader((tui, theme) => {
       activeTui = tui;
       requestHeaderRedraw = () => tui.requestRender();
-      return buildHeaderComponent(() => lastCtx ?? ctx, theme, () => prefs, () => gitState, quickCommands);
+      return buildHeaderComponent(() => lastCtx ?? ctx, theme, () => prefs, () => gitState, () => headerContext);
     });
   };
 
@@ -284,7 +388,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   );
 
   // 3. Clean Startup / Session Header + sync initial Zen & Thinking Box state
-  pi.on("session_start", (_event, ctx) => {
+  pi.on("session_start", (event, ctx) => {
     stopThinkingTimer();
     resetThinkingStreamTracking();
     activeUiPrompts = 0;
@@ -333,6 +437,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
         });
       }
     }
+    refreshHeaderContext(ctx, { reason: event.reason, rescanWorkspace: true });
     installHeader(ctx);
     applyZenState(ctx, false);
     hydrateThinkingFromBranch(ctx);
@@ -355,7 +460,15 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   pi.on("session_tree", (_event, ctx) => {
     lastCtx = ctx;
+    refreshHeaderContext(ctx);
     hydrateThinkingFromBranch(ctx);
+    requestHeaderRedraw?.();
+  });
+
+  pi.on("session_info_changed", (_event, ctx) => {
+    lastCtx = ctx;
+    refreshHeaderContext(ctx);
+    requestHeaderRedraw?.();
   });
 
   pi.on("model_select", (_event, ctx) => {
@@ -476,7 +589,13 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       syncThinkingWidget(ctx);
     }
     void readGitState(ctx.cwd).then((nextGit) => {
-      if (nextGit.branch !== gitState.branch || nextGit.dirty !== gitState.dirty) {
+      if (
+        nextGit.branch !== gitState.branch ||
+        nextGit.dirty !== gitState.dirty ||
+        nextGit.changedCount !== gitState.changedCount ||
+        nextGit.ahead !== gitState.ahead ||
+        nextGit.behind !== gitState.behind
+      ) {
         gitState = nextGit;
         requestHeaderRedraw?.();
       }
@@ -502,6 +621,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     description: "Toggle the model thinking box",
     handler: toggleShortcutHandler,
   });
+  pi.registerShortcut("alt+shift+t", {
+    description: "Toggle the model thinking box (Alt+Shift)",
+    handler: toggleShortcutHandler,
+  });
   pi.registerShortcut("alt+t", {
     description: "Toggle the model thinking box (Alt)",
     handler: toggleShortcutHandler,
@@ -511,6 +634,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     description: "Scroll thinking box up",
     handler: scrollUpShortcutHandler,
   });
+  pi.registerShortcut("alt+shift+k", {
+    description: "Scroll thinking box up (Alt+Shift)",
+    handler: scrollUpShortcutHandler,
+  });
   pi.registerShortcut("alt+k", {
     description: "Scroll thinking box up (Alt)",
     handler: scrollUpShortcutHandler,
@@ -518,6 +645,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   pi.registerShortcut("ctrl+shift+j", {
     description: "Scroll thinking box down",
+    handler: scrollDownShortcutHandler,
+  });
+  pi.registerShortcut("alt+shift+j", {
+    description: "Scroll thinking box down (Alt+Shift)",
     handler: scrollDownShortcutHandler,
   });
   pi.registerShortcut("alt+j", {

@@ -6,9 +6,12 @@ import test from "node:test";
 import {
   DEFAULT_UI_POLISH_PREFS,
   describeToolHeader,
+  detectWorkspaceContext,
+  extractHeaderSessionInfo,
   extractLatestThinkingFromBranch,
   extractThinkingFromContent,
   formatDuration,
+  formatGitHeaderBadge,
   formatHeaderMetadata,
   formatThinkingTokens,
   formatZenFooterParts,
@@ -16,6 +19,8 @@ import {
   loadUiPolishPrefs,
   matchThinkingBoxFallbackInput,
   parseDiffStats,
+  parseGitAheadBehind,
+  parseGitChangedCount,
   parseThinkingCommandArgs,
   parseToggleMode,
   saveUiPolishPrefs,
@@ -173,20 +178,93 @@ test("transformAssistantMarkdown enhances alerts and task checklists while prese
 });
 
 test("header metadata and Zen footer parts format cleanly", () => {
-  const meta = formatHeaderMetadata({
+  const newMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    branch: "main",
+    dirty: false,
+    changedCount: 0,
+    ahead: 0,
+    behind: 0,
+    hasModel: false,
+    zen: false,
+    commands: ["/pstash", "/bloat", "/zen"],
+    shortcutHint: "Alt+Shift+T thinkbox",
+    projectTrusted: false,
+  });
+  assert.equal(newMeta.titleLeft, "pi v1.10.0 · new session");
+  assert.equal(newMeta.sessionTitle, "new session");
+  assert.equal(newMeta.titleRight, "main · clean");
+  assert.equal(newMeta.titleRightTone, "success");
+  assert.equal(newMeta.setupWarning, "No model configured — run /login or /model");
+  assert.deepEqual(newMeta.contextBadges, [{ text: "untrusted", tone: "warning" }]);
+  assert.equal(newMeta.lastPromptSegment, "");
+  assert.equal(newMeta.commandsSegment, "/pstash  /bloat  /zen");
+  assert.equal(newMeta.shortcutHint, "Alt+Shift+T thinkbox");
+
+  const resumedMeta = formatHeaderMetadata({
     version: "1.10.0",
     projectName: "agent-kit",
     branch: "main",
     dirty: true,
-    model: "gemini-4-neon",
-    thinking: "high",
+    changedCount: 3,
+    ahead: 2,
+    behind: 1,
+    hasModel: true,
     zen: false,
     commands: ["/pstash", "/bloat", "/zen"],
+    session: {
+      turns: 4,
+      resumed: true,
+      forked: false,
+      lastPrompt: "fix the header layout",
+    },
+    instructionFiles: ["AGENTS.md"],
+    hasProjectConfig: true,
+    projectTrusted: true,
+    skillCount: 2,
+    promptCount: 1,
+    dynamicTools: ["web", "subagents"],
+    mcpCount: 3,
   });
-  assert.equal(meta.titleLeft, "pi v1.10.0 · agent-kit");
-  assert.equal(meta.titleRight, "main *");
-  assert.equal(meta.modelSegment, "gemini-4-neon · high");
-  assert.equal(meta.commandsSegment, "/pstash  /bloat  /zen");
+  assert.equal(resumedMeta.titleLeft, "pi v1.10.0 · resumed · 4 turns");
+  assert.equal(resumedMeta.titleRight, "main · ↑2 · ↓1 · 3 changed");
+  assert.equal(resumedMeta.titleRightTone, "warning");
+  assert.equal(resumedMeta.setupWarning, "");
+  assert.deepEqual(resumedMeta.contextBadges, [
+    { text: "AGENTS.md", tone: "text" },
+    { text: ".pi trusted", tone: "success" },
+    { text: "2 skills", tone: "muted" },
+    { text: "1 prompt", tone: "muted" },
+    { text: "dynamic: web+subagents", tone: "muted" },
+    { text: "3 MCP", tone: "muted" },
+  ]);
+  assert.equal(resumedMeta.lastPromptSegment, '"fix the header layout"');
+
+  // Forked sessions with turns prefer "forked" over "resumed".
+  const forkedMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    zen: false,
+    commands: ["/zen"],
+    session: { turns: 2, resumed: true, forked: true },
+  });
+  assert.equal(forkedMeta.sessionTitle, "forked · 2 turns");
+  assert.equal(forkedMeta.zenSessionSuffix, "forked");
+  assert.deepEqual(forkedMeta.contextBadges, [{ text: "no project instructions", tone: "muted" }]);
+
+  const zenMeta = formatHeaderMetadata({
+    version: "1.10.0",
+    projectName: "agent-kit",
+    branch: "feat/ui",
+    dirty: true,
+    zen: true,
+    commands: [],
+    session: { turns: 6, resumed: true, forked: false },
+  });
+  assert.equal(zenMeta.titleLeft, "pi · agent-kit");
+  assert.equal(zenMeta.titleRight, "feat/ui · * · zen");
+  assert.equal(zenMeta.zenSessionSuffix, "resumed (6t)");
 
   const zenParts = formatZenFooterParts({
     model: "gemini-4-neon",
@@ -198,6 +276,69 @@ test("header metadata and Zen footer parts format cleanly", () => {
   });
   assert.equal(zenParts.left, "zen · gemini-4-neon (medium)");
   assert.equal(zenParts.right, "42% ctx · main*");
+});
+
+test("startup header helpers extract session info, git deltas, and workspace context", (t) => {
+  // Session info: skill-wrapped prompt, ANSI stripping, turn counting, fork detection.
+  const session = extractHeaderSessionInfo(
+    [
+      { type: "message", message: { role: "user", content: "first prompt" } },
+      { type: "message", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } },
+      {
+        type: "message",
+        message: {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: '<skill name="review">\ninstructions\n</skill>\n\x1b[32mcheck\x1b[0m\nthis PR',
+            },
+          ],
+        },
+      },
+    ],
+    { parentSession: "/tmp/parent.jsonl", sessionName: "  UI\nPolish  " },
+  );
+  assert.deepEqual(session, {
+    turns: 2,
+    resumed: true,
+    forked: true,
+    sessionName: "UI Polish",
+    lastPrompt: "/skill:review check this PR",
+  });
+
+  // Git delta parsers and badge formatting.
+  assert.equal(parseGitChangedCount(""), 0);
+  assert.equal(parseGitChangedCount(" M a.ts\n?? b.ts\r\nA  c.ts\n"), 3);
+  assert.deepEqual(parseGitAheadBehind("2\t5\n"), { behind: 2, ahead: 5 });
+  assert.deepEqual(parseGitAheadBehind(""), { behind: 0, ahead: 0 });
+  assert.deepEqual(formatGitHeaderBadge({ branch: null, dirty: true }), { text: "", tone: "muted" });
+  assert.deepEqual(formatGitHeaderBadge({ branch: "main", ahead: 1, changedCount: 0 }), {
+    text: "main · ↑1",
+    tone: "success",
+  });
+  assert.deepEqual(formatGitHeaderBadge({ branch: "main", behind: 2, changedCount: 0 }), {
+    text: "main · ↓2",
+    tone: "warning",
+  });
+
+  // Workspace context stops at .git boundary and detects .pi config.
+  const outer = makeTempDir(t);
+  writeFileSync(join(outer, "AGENTS.md"), "# outer\n");
+  const repo = join(outer, "repo");
+  const nested = join(repo, "packages", "app");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(join(nested, ".pi"), { recursive: true });
+  writeFileSync(join(repo, "AGENTS.md"), "# repo\n");
+  writeFileSync(join(nested, ".pi", "AGENTS.md"), "# local pi\n");
+  writeFileSync(join(nested, "CLAUDE.md"), "# claude\n");
+  writeFileSync(join(nested, ".pi", "settings.json"), "{}\n");
+
+  const workspace = detectWorkspaceContext(nested);
+  assert.deepEqual(workspace, {
+    instructionFiles: [".pi/AGENTS.md", "CLAUDE.md", "../../AGENTS.md"],
+    hasProjectConfig: true,
+  });
 });
 
 test("thinking-box helpers parse args, extract branch thinking, and format tokens", () => {
@@ -285,6 +426,11 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
     (data === "\x1bt" && keyId === "alt+t") ||
     (data === "\x1bk" && keyId === "alt+k") ||
     (data === "\x1bj" && keyId === "alt+j");
+  const shiftAwareMatcher = (data, keyId) =>
+    legacyMatcher(data, keyId) ||
+    (data === "\x1bT" && keyId === "alt+shift+t") ||
+    (data === "\x1bK" && keyId === "alt+shift+k") ||
+    (data === "\x1bJ" && keyId === "alt+shift+j");
 
   // Windows Terminal 1.25+ over WSL2/ConPTY: Kitty protocol is active so matchesKey
   // rejects legacy ESC-prefixed Alt+T/K/J sequences; fallback catches them.
@@ -292,15 +438,25 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollUp");
   assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: kittyActiveMatcher }), "scrollDown");
 
+  // Legacy ESC-prefixed Alt+Shift+T/K/J (\x1bT/\x1bK/\x1bJ) is not matched by pi-tui even in legacy mode.
+  assert.equal(matchThinkingBoxFallbackInput("\x1bT", { platform: "linux", matchesKey: legacyMatcher }), "toggle");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bK", { platform: "linux", matchesKey: legacyMatcher }), "scrollUp");
+  assert.equal(matchThinkingBoxFallbackInput("\x1bJ", { platform: "linux", matchesKey: legacyMatcher }), "scrollDown");
+
   // When matchesKey already handles legacy ESC-prefixed sequences, yield to pi.registerShortcut
   // so shortcuts never double-fire.
   assert.equal(matchThinkingBoxFallbackInput("\x1bt", { platform: "linux", matchesKey: legacyMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1bk", { platform: "linux", matchesKey: legacyMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1bj", { platform: "linux", matchesKey: legacyMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bT", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bK", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1bJ", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
 
   // Kitty CSI-u sequences and unrelated input are left to Pi's normal shortcut pipeline.
   assert.equal(matchThinkingBoxFallbackInput("\x1b[116;3u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[116;4u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("t", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
+  assert.equal(matchThinkingBoxFallbackInput("T", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1b", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
 
   // macOS without Option-as-Meta still matches †/˚/∆ on darwin only.
@@ -310,7 +466,7 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("†", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
 });
 
-test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ctrl+Shift+T elsewhere", () => {
+test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Alt+Shift+T / Ctrl+Shift+T elsewhere", () => {
   assert.deepEqual(getThinkboxShortcutConfig("darwin"), {
     togglePrimaryKey: "super+shift+t",
     toggleHint: "⌘⇧T",
@@ -321,8 +477,8 @@ test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Ct
   for (const platform of ["linux", "win32"]) {
     assert.deepEqual(getThinkboxShortcutConfig(platform), {
       togglePrimaryKey: "ctrl+shift+t",
-      toggleHint: "Ctrl+Shift+T",
-      toggleCommandLabel: "Ctrl+Shift+T / Alt+T",
+      toggleHint: "Alt+Shift+T",
+      toggleCommandLabel: "Alt+Shift+T / Ctrl+Shift+T",
       scrollHint: "Alt+J/K",
     });
   }
@@ -490,10 +646,15 @@ test("ui-polish settles thinking on agent_settled (not agent_end) and reads live
   assert.equal(harness.eventHandlers.has("agent_settled"), true, "should listen to agent_settled");
 
   const session = createMockContext({
-    model: { provider: "anthropic", id: "initial-model" },
+    model: null,
     thinkingLevel: "low",
   });
   await harness.emit("session_start", {}, session.ctx);
+  assert.match(
+    session.headerComponent.render(110).join("\n"),
+    /No model configured/,
+    "header warns when no model is configured",
+  );
   await harness.emit(
     "message_update",
     {
@@ -520,9 +681,9 @@ test("ui-polish settles thinking on agent_settled (not agent_end) and reads live
   await harness.emit("model_select", {}, updatedCtx);
   await harness.emit("thinking_level_select", {}, updatedCtx);
 
-  const headerText = session.headerComponent.render(96).join("\n");
-  assert.match(headerText, /updated-model/, "header reflects latest ctx.model");
-  assert.match(headerText, /xhigh/, "header reflects latest ctx.thinkingLevel");
+  const headerLines = session.headerComponent.render(110);
+  assert.equal(headerLines[1].length, 110, "header box matches full footer width");
+  assert.doesNotMatch(headerLines.join("\n"), /No model configured/, "header reads live ctx.model after model_select");
 
   const widget = session.widgets.get("ui-polish:thinking");
   assert.match(widget.render(80).join("\n"), /xhigh/, "thinking box reflects latest ctx.thinkingLevel");
@@ -538,6 +699,3 @@ test("ui-polish settles thinking on agent_settled (not agent_end) and reads live
   await harness.emit("session_shutdown", {}, session.ctx);
   assert.equal(session.terminalInputHandlerCount, 0, "terminal input handler cleaned up on shutdown");
 });
-
-
-
