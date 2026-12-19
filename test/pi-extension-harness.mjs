@@ -137,10 +137,10 @@ export function getBuiltinModels(provider) {
           format: "module",
           shortCircuit: true,
           source: `
-export function openAICompletionsApi() {
+export function anthropicMessagesApi() {
   return {
-    stream() { throw new Error("openAICompletionsApi.stream stub"); },
-    streamSimple() { throw new Error("openAICompletionsApi.streamSimple stub"); },
+    stream() { throw new Error("anthropicMessagesApi.stream stub"); },
+    streamSimple() { throw new Error("anthropicMessagesApi.streamSimple stub"); },
   };
 }
 export function createProvider(input) {

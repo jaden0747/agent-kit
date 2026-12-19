@@ -6,6 +6,12 @@ export const DEVMATE_PROVIDER_ID = "devmate";
 export const DEVMATE_PROVIDER_NAME = "DevMate";
 
 const MODELS_FETCH_TIMEOUT_MS = 10_000;
+
+export const DEVMATE_BASE_URL = "https://devmate.bosch.com/api/anthropic";
+
+function bareModelId(id: string): string {
+  return id.replace(/^anthropic\./i, "").replace(/\[1m\]$/i, "");
+}
 const FALLBACK_CONTEXT_WINDOW = 128_000;
 const FALLBACK_MAX_TOKENS = 16_384;
 
@@ -42,7 +48,7 @@ const NON_CHAT_MODES = new Set([
 const NON_CHAT_ID_PATTERN =
   /(?:^|\/)(?:(?:text-)?embedding|bge-|rerank|omni-moderation|text-moderation|whisper(?:[-_]|$)|tts[-_]|dall-e|gpt-image|imagen[-_]|veo[-_]|sora(?:[-_]|$))/i;
 
-export type DevmateCost = Model<"openai-completions">["cost"];
+export type DevmateCost = Model<"anthropic-messages">["cost"];
 
 export interface DevmateModelConfig {
   id: string;
@@ -64,10 +70,9 @@ export interface CatalogModelTemplate {
 }
 
 export interface FetchDevmateModelsOptions {
-  baseUrl: string;
   apiKey: string;
   signal?: AbortSignal;
-  byomModel?: Model<"openai-completions">;
+  byomModel?: Model<"anthropic-messages">;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -276,11 +281,11 @@ export function buildByomModel(
   byomId: string,
   byomName: string | undefined,
   baseUrl: string,
-): Model<"openai-completions"> {
+): Model<"anthropic-messages"> {
   return {
     id: byomId,
     name: byomName || "Custom BYOM",
-    api: "openai-completions",
+    api: "anthropic-messages",
     provider: DEVMATE_PROVIDER_ID,
     baseUrl,
     reasoning: true,
@@ -415,6 +420,7 @@ function extractGatewayReasoning(entry: Record<string, unknown>): boolean | unde
     entry.reasoning,
     entry.supports_reasoning,
     capabilities?.reasoning,
+    capabilities?.thinking,
     modelInfo?.supports_reasoning,
   ];
   for (const candidate of candidates) {
@@ -466,14 +472,40 @@ export function isLikelyChatModelEntry(entry: Record<string, unknown>): boolean 
   return true;
 }
 
+function messagesCost(pricing: unknown, fallback?: DevmateCost): DevmateCost | undefined {
+  if (!isPlainObject(pricing)) return;
+  const input = parseNonNegativeNumber(pricing.input_cost_per_mtok);
+  const output = parseNonNegativeNumber(pricing.output_cost_per_mtok);
+  if (input === undefined || output === undefined) return;
+  const discount = parseNonNegativeNumber(pricing.cache_discount_percent);
+  const cacheRead = parseNonNegativeNumber(pricing.cache_read_cost_per_mtok) ??
+    (discount !== undefined && discount <= 100 ? input * (100 - discount) / 100 : fallback?.cacheRead ?? 0);
+  const cacheWrite = parseNonNegativeNumber(pricing.cache_write_cost_per_mtok) ?? fallback?.cacheWrite ?? 0;
+  const cost: DevmateCost = { input, output, cacheRead, cacheWrite };
+  const tier = pricing.long_context;
+  if (isPlainObject(tier)) {
+    const inputTokensAbove = parsePositiveInt(tier.above_prompt_tokens);
+    const im = parseNonNegativeNumber(tier.input_multiplier);
+    const om = parseNonNegativeNumber(tier.output_multiplier);
+    if (inputTokensAbove && im && om) {
+      cost.tiers = [{
+        inputTokensAbove, input: input * im, output: output * om,
+        cacheRead: cacheRead * im, cacheWrite: cacheWrite * im,
+      }];
+    }
+  }
+  return cost;
+}
+
 export function resolveDevmateModel(
   entry: Record<string, unknown>,
   baseUrl: string,
   catalogIndex: ReadonlyMap<string, CatalogModelTemplate> = getBuiltinCatalogIndex(),
-): Model<"openai-completions"> {
+): Model<"anthropic-messages"> {
   const id = String(entry.id).trim();
-  const catalog = lookupBuiltinCatalogModel(id, catalogIndex);
-  const baseline = DEFAULT_MODEL_BY_ID.get(id.toLowerCase());
+  const bare = bareModelId(id);
+  const catalog = lookupBuiltinCatalogModel(bare, catalogIndex);
+  const baseline = DEFAULT_MODEL_BY_ID.get(bare.toLowerCase());
 
   const rawName =
     typeof entry.name === "string" && entry.name.trim()
@@ -486,12 +518,12 @@ export function resolveDevmateModel(
   const gatewayCost = extractGatewayCost(entry);
   const isExplicitFreeModel = id.toLowerCase().endsWith(":free");
   const fallbackCost = catalog?.cost ?? baseline?.cost;
-  const cost =
+  const cost = messagesCost(entry.pricing, fallbackCost) ?? (
     gatewayCost && (!isZeroCost(gatewayCost) || isExplicitFreeModel || !fallbackCost)
       ? gatewayCost
       : fallbackCost
         ? cloneCost(fallbackCost)
-        : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+        : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
   const limits = extractGatewayLimits(entry);
   const contextWindow =
@@ -504,7 +536,7 @@ export function resolveDevmateModel(
   return {
     id,
     name,
-    api: "openai-completions",
+    api: "anthropic-messages",
     provider: DEVMATE_PROVIDER_ID,
     baseUrl,
     reasoning,
@@ -516,11 +548,11 @@ export function resolveDevmateModel(
 }
 
 function appendByomIfMissing(
-  models: Model<"openai-completions">[],
-  byomModel?: Model<"openai-completions">,
-): Model<"openai-completions">[] {
+  models: Model<"anthropic-messages">[],
+  byomModel?: Model<"anthropic-messages">,
+): Model<"anthropic-messages">[] {
   if (!byomModel) return models;
-  if (models.some((model) => model.id === byomModel.id)) return models;
+  if (models.some((model) => bareModelId(model.id) === bareModelId(byomModel.id))) return models;
   return [...models, byomModel];
 }
 
@@ -528,10 +560,16 @@ export function parseDevmateModelsResponse(
   payload: unknown,
   options: {
     baseUrl: string;
-    byomModel?: Model<"openai-completions">;
+    byomModel?: Model<"anthropic-messages">;
     catalogIndex?: ReadonlyMap<string, CatalogModelTemplate>;
   },
-): Model<"openai-completions">[] {
+): Model<"anthropic-messages">[] {
+  const resolved = chatEntries(payload).map(entry =>
+    resolveDevmateModel(entry, options.baseUrl, options.catalogIndex));
+  return resolved.length > 0 ? appendByomIfMissing(resolved, options.byomModel) : [];
+}
+
+function chatEntries(payload: unknown): Record<string, unknown>[] {
   const rawEntries = Array.isArray(payload)
     ? payload
     : isPlainObject(payload) && Array.isArray(payload.data)
@@ -544,52 +582,57 @@ export function parseDevmateModelsResponse(
     throw Error("Invalid DevMate /models response: expected an array or { data: [...] }.");
   }
 
-  const catalogIndex = options.catalogIndex ?? getBuiltinCatalogIndex();
   const seen = new Set<string>();
-  const resolved: Model<"openai-completions">[] = [];
+  const entries: Record<string, unknown>[] = [];
 
   for (const item of rawEntries) {
     if (!isPlainObject(item) || !isLikelyChatModelEntry(item)) continue;
     const id = String(item.id).trim();
     if (seen.has(id)) continue;
     seen.add(id);
-    resolved.push(resolveDevmateModel(item, options.baseUrl, catalogIndex));
+    entries.push({ ...item, id });
   }
 
-  return resolved.length > 0 ? appendByomIfMissing(resolved, options.byomModel) : [];
+  return entries;
 }
 
 export function restoreStoredDevmateModels(
   storedModels: readonly unknown[],
-  byomModel?: Model<"openai-completions">,
-): Model<"openai-completions">[] {
-  const restored: Model<"openai-completions">[] = [];
+  byomModel?: Model<"anthropic-messages">,
+): Model<"anthropic-messages">[] {
+  const restored: Model<"anthropic-messages">[] = [];
   for (const candidate of storedModels) {
     if (!isPlainObject(candidate)) continue;
     if (candidate.provider !== DEVMATE_PROVIDER_ID) continue;
     if (candidate.type !== undefined && candidate.type !== "chat") continue;
     if (typeof candidate.id !== "string" || !candidate.id.trim()) continue;
-    if (candidate.api !== "openai-completions") continue;
-    restored.push(candidate as unknown as Model<"openai-completions">);
+    if (candidate.api !== "anthropic-messages" && candidate.api !== "openai-completions") continue;
+    restored.push({
+      ...candidate, api: "anthropic-messages", baseUrl: DEVMATE_BASE_URL,
+    } as unknown as Model<"anthropic-messages">);
   }
   return restored.length > 0 ? appendByomIfMissing(restored, byomModel) : [];
 }
 
 export async function fetchDevmateModels(
   options: FetchDevmateModelsOptions,
-): Promise<Model<"openai-completions">[] | undefined> {
+): Promise<Model<"anthropic-messages">[] | undefined> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
   const timeoutSignal = AbortSignal.timeout(options.timeoutMs ?? MODELS_FETCH_TIMEOUT_MS);
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal;
 
-  const response = await fetchFn(`${options.baseUrl}/models`, {
-    method: "GET",
+  const baseUrl = DEVMATE_BASE_URL;
+  const url = `${baseUrl}/v1/models`;
+  const get = (endpoint: string) => fetchFn(endpoint, {
+    redirect: "error",
     headers: {
-      Authorization: `Bearer ${options.apiKey}`,
+      "x-api-key": options.apiKey,
+      "anthropic-version": "2023-06-01",
       Accept: "application/json",
     },
     signal,
   });
+  const response = await get(url);
 
   // Gateways that do not expose `/models` silently keep cached or baseline models.
   if (response.status === 404 || response.status === 501) {
@@ -599,10 +642,26 @@ export async function fetchDevmateModels(
     throw Error(`DevMate /models request failed (${response.status})`);
   }
 
-  const payload = await response.json();
-  const discovered = parseDevmateModelsResponse(payload, {
-    baseUrl: options.baseUrl,
-    byomModel: options.byomModel,
-  });
-  return discovered.length > 0 ? discovered : undefined;
+  const entries = chatEntries(await response.json());
+  if (!entries.length) return;
+  // Bound concurrent detail requests and keep list/catalog metadata on partial failure.
+  const pending = entries.values();
+  async function enrich() {
+    for (const model of pending) {
+      if (signal.aborted) return;
+      try {
+        const detail = await get(`${url}/${encodeURIComponent(String(model.id))}`);
+        if (!detail.ok) continue;
+        const entry = await detail.json();
+        if (!isPlainObject(entry) || entry.id !== model.id) continue;
+        Object.assign(model, entry);
+      } catch {
+        options.signal?.throwIfAborted();
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, entries.length) }, enrich));
+  options.signal?.throwIfAborted();
+  const discovered = entries.map(entry => resolveDevmateModel(entry, baseUrl));
+  return appendByomIfMissing(discovered, options.byomModel);
 }
