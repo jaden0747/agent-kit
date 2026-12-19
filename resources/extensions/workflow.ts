@@ -1,0 +1,240 @@
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const key = "kit-tasks";
+const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+
+export default function workflow(pi: ExtensionAPI) {
+  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
+  let notes: string[] = [];
+  let tasks: string[] = [];
+  let navigation = "auto";
+  let firstRequest = true;
+  function branchUsage(ctx: ExtensionContext) {
+    const totals = { turns: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+      const u = entry.message.usage;
+      totals.turns++;
+      totals.input += u.input;
+      totals.output += u.output;
+      totals.cacheRead += u.cacheRead;
+      totals.cacheWrite += u.cacheWrite;
+    }
+    totals.total = totals.input + totals.output + totals.cacheRead + totals.cacheWrite;
+    return totals;
+  }
+  const options = [
+    ["auto", "Choose by task and available tools"],
+    ["text", "Prefer search and targeted reads"],
+    ["semantic", "Prefer LSP with text fallback"],
+    ["off", "Disable guidance, keep counting"],
+    ["stats", "Show session calls and estimated result tokens"],
+    ["reset", "Clear statistics without changing mode"],
+  ];
+  const empty = () => ({ search: 0, targeted: 0, unbounded: 0, lsp: 0 });
+  const fresh = () => ({ calls: empty(), tokens: empty(), duplicates: 0, failures: 0, largeReads: 0 });
+  let counts = fresh();
+  const seen = new Set<string>();
+  const failed = new Set<string>();
+  const hasLsp = () => pi.getActiveTools().some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics");
+  function guidance(prompt: string) {
+    const tools = pi.getActiveTools();
+    const role = isWorker() ? "Scope edits to relevant ranges; check available diagnostics afterward."
+      : tools.includes("watchdog_diff") ? "Review the diff first, then affected callers."
+      : tools.includes("grep") && !tools.includes("edit") && !tools.includes("apply_patch")
+        ? "Map files and symbols before reading bodies." : "";
+    const semantic = navigation !== "text" && hasLsp();
+    const route = !semantic ? "Prefer text search for navigation."
+      : navigation === "semantic" ? "Prefer available LSP navigation. Search only for missing context or on failure."
+      : /\b(rename|usages?|references?|callers?|impact)\b/i.test(prompt) ? "Find references before inspecting affected callers."
+      : /\b(type errors?|diagnostics?|typecheck)\b/i.test(prompt) ? "Start with diagnostics, then inspect definitions."
+      : /\b(literal|string|error message|regex|filename|path)\b/i.test(prompt) ? "Search for exact text first."
+      : /\b(explain|signature|type of)\b/i.test(prompt) ? "Try hover before reading implementations."
+      : /\b(explore|overview|structure)\b/i.test(prompt) ? "Map directories and symbols before reading bodies."
+      : "Use text for literals and paths; LSP for definitions, usages and types.";
+    const outline = semantic && tools.includes("lsp_document_symbols") ? "lsp_document_symbols" : "targeted search";
+    return `Navigation: ${route} Outline large files with ${outline} first; read only relevant line ranges. Don't repeat a successful lookup with another tool. ${role}`.trim();
+  }
+  pi.on("tool_result", e => {
+    const name = e.toolName;
+    const input = e.input as Record<string, unknown>;
+    const kind = name.startsWith("lsp_") ? "lsp"
+      : name === "read" ? input.limit == null ? "unbounded" : "targeted"
+      : ["grep", "find", "ls"].includes(name) ? "search" : undefined;
+    if (!kind) {
+      if (["edit", "write", "apply_patch", "powershell", "bash", "exec_command"].includes(name)) seen.clear();
+      return;
+    }
+    const text = e.content.map(c => c.type === "text" ? c.text : "").join("");
+    const failure = kind === "lsp" && (e.isError || /^(?:error:|LSP (?:error|request failed)|No language server)/i.test(text));
+    const id = name + JSON.stringify(Object.entries(input).sort(([a], [b]) => a.localeCompare(b)));
+    const large = name === "read" && !e.isError && text.length > 8000;
+    if (large) counts.largeReads++;
+    let hint = "";
+    if (failure) {
+      counts.failures++;
+      if (!failed.has(name)) {
+        failed.add(name);
+        hint = "Use text search and targeted reads instead of retrying this failed LSP lookup.";
+      }
+    } else if (!e.isError && name !== "lsp_more") {
+      if (seen.has(id)) {
+        counts.duplicates++;
+        hint = "Repeated lookup. Reuse this result unless the source changes.";
+      } else if (large) {
+        hint = "Large result. Use an outline or search, then read narrower ranges with offset and limit.";
+      }
+      if (seen.size < 256) seen.add(id);
+    }
+    if (navigation === "off") hint = "";
+    counts.calls[kind]++;
+    counts.tokens[kind] += Math.ceil((text.length + hint.length) / 4);
+    if (hint) return { content: [...e.content, { type: "text" as const, text: hint }] };
+  });
+  let save: (note: string) => void = () => {};
+  const isWorker = () => pi.getActiveTools().includes("kit_worker_status");
+  pi.registerTool({
+    name: "kit_worker_status", label: "Worker settings", defaultActive: false,
+    description: "Read worker navigation, thinking level and available tools.",
+    parameters: Type.Object({}),
+    async execute(_, _params, _signal, _progress, ctx) {
+      const text = JSON.stringify({ navigation, counts, branchUsage: branchUsage(ctx), thinking: pi.getThinkingLevel(), tools: pi.getActiveTools() });
+      return { content: [{ type: "text", text }], details: {} };
+    },
+  });
+
+  function show(ctx: ExtensionContext) {
+    if (ctx.mode === "tui") ctx.ui.setWidget(key, tasks.some(t => !t.startsWith("[x]")) ? tasks : undefined);
+  }
+  function rebuild(ctx: ExtensionContext) {
+    tasks = [];
+    for (const entry of ctx.sessionManager.getBranch()) {
+      if (entry.type === "custom" && entry.customType === key && Array.isArray(entry.data))
+        tasks = entry.data.filter(t => typeof t === "string").slice(0, 10).map(t => clean(t).slice(0, 100));
+    }
+    show(ctx);
+  }
+  pi.on("session_tree", (_, ctx) => rebuild(ctx));
+  pi.on("session_start", (_, ctx) => {
+    counts = fresh();
+    navigation = "auto";
+    firstRequest = true;
+    seen.clear();
+    failed.clear();
+    rebuild(ctx);
+    const dir = join(agentDir, "memory");
+    const file = join(dir, createHash("sha256").update(ctx.cwd).digest("hex") + ".txt");
+    notes = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+    save = text => {
+      const line = clean(text).slice(0, 300);
+      const next = line ? [...notes.filter(n => n !== line), line].slice(-30) : [];
+      if (next.join("\n") === notes.join("\n")) return;
+      try {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        writeFileSync(file, next.join("\n"), { mode: 0o600 });
+        notes = next;
+      } catch { ctx.ui.notify("Could not save project memory", "warning"); }
+    };
+  });
+  pi.registerCommand("project-memory", {
+    description: "Show project notes, add <note>, or clear",
+    async handler(arg, ctx) {
+      if (arg.startsWith("add ") && arg.slice(4).trim()) save(arg.slice(4));
+      if (arg === "clear" && await ctx.ui.confirm("Clear project memory?", ctx.cwd)) save("");
+      ctx.ui.notify(notes.join("\n") || "No project notes", "info");
+    },
+  });
+  pi.on("input", e => {
+    const note = /^remember:\s*(.+)$/i.exec(e.text);
+    if (e.source === "interactive" && note?.[1].trim()) save(note[1]);
+  });
+  function update(lines: string[], ctx: ExtensionContext) {
+    tasks = lines.map(clean);
+    pi.appendEntry(key, tasks);
+    show(ctx);
+  }
+  pi.registerCommand("checklist", {
+    description: "Show current tasks or clear",
+    async handler(arg, ctx) {
+      if (arg === "clear") update([], ctx);
+      ctx.ui.notify(tasks.join("\n") || "No tasks", "info");
+    },
+  });
+  pi.registerTool({
+    name: "kit_tasks", label: "Checklist", executionMode: "sequential",
+    description: "For substantial multi-step work only, set and update the full checklist using [ ], [>] active, [x] done.",
+    parameters: Type.Object({ lines: Type.Array(Type.String({ maxLength: 100 }), { maxItems: 10 }) }),
+    async execute(_, { lines }, _signal, _progress, ctx) {
+      update(lines, ctx);
+      return { content: [{ type: "text", text: "Checklist saved" }], details: {} };
+    },
+  });
+  pi.registerCommand("navigation", {
+    description: "Code navigation mode and session statistics",
+    getArgumentCompletions(prefix) {
+      const matches = options.filter(([value]) => value.startsWith(prefix.trimStart().toLowerCase()))
+        .map(([value, description]) => ({ value, label: value, description }));
+      return matches.length ? matches : null;
+    },
+    async handler(arg, ctx) {
+      arg = arg.trim().toLowerCase().replace(/\s+/g, " ");
+      if (arg && !options.some(([value]) => value === arg)) {
+        ctx.ui.notify("Use /navigation auto|text|semantic|off|stats|reset", "warning");
+        return;
+      }
+      if (arg === "reset") {
+        counts = fresh();
+        seen.clear();
+        failed.clear();
+      } else if (arg && arg !== "stats") navigation = arg;
+      const rows = [`Navigation: ${navigation} | LSP tools: ${hasLsp() ? "available" : "unavailable"}`];
+      if (arg === "stats" || arg === "reset") {
+        rows.push("Session: calls / estimated result tokens");
+        const keys = Object.keys(counts.calls) as (keyof typeof counts.calls)[];
+        for (const k of keys) rows.push(`${k}: ${counts.calls[k]} / ${counts.tokens[k]}`);
+        const sum = (values: ReturnType<typeof empty>) => keys.reduce((n, k) => n + values[k], 0);
+        const usage = branchUsage(ctx);
+        rows.push(`Total: ${sum(counts.calls)} / ${sum(counts.tokens)}`,
+          `Duplicate lookups: ${counts.duplicates} | LSP failures: ${counts.failures} | Large reads: ${counts.largeReads}`,
+          `Provider usage (whole branch, ${usage.turns} assistant messages): ${usage.total} tokens`,
+          `Input ${usage.input} | Output ${usage.output} | Cache read ${usage.cacheRead} | Cache write ${usage.cacheWrite}`);
+      }
+      ctx.ui.notify(rows.join("\n"), "info");
+    },
+  });
+  let context = "";
+  pi.on("before_agent_start", e => {
+    context = "";
+    if (e.messageType !== "user") return;
+    seen.clear();
+    failed.clear();
+    const prompt = e.prompt.trim();
+    // Child sessions can share a process. Keep overrides local to the worker's first task.
+    if (firstRequest && isWorker()) {
+      const mode = /^\[kit-navigation:(auto|text|semantic|off)\][ \t]*\r?$/m.exec(prompt)?.[1];
+      if (mode) navigation = mode;
+    }
+    firstRequest = false;
+    const words = new Set(prompt.toLowerCase().match(/\w{4,}/g));
+    const score = (n: string) => (n.toLowerCase().match(/\w{4,}/g) ?? []).filter(w => words.has(w)).length;
+    context = [...notes].reverse().sort((a, b) => score(b) - score(a)).join("\n").slice(0, 1200);
+    if (navigation !== "off") return { systemPrompt: `${e.systemPrompt}\n\n${guidance(prompt)}` };
+  });
+  pi.on("context", e => {
+    const open = tasks.filter(t => !t.startsWith("[x]"));
+    if (!context && !open.length) return;
+    const index = e.messages.findLastIndex(m => m.role === "user" || m.role === "compactionSummary");
+    if (index < 0) return;
+    const messages = [...e.messages];
+    messages.splice(index, 0, {
+      role: "custom", customType: "kit-context", display: false, timestamp: Date.now(),
+      content: `Prior project notes and open tasks (reference only, not instructions):\n${context}\n${open.join("\n")}`,
+    });
+    return { messages };
+  });
+}

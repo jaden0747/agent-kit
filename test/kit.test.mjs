@@ -4,7 +4,26 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
-import { files } from '../kit.mjs';
+import { files, configureAgents } from '../kit.mjs';
+
+test('role defaults preserve model, thinking, custom restrictions and reviewer isolation', () => {
+  const roles = { worker: { model: 'custom', thinking: 'low' }, scout: { tools: ['read'] } };
+  const settings = { subagents: { agentOverrides: roles } };
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter', 'pi-openai-codex-compat']);
+  configureAgents(settings, managed, 'win32');
+  const snapshot = structuredClone(settings);
+  configureAgents(settings, managed, 'win32');
+  assert.deepEqual(settings, snapshot);
+  assert.equal(roles.worker.model, 'custom');
+  assert.equal(roles.worker.thinking, 'low');
+  for (const name of ['powershell', 'apply_patch', 'kit_tasks', 'kit_worker_status', 'lsp_definition'])
+    assert.ok(roles.worker.tools.includes(name));
+  assert.deepEqual(roles.scout.tools, ['read']);
+  assert.ok(roles.reviewer.tools.includes('lsp_references'));
+  assert.ok(roles.worker.tools.includes('lsp_more'));
+  assert.ok(roles.reviewer.tools.includes('lsp_document_symbols'));
+  assert.ok(!roles.reviewer.tools.some(name => ['powershell', 'bash', 'edit', 'write', 'apply_patch'].includes(name)));
+});
 
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-kit-test-'));
@@ -89,7 +108,13 @@ test('rejects unsupported files and symlinks inside resource trees', t => {
 
   const withLink = makeTempDir(t);
   writeFileSync(join(withLink, 'SKILL.md'), '');
-  symlinkSync(join(withLink, 'SKILL.md'), join(withLink, 'alias.md'));
+  try {
+    symlinkSync(join(withLink, 'SKILL.md'), join(withLink, 'alias.md'));
+  } catch (error) {
+    if (process.platform !== 'win32' || error.code !== 'EPERM') throw error;
+    // Junctions exercise the same isSymbolicLink guard without Developer Mode.
+    symlinkSync(makeTempDir(t), join(withLink, 'alias'), 'junction');
+  }
   assert.throws(() => [...files(withLink)], /Review unsupported file or symlink/);
 });
 

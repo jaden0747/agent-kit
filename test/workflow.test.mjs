@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const stub = registerHooks({
+  resolve(name, ctx, next) {
+    if (name === "typebox") return { shortCircuit: true,
+      url: "data:text/javascript,export const Type=new Proxy({},{get:()=>()=>({})})" };
+    return next(name, ctx);
+  },
+});
+const { default: workflow } = await import("../resources/extensions/workflow.ts");
+stub.deregister();
+
+function setup(t) {
+  const dir = mkdtempSync(join(tmpdir(), "workflow-"));
+  const old = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  t.after(() => {
+    if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = old;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const branch = [], hooks = {}, tools = {}, commands = {};
+  let level = "high";
+  const ctx = { cwd: join(import.meta.dirname, ".."), hasUI: true,
+    ui: { confirm: async () => true, notify() {} }, sessionManager: { getBranch: () => branch } };
+  const pi = {
+    on: (n, f) => hooks[n] = f, registerCommand: (n, c) => commands[n] = c, registerTool: tool => tools[tool.name] = tool,
+    getActiveTools: () => [],
+    appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
+    getThinkingLevel: () => level, setThinkingLevel: v => level = v,
+  };
+  workflow(pi);
+  hooks.session_start({}, ctx);
+  return { hooks, tools, ctx, pi, branch, commands };
+}
+
+test("navigation completes modes and routes by intent and available tools", async t => {
+  const { hooks, ctx, pi, commands: { navigation } } = setup(t);
+  assert.equal(navigation.getArgumentCompletions("").length, 6);
+  assert.deepEqual(navigation.getArgumentCompletions("se").map(x => x.value), ["semantic"]);
+  assert.equal(navigation.getArgumentCompletions("bad"), null);
+  const start = () => hooks.before_agent_start({ messageType: "user", prompt: "Locate foo", systemPrompt: "base" });
+  assert.match(start().systemPrompt, /Prefer text/);
+  pi.getActiveTools = () => ["watchdog_diff", "lsp_definition"];
+  assert.match(start().systemPrompt, /LSP.*Review the diff/);
+  assert.match(hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" }).systemPrompt, /Find references/);
+  await navigation.handler("semantic", ctx);
+  assert.match(start().systemPrompt, /Prefer available LSP/);
+  await navigation.handler("text", ctx);
+  assert.match(start().systemPrompt, /Prefer text/);
+  await navigation.handler("off", ctx);
+  assert.equal(start(), undefined);
+});
+
+test("navigation counts results across requests, warns and resets", async t => {
+  const { hooks, ctx, commands: { navigation } } = setup(t);
+  let message;
+  ctx.ui.notify = text => message = text;
+  const result = (toolName, input = {}, text = "abcd", isError = false) =>
+    hooks.tool_result({ toolName, input, content: [{ type: "text", text }], isError });
+  assert.equal(result("read", { limit: 2 }), undefined);
+  assert.match(result("read", { limit: 2 }).content[1].text, /Repeated/);
+  assert.match(result("read", {}, "a".repeat(8001)).content[1].text, /offset/);
+  assert.match(result("read", { limit: 200 }, "a".repeat(8001)).content[1].text, /narrower/);
+  assert.match(result("lsp_hover", {}, "failed", true).content[1].text, /text search/);
+  hooks.before_agent_start({ messageType: "user", prompt: "test" });
+  assert.equal(result("read", { limit: 2 }), undefined);
+  await navigation.handler("stats", ctx);
+  assert.match(message, /Total: 6 .*Duplicate lookups: 1 .*LSP failures: 1 .*Large reads: 2/s);
+  await navigation.handler("off", ctx);
+  assert.equal(result("lsp_hover", {}, "failed", true), undefined);
+  await navigation.handler("reset", ctx);
+  assert.match(message, /Navigation: off.*Total: 0 \/ 0/s);
+});
+
+test("worker navigation leaves thinking alone and registers no gate", async t => {
+  const { hooks, tools, ctx, pi, commands } = setup(t);
+  assert.equal(commands.gate, undefined);
+  assert.equal(hooks.agent_before_settle, undefined);
+  const status = async () => JSON.parse((await tools.kit_worker_status.execute("", {}, null, null, ctx)).content[0].text);
+  pi.getActiveTools = () => ["kit_worker_status"];
+  assert.equal((await status()).gate, undefined);
+  pi.setThinkingLevel("low");
+  hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" });
+  assert.equal((await status()).thinking, "low");
+  await commands.navigation.handler("off", ctx);
+  assert.equal((await status()).navigation, "off");
+});
+
+test("worker startup selects each mode before guidance and reports branch usage", async t => {
+  const { hooks, ctx, tools, pi, branch } = setup(t);
+  const start = mode => hooks.before_agent_start({ messageType: "user", prompt: `Task:\n[kit-navigation:${mode}]\nLocate foo`, systemPrompt: "base" });
+  assert.match(start("off").systemPrompt, /Navigation/);
+  pi.getActiveTools = () => ["kit_worker_status", "lsp_definition"];
+  branch.push({ type: "message", message: { role: "assistant", usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 1 } } });
+  for (const mode of ["auto", "text", "semantic", "off"]) {
+    hooks.session_start({}, ctx);
+    const result = start(mode);
+    assert.equal(result === undefined, mode === "off");
+    start(mode === "off" ? "auto" : "off");
+    const status = JSON.parse((await tools.kit_worker_status.execute("", {}, null, null, ctx)).content[0].text);
+    assert.equal(status.navigation, mode);
+    assert.equal(status.branchUsage.total, 36);
+  }
+});
+
+test("notes survive reload; checklist follows branch; effort stays unchanged", async t => {
+  const { hooks, ctx, tools, pi, branch } = setup(t);
+  hooks.input({ source: "interactive", text: "remember: use pnpm" });
+  await tools.kit_tasks.execute("", { lines: ["[ ] build"] }, null, null, ctx);
+  hooks.session_start({}, ctx);
+  hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" });
+  assert.equal(pi.getThinkingLevel(), "high");
+  const context = () => hooks.context({ messages: [{ role: "user" }] }).messages[0].content;
+  assert.match(context(), /use pnpm.*build/s);
+  branch.pop();
+  hooks.session_tree({}, ctx);
+  assert.doesNotMatch(context(), /build/);
+});
