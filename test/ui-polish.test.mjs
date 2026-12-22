@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { registerHooks } from "node:module";
 import {
   DEFAULT_UI_POLISH_PREFS,
   describeToolHeader,
@@ -42,6 +43,16 @@ import {
 
 installPiModuleStubs();
 const { default: uiPolishExtension } = await import("../resources/extensions/ui-polish.ts");
+const { createGlowBorderPainter } = await import("../resources/extensions/lib/prompt-glow.ts");
+const typebox = registerHooks({
+  resolve(name, ctx, next) {
+    if (name === "typebox") return { shortCircuit: true,
+      url: "data:text/javascript,export const Type=new Proxy({},{get:()=>()=>({})})" };
+    return next(name, ctx);
+  },
+});
+const { default: workflow } = await import("../resources/extensions/workflow.ts");
+typebox.deregister();
 
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "ui-polish-test-"));
@@ -56,7 +67,7 @@ test("prefs load defaults, persist atomically, and fall back safely on corrupt J
   assert.deepEqual(loadUiPolishPrefs(file), DEFAULT_UI_POLISH_PREFS);
 
   saveUiPolishPrefs(file, { zen: true, header: false, thinkingBox: false });
-  assert.deepEqual(loadUiPolishPrefs(file), { zen: true, header: false, thinkingBox: false });
+  assert.deepEqual(loadUiPolishPrefs(file), { zen: true, header: false, thinkingBox: false, taskBox: true });
   assert.deepEqual(readdirSync(dir), ["ui-polish.json"]);
 
   writeFileSync(file, "{ bad json");
@@ -488,6 +499,97 @@ test("getThinkboxShortcutConfig uses Cmd+Shift+T (super+shift+t) on macOS and Al
       scrollHint: "Alt+J/K",
     });
   }
+});
+
+test("workflow and UI restore tasks, persist visibility and preserve the paused top line", async t => {
+  setStubAgentDir(makeTempDir(t));
+  const branch = [];
+  async function start(withUI = true) {
+    const harness = createMockPi();
+    const session = createMockContext({ branch });
+    const tools = new Map();
+    harness.pi.registerTool = tool => tools.set(tool.name, tool);
+    harness.pi.appendEntry = (customType, data) => branch.push({ type: "custom", customType, data });
+    workflow(harness.pi);
+    if (withUI) uiPolishExtension(harness.pi);
+    const emit = (name, payload = {}) => harness.emit(name, payload, session.ctx);
+    await emit("session_start");
+    return {
+      emit, widgets: session.widgets,
+      widget: () => session.widgets.get("ui-polish:thinking"),
+      command: (name, args) => harness.commands.get(name).handler(args, session.ctx),
+      update: lines => tools.get("kit_tasks").execute("", { lines }, null, null, session.ctx),
+    };
+  }
+  let app = await start();
+  await app.update(["[>] Test"]);
+  assert.equal(app.widgets.size, 1);
+  assert.equal(app.widget().render(80).length, 3);
+  await app.command("thinkbox", "off");
+  assert.equal(app.widget().render(80).length, 3);
+  await app.command("taskbox", "off");
+  assert.equal(app.widgets.size, 0);
+  await app.emit("session_shutdown");
+  app = await start();
+  assert.equal(app.widgets.size, 0);
+  await app.command("taskbox", "");
+  assert.match(app.widget().render(80).join("\n"), /Test/);
+  await app.command("thinkbox", "on");
+  await app.update(["[X] Test"]);
+  assert.doesNotMatch(app.widget().render(80).join("\n"), /Tasks/);
+  const thinking = Array.from({ length: 10 }, (_, i) => `Step ${i}`).join("\n");
+  await app.emit("message_end", { message: { role: "assistant", content: [{ type: "thinking", thinking }] } });
+  app.widget().render(79);
+  app.widget().handleMouse({ type: "wheel", x: 5, y: 1, wheelDelta: -10 });
+  assert.match(app.widget().render(79)[1], /Step 0/);
+  await app.update(["[>] Test", "[ ] Next", "[ ] Last"]);
+  assert.match(app.widget().render(79).join("\n"), /Step 0/);
+  branch.pop();
+  await app.emit("session_tree");
+  assert.doesNotMatch(app.widget().render(80).join("\n"), /Tasks/);
+  await app.emit("session_shutdown");
+  app = await start(false);
+  await app.update(["[>] Fallback"]);
+  assert.ok(app.widgets.has("kit-tasks"));
+});
+
+test("checklist shares the glow clock and a responsive widget with thinking", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+  const session = createMockContext({ thinkingLevel: "high" });
+  const glow = Symbol.for("agent-kit.promptGlowState");
+  const previous = globalThis[glow];
+  t.after(() => { globalThis[glow] = previous; });
+  const colors = [];
+  session.ctx.ui.theme.style = (text, style) => {
+    if (text === "╭") colors.push(style.fg);
+    return text;
+  };
+  const lines = Array.from({ length: 10 }, (_, i) => i === 9 ? "[>] Active" : `[ ] Job ${i}`);
+  harness.pi.events.emit("kit:checklist", { lines });
+  await harness.emit("session_start", {}, session.ctx);
+  const widget = session.widgets.get("ui-polish:thinking");
+  globalThis[glow] = { active: true, mode: "TOOLS", started: 1, elapsed: 100 };
+  const frame = widget.render(100);
+  assert.equal(frame[0].lastIndexOf("╭"), 31);
+  assert.match(frame.join("\n"), /Active/);
+  assert.ok(frame.every(line => Array.from(line).length === 99));
+  assert.equal(colors.length, 2);
+  const painter = createGlowBorderPainter(session.ctx.ui.theme);
+  assert.deepEqual(colors, [31.5, 1.5].map(col => painter.colorAt(globalThis[glow], col / 100, false)));
+  globalThis[glow] = { ...globalThis[glow], elapsed: 1600 };
+  widget.render(100);
+  assert.notDeepEqual(colors[0], colors[2]);
+  assert.notDeepEqual(colors[1], colors[3]);
+  widget.handleMouse({ type: "wheel", x: 2, y: 1, wheelDelta: -10 });
+  assert.match(widget.render(100).join("\n"), /Job 0/);
+  for (const width of [80, 79, 40, 24, 14, 10]) {
+    assert.ok(widget.render(width).every(line => Array.from(line).length <= width));
+  }
+  harness.pi.events.emit("kit:checklist", { lines: [] });
+  assert.doesNotMatch(widget.render(100).join("\n"), /Tasks/);
+  await harness.emit("session_shutdown", {}, session.ctx);
 });
 
 test("ui-polish never mutates hardware cursor in render() or monkey-patches terminal.write", async (t) => {

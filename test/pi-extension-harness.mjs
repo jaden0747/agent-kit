@@ -558,7 +558,7 @@ export function createMockContext({
         if (!factory) {
           widgets.delete(key);
         } else {
-          widgets.set(key, factory(tui, theme));
+          widgets.set(key, Array.isArray(factory) ? { render: () => factory } : factory(tui, theme));
         }
       },
       onTerminalInput(handler) {

@@ -52,6 +52,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     lastContentWidth: 0,
   };
   let thinkingWidgetMounted = false;
+  let taskLines: string[] = [];
   let fullOverlayOpen = false;
   let activeUiPrompts = 0;
   let activeTui: TUI | undefined;
@@ -75,7 +76,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   };
 
   const scrollThinkingBox = (linesUp: number) => {
-    if (!thinkingWidgetMounted || thinkingScroll.maxScroll <= 0) return;
+    if (!prefs.thinkingBox || !thinkingWidgetMounted || thinkingScroll.maxScroll <= 0) return;
     const next = Math.max(0, Math.min(thinkingScroll.offset + linesUp, thinkingScroll.maxScroll));
     if (next !== thinkingScroll.offset) {
       thinkingScroll.offset = next;
@@ -137,7 +138,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
 
   const syncThinkingWidget = (ctx: ExtensionContext) => {
     if (ctx.mode !== "tui") return;
-    const shouldShow = prefs.thinkingBox;
+    const shouldShow = prefs.thinkingBox || (prefs.taskBox && taskLines.length > 0);
     if (!shouldShow) {
       if (thinkingWidgetMounted) {
         ctx.ui.setWidget(THINKING_WIDGET_KEY, undefined);
@@ -165,6 +166,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
             () => {
               void openFullThinkingOverlay(lastCtx ?? ctx);
             },
+            () => prefs.taskBox ? taskLines : [],
+            () => prefs.thinkingBox,
           );
         },
         { placement: "aboveEditor" },
@@ -174,9 +177,18 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       requestThinkingRedraw?.();
     }
 
-    if (thinkingState.streaming) startThinkingTimer();
+    if (prefs.thinkingBox && thinkingState.streaming) startThinkingTimer();
     else stopThinkingTimer();
   };
+
+  pi.events.on("kit:checklist", payload => {
+    const update = payload as { lines: string[]; claim?: () => void };
+    if (!Array.isArray(update?.lines) || !update.lines.every(line => typeof line === "string")) return;
+    taskLines = update.lines;
+    update.claim?.();
+    // Workflow can restore the checklist before our session_start handler runs.
+    if (lastCtx) syncThinkingWidget(lastCtx);
+  });
 
   const hydrateThinkingFromBranch = (ctx: ExtensionContext) => {
     resetThinkingScroll();
@@ -326,13 +338,13 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
             return { consume: true };
           }
           if (action === "scrollUp") {
-            if (thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
+            if (prefs.thinkingBox && thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
               scrollThinkingBox(3);
               return { consume: true };
             }
           }
           if (action === "scrollDown") {
-            if (thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
+            if (prefs.thinkingBox && thinkingWidgetMounted && thinkingScroll.maxScroll > 0) {
               scrollThinkingBox(-3);
               return { consume: true };
             }
@@ -580,6 +592,24 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   });
 
   // 6. Compact / Zen Mode Toggle (/zen)
+  pi.registerCommand("taskbox", {
+    description: "Show or hide the task panel without clearing the checklist",
+    getArgumentCompletions(prefix) {
+      const items = ["on", "off", "toggle"].filter(value => value.startsWith(prefix.trim().toLowerCase()))
+        .map(value => ({ value, label: value }));
+      return items.length ? items : null;
+    },
+    async handler(args, ctx) {
+      const mode = parseToggleMode(args);
+      if (!mode) return ctx.ui.notify("Usage: /taskbox [on|off|toggle]", "warning");
+      lastCtx = ctx;
+      prefs = { ...prefs, taskBox: mode === "toggle" ? !prefs.taskBox : mode === "on" };
+      persistPrefs();
+      syncThinkingWidget(ctx);
+      ctx.ui.notify(prefs.taskBox ? "Taskbox enabled for open tasks." : "Taskbox hidden.", "info");
+    },
+  });
+
   pi.registerCommand("zen", {
     description: "Toggle distraction-free Zen mode (minimal footer, header, and 1-line tool cards)",
     getArgumentCompletions(prefix: string) {
@@ -648,5 +678,6 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     requestThinkingRedraw = undefined;
     requestHeaderRedraw = undefined;
     lastCtx = undefined;
+    taskLines = [];
   });
 }

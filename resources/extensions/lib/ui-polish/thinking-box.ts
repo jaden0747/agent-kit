@@ -35,15 +35,24 @@ export interface ThinkingScrollState {
   lastContentWidth: number;
 }
 
-export function wrapPlainLines(text: string, width: number): string[] {
+export function wrapPlainLines(text: string, width: number, starts?: number[]): string[] {
   const wrapped: string[] = [];
+  let base = 0;
   for (const raw of sanitizeMultiline(text).split("\n")) {
     if (!raw) {
+      starts?.push(base++);
       wrapped.push("");
       continue;
     }
     const chunks = wrapTextWithAnsi(raw, Math.max(8, width));
-    wrapped.push(...(chunks.length > 0 ? chunks : [""]));
+    let cursor = 0;
+    for (const chunk of chunks.length ? chunks : [""]) {
+      const pos = Math.max(cursor, raw.indexOf(chunk, cursor));
+      starts?.push(base + pos);
+      cursor = pos + chunk.length;
+      wrapped.push(chunk);
+    }
+    base += raw.length + 1;
   }
   return wrapped;
 }
@@ -56,15 +65,29 @@ export function buildThinkingBoxComponent(
   isZen: () => boolean,
   scroll: ThinkingScrollState,
   onOpenFull: () => void,
+  getTasks: () => string[] = () => [],
+  showThinking: () => boolean = () => true,
 ): Component {
   const frames = ["◐", "◓", "◑", "◒"];
   const painter = createGlowBorderPainter(theme);
   let cachedWrapText: string | undefined;
   let cachedWrapWidth = -1;
   let cachedWrappedLines: string[] = [];
+  let starts: number[] = [];
+  let pausedSource: number | undefined;
+  let previousLimit = 0;
+  let minBody = 0;
   let streamingFrame: { clock: GlowClockSnapshot; layout: string; lines: string[] } | undefined;
 
-  return {
+  let taskWidth = 0;
+  let canvasWidth = 0;
+  let taskHeight = 0;
+  let taskStart = 0;
+  let lastTasks: string[] | undefined;
+  let bodyLimit = 6;
+  let sharedGlow: GlowClockSnapshot | undefined;
+
+  const thinking: Component = {
     invalidate() {
       cachedWrapText = undefined;
       streamingFrame = undefined;
@@ -95,13 +118,11 @@ export function buildThinkingBoxComponent(
     render(width: number): string[] {
       const state = getState();
       const level = getCtx().thinkingLevel ?? "off";
-      const sharedGlow = getPromptGlowState();
-      const rows = tui.terminal?.rows || 24;
-      const maxBodyLines = isZen() ? 3 : rows <= 20 ? 4 : 6;
+      const maxBodyLines = bodyLimit;
       // Pi can render many token deltas between glow ticks. Keep the text,
       // counters and borders on one frame, but never defer layout or scroll changes.
       const clock = state.streaming && sharedGlow?.active ? sharedGlow : undefined;
-      const layout = `${width}:${maxBodyLines}:${level}:${state.startedAt}:${scroll.offset}`;
+      const layout = `${canvasWidth}:${width}:${maxBodyLines}:${minBody}:${level}:${state.startedAt}:${scroll.offset}`;
       if (clock && streamingFrame?.clock === clock && streamingFrame.layout === layout) {
         return streamingFrame.lines.slice();
       }
@@ -111,32 +132,22 @@ export function buildThinkingBoxComponent(
         ? theme.getThinkingBorderColor(level)
         : (str: string) => theme.fg("border", str);
       const pad = " ";
-      const boxWidth = Math.max(24, width - 2);
+      const boxWidth = width - 2;
       const innerWidth = boxWidth - 2;
-      const contentWidth = Math.max(10, innerWidth - 2);
-      const totalWidth = Math.max(width, boxWidth + 1);
+      const contentWidth = innerWidth - 2;
+      const totalWidth = canvasWidth;
+      const origin = canvasWidth - width;
       const leftCol = 1;
       const rightCol = boxWidth;
 
-      const glowState: GlowClockSnapshot | undefined = sharedGlow
-        ? sharedGlow.active
-          ? sharedGlow
-          : undefined
-        : state.streaming
-          ? {
-              mode: "THINKING",
-              started: state.startedAt ?? Date.now(),
-              elapsed: Math.max(0, Date.now() - (state.startedAt ?? Date.now())),
-              active: true,
-            }
-          : undefined;
+      const glowState = sharedGlow?.active ? sharedGlow : undefined;
 
       const paintGlyph = (glyph: string, col: number, bottom: boolean): string =>
-        glowState ? painter.paintText(glyph, glowState, (col + 0.5) / totalWidth, bottom) : borderColor(glyph);
+        glowState ? painter.paintText(glyph, glowState, (origin + col + 0.5) / totalWidth, bottom) : borderColor(glyph);
 
       const paintRule = (count: number, startCol: number, bottom: boolean): string =>
         glowState
-          ? painter.paintRule(count, startCol, totalWidth, glowState, bottom)
+          ? painter.paintRule(count, origin + startCol, totalWidth, glowState, bottom)
           : borderColor("─".repeat(Math.max(0, count)));
 
       const paintHeading = (text: string, startCol: number): string => {
@@ -145,7 +156,7 @@ export function buildThinkingBoxComponent(
         let col = startCol;
         for (const ch of Array.from(text)) {
           const chWidth = Math.max(1, visibleWidth(ch));
-          out += painter.paintText(ch, glowState, (col + chWidth / 2) / totalWidth, false);
+          out += painter.paintText(ch, glowState, (origin + col + chWidth / 2) / totalWidth, false);
           col += chWidth;
         }
         return out;
@@ -190,6 +201,7 @@ export function buildThinkingBoxComponent(
       const { toggleHint, scrollHint } = getThinkboxShortcutConfig();
 
       if (!hasText) {
+        pausedSource = undefined;
         scroll.offset = 0;
         scroll.maxScroll = 0;
         scroll.lastTotalLines = 0;
@@ -205,14 +217,20 @@ export function buildThinkingBoxComponent(
         hintCandidates = [`${toggleHint} hide`];
       } else {
         if (cachedWrapText !== state.text || cachedWrapWidth !== contentWidth) {
-          cachedWrappedLines = wrapPlainLines(state.text, contentWidth);
+          starts = [];
+          cachedWrappedLines = wrapPlainLines(state.text, contentWidth, starts);
           cachedWrapText = state.text;
           cachedWrapWidth = contentWidth;
         }
         const wrapped = cachedWrappedLines;
 
         // Keep the user's scrolled reading position rock-steady as new lines stream in.
-        if (
+        const reflow = scroll.lastContentWidth !== contentWidth || previousLimit !== maxBodyLines;
+        if (scroll.offset > 0 && reflow && pausedSource !== undefined) {
+          const anchor = pausedSource;
+          const top = Math.max(0, starts.findLastIndex(pos => pos <= anchor));
+          scroll.offset = Math.max(0, wrapped.length - maxBodyLines - top);
+        } else if (
           scroll.offset > 0 &&
           scroll.lastContentWidth === contentWidth &&
           scroll.lastTotalLines > 0 &&
@@ -222,6 +240,8 @@ export function buildThinkingBoxComponent(
         }
 
         const slice = sliceThinkingWindow(wrapped, maxBodyLines, scroll.offset);
+        previousLimit = maxBodyLines;
+        pausedSource = slice.scrollFromBottom ? starts[slice.startLine - 1] : undefined;
         scroll.offset = slice.scrollFromBottom;
         scroll.maxScroll = slice.maxScroll;
         scroll.lastTotalLines = slice.totalLines;
@@ -248,6 +268,7 @@ export function buildThinkingBoxComponent(
             : [`${toggleHint} hide · /thinkbox full`, "/thinkbox full"];
       }
 
+      while (out.length <= minBody) out.push(frame(""));
       let footerHint = "";
       let bottomFill = -1;
       for (const candidate of hintCandidates) {
@@ -268,6 +289,86 @@ export function buildThinkingBoxComponent(
       if (clock && hasText) streamingFrame = { clock, layout, lines: out.slice() };
 
       return out;
+    },
+  };
+
+  function renderTasks(tasks: string[], height: number): string[] {
+    const inner = taskWidth - 4;
+    const done = tasks.filter(t => /^\[x\]/i.test(t)).length;
+    const active = tasks.findIndex(t => t.startsWith("[>]"));
+    const focus = active >= 0 ? active : tasks.findIndex(t => !/^\[x\]/i.test(t));
+    const maxStart = Math.max(0, tasks.length - height);
+    if (tasks !== lastTasks || taskHeight !== height + 2) {
+      taskStart = Math.min(maxStart, Math.max(0, focus - Math.floor(height / 2)));
+      lastTasks = tasks;
+    }
+    taskHeight = height + 2;
+    const clock = sharedGlow?.active ? sharedGlow : undefined;
+    const border = theme.getThinkingBorderColor(getCtx().thinkingLevel ?? "off");
+    const paint = (text: string, col: number, bottom = false) =>
+      clock ? painter.paintText(text, clock, (col + 0.5) / canvasWidth, bottom) : border(text);
+    const edge = (title: string, bottom = false) => {
+      const label = visibleWidth(title) <= inner - 2 ? title : "";
+      const count = inner - visibleWidth(label) - 1;
+      const rule = clock ? painter.paintRule(count, 3 + visibleWidth(label), canvasWidth, clock, bottom)
+        : border("─".repeat(count));
+      return " " + paint(bottom ? "╰" : "╭", 1, bottom) + paint("─", 2, bottom)
+        + Array.from(label, (ch, i) => paint(ch, i + 3, bottom)).join("") + rule
+        + paint(bottom ? "╯" : "╮", taskWidth - 2, bottom);
+    };
+    const lines = [edge(` Tasks ${done}/${tasks.length} `)];
+    for (let i = 0; i < height; i++) {
+      const task = tasks[taskStart + i];
+      const complete = /^\[x\]/i.test(task ?? "");
+      const current = taskStart + i === active;
+      const icon = complete ? theme.fg("success", "✓") : current ? theme.fg("accent", "❯") : theme.fg("muted", "○");
+      const text = truncateToWidth(task?.replace(/^\[[ x>]\]\s*/i, "") ?? "", inner - 4, "…");
+      const body = task ? ` ${icon} ${theme.fg(complete ? "dim" : current ? "accent" : "text", text)}` : "";
+      lines.push(" " + paint("│", 1) + body + " ".repeat(Math.max(0, inner - visibleWidth(body))) + paint("│", taskWidth - 2));
+    }
+    const percent = Math.round(done * 100 / tasks.length);
+    lines.push(edge(maxStart ? ` ${percent}% · ${taskStart + 1}–${taskStart + height}/${tasks.length} ` : ` ${percent}% complete `, true));
+    return lines;
+  }
+
+  return {
+    invalidate() { thinking.invalidate(); },
+    handleMouse(event) {
+      if (taskWidth && event.x < taskWidth && event.y < taskHeight) {
+        if (event.type !== "wheel") return undefined;
+        const max = Math.max(0, getTasks().length - taskHeight + 2);
+        if (!max) return undefined;
+        taskStart = Math.max(0, Math.min(max, taskStart + Math.round(event.wheelDelta ?? 0)));
+        tui.requestRender();
+        return { handled: true };
+      }
+      if (showThinking()) return thinking.handleMouse?.(event);
+      return undefined;
+    },
+    render(width) {
+      canvasWidth = width;
+      const tasks = getTasks();
+      const show = showThinking();
+      const split = show && tasks.length > 0 && width >= 80;
+      taskWidth = tasks.length ? split ? Math.round(width * 0.3) : width : 0;
+      if (width < 14) return [truncateToWidth(tasks.length ? "Tasks" : "Thinking", width, "")];
+      const rows = tui.terminal?.rows || 24;
+      const limit = Math.max(1, Math.min(isZen() ? 3 : rows <= 20 ? 4 : 6, rows - 9));
+      const stacked = show && tasks.length > 0 && !split;
+      const taskLimit = Math.min(tasks.length, stacked ? Math.max(1, Math.floor(limit / 2)) : limit);
+      bodyLimit = stacked ? Math.max(1, limit - taskLimit) : limit;
+      minBody = split ? taskLimit : 0;
+      sharedGlow = getPromptGlowState();
+      if (!sharedGlow && show && getState().streaming) {
+        const now = Date.now();
+        const started = getState().startedAt ?? now;
+        sharedGlow = { mode: "THINKING", started, elapsed: Math.max(0, now - started), active: true };
+      }
+      const right = show ? thinking.render(width - (split ? taskWidth : 0)) : [];
+      if (!tasks.length) return right;
+      const left = renderTasks(tasks, split ? right.length - 2 : taskLimit);
+      if (!split) return [...left, ...right];
+      return left.map((line, i) => line + " " + right[i]);
     },
   };
 }

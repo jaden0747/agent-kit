@@ -39,6 +39,12 @@ function setup(t) {
   return { hooks, tools, ctx, pi, branch, commands };
 }
 
+test("completed checklist markers are case insensitive in model context", async t => {
+  const { hooks, tools, ctx } = setup(t);
+  await tools.kit_tasks.execute("", { lines: ["[X] Build", "[x] Test"] }, null, null, ctx);
+  assert.equal(hooks.context({ messages: [{ role: "user" }] }), undefined);
+});
+
 test("navigation completes modes and routes by intent and available tools", async t => {
   const { hooks, ctx, pi, commands: { navigation } } = setup(t);
   assert.equal(navigation.getArgumentCompletions("").length, 6);

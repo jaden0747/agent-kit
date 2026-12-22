@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 const key = "kit-tasks";
+const isOpenTask = (line: string) => !/^\[x\]/i.test(line);
 const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, " ").trim();
 
 export default function workflow(pi: ExtensionAPI) {
@@ -109,7 +110,12 @@ export default function workflow(pi: ExtensionAPI) {
   });
 
   function show(ctx: ExtensionContext) {
-    if (ctx.mode === "tui") ctx.ui.setWidget(key, tasks.some(t => !t.startsWith("[x]")) ? tasks : undefined);
+    if (ctx.mode !== "tui") return;
+    const lines = tasks.some(isOpenTask) ? tasks : [];
+    // The shared widget claims the update synchronously when UI Polish is loaded.
+    let claimed = false;
+    pi.events?.emit("kit:checklist", { lines, claim: () => { claimed = true; } });
+    if (!claimed) ctx.ui.setWidget(key, lines.length ? lines : undefined);
   }
   function rebuild(ctx: ExtensionContext) {
     tasks = [];
@@ -226,7 +232,7 @@ export default function workflow(pi: ExtensionAPI) {
     if (navigation !== "off") return { systemPrompt: `${e.systemPrompt}\n\n${guidance(prompt)}` };
   });
   pi.on("context", e => {
-    const open = tasks.filter(t => !t.startsWith("[x]"));
+    const open = tasks.filter(isOpenTask);
     if (!context && !open.length) return;
     const index = e.messages.findLastIndex(m => m.role === "user" || m.role === "compactionSummary");
     if (index < 0) return;

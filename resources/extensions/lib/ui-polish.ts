@@ -53,12 +53,14 @@ export interface UiPolishPrefs {
   zen: boolean;
   header: boolean;
   thinkingBox: boolean;
+  taskBox: boolean;
 }
 
 export const DEFAULT_UI_POLISH_PREFS: UiPolishPrefs = {
   zen: false,
   header: true,
   thinkingBox: true,
+  taskBox: true,
 };
 
 export function defaultPrefsPath(agentDir: string): string {
@@ -72,6 +74,7 @@ export function loadUiPolishPrefs(filePath: string): UiPolishPrefs {
     return {
       zen: typeof parsed.zen === "boolean" ? parsed.zen : DEFAULT_UI_POLISH_PREFS.zen,
       header: typeof parsed.header === "boolean" ? parsed.header : DEFAULT_UI_POLISH_PREFS.header,
+      taskBox: typeof parsed.taskBox === "boolean" ? parsed.taskBox : DEFAULT_UI_POLISH_PREFS.taskBox,
       thinkingBox:
         typeof parsed.thinkingBox === "boolean"
           ? parsed.thinkingBox
@@ -85,7 +88,7 @@ export function loadUiPolishPrefs(filePath: string): UiPolishPrefs {
 export function saveUiPolishPrefs(filePath: string, prefs: UiPolishPrefs): void {
   writeJsonAtomic(
     filePath,
-    { version: 1, zen: prefs.zen, header: prefs.header, thinkingBox: prefs.thinkingBox },
+    { version: 1, zen: prefs.zen, header: prefs.header, thinkingBox: prefs.thinkingBox, taskBox: prefs.taskBox },
     { mode: 0o600, dirMode: 0o700 },
   );
 }
