@@ -452,7 +452,13 @@ test("matchThinkingBoxFallbackInput handles macOS Option glyphs and legacy ESC+k
   assert.equal(matchThinkingBoxFallbackInput("\x1bK", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1bJ", { platform: "linux", matchesKey: shiftAwareMatcher }), undefined);
 
-  // Kitty CSI-u sequences and unrelated input are left to Pi's normal shortcut pipeline.
+  // tmux Ext 2 encodes Shift in the uppercase codepoint alone.
+  const tmux = { platform: "linux", matchesKey: kittyActiveMatcher };
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[84;3u", tmux), "toggle");
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[75;3u", tmux), "scrollUp");
+  assert.equal(matchThinkingBoxFallbackInput("\x1b[74;3u", tmux), "scrollDown");
+
+  // Standard Kitty CSI-u sequences and unrelated input stay with Pi.
   assert.equal(matchThinkingBoxFallbackInput("\x1b[116;3u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("\x1b[116;4u", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);
   assert.equal(matchThinkingBoxFallbackInput("t", { platform: "linux", matchesKey: kittyActiveMatcher }), undefined);

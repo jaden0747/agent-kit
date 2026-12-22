@@ -143,7 +143,11 @@ export interface ThinkingBoxFallbackOptions {
   matchesKey: (terminalInput: string, keyId: ThinkingBoxFallbackKeyId) => boolean;
 }
 
-const LEGACY_ESC_FALLBACKS: ReadonlyArray<readonly [string, ThinkingBoxFallbackKeyId, ThinkingBoxShortcutAction]> = [
+const ESC_FALLBACKS: ReadonlyArray<readonly [string, ThinkingBoxFallbackKeyId, ThinkingBoxShortcutAction]> = [
+  // tmux Ext 2 converts ESC + uppercase into CSI-u with Alt but no Shift bit.
+  ["\x1b[84;3u", "alt+shift+t", "toggle"],
+  ["\x1b[75;3u", "alt+shift+k", "scrollUp"],
+  ["\x1b[74;3u", "alt+shift+j", "scrollDown"],
   ["\x1bT", "alt+shift+t", "toggle"],
   ["\x1bt", "alt+t", "toggle"],
   ["\x1bK", "alt+shift+k", "scrollUp"],
@@ -163,7 +167,7 @@ export function matchThinkingBoxFallbackInput(
     if (terminalInput === "˚") return "scrollUp";
     if (terminalInput === "∆") return "scrollDown";
   }
-  for (const [sequence, keyId, action] of LEGACY_ESC_FALLBACKS) {
+  for (const [sequence, keyId, action] of ESC_FALLBACKS) {
     if (terminalInput === sequence && !options.matchesKey(terminalInput, keyId)) {
       return action;
     }
