@@ -519,8 +519,20 @@ test("ui-polish never mutates hardware cursor in render() or monkey-patches term
 
   const widget = session.widgets.get("ui-polish:thinking");
   assert.ok(widget, "thinking widget should mount");
-  widget.render(80);
-  widget.render(80);
+  const glow = Symbol.for("agent-kit.promptGlowState");
+  const previous = globalThis[glow];
+  t.after(() => { globalThis[glow] = previous; });
+  globalThis[glow] = { active: true, mode: "THINKING", started: 1, elapsed: 60 };
+  const frame = widget.render(80);
+  for (const delta of [" next", " step"]) {
+    await harness.emit("message_update", {
+      message: { role: "assistant", content: [] },
+      assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta },
+    }, session.ctx);
+    assert.deepEqual(widget.render(80), frame);
+  }
+  globalThis[glow] = { ...globalThis[glow], elapsed: 120 };
+  assert.match(widget.render(80).join("\n"), /Step 1 next step/);
 
   assert.equal(tui.terminal.write, originalWrite, "terminal.write must not be monkey-patched");
   assert.equal(tui.cursorToggleCalls, 0, "render() must never call setShowHardwareCursor()");

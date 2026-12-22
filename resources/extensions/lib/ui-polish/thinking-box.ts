@@ -62,10 +62,12 @@ export function buildThinkingBoxComponent(
   let cachedWrapText: string | undefined;
   let cachedWrapWidth = -1;
   let cachedWrappedLines: string[] = [];
+  let streamingFrame: { clock: GlowClockSnapshot; layout: string; lines: string[] } | undefined;
 
   return {
     invalidate() {
       cachedWrapText = undefined;
+      streamingFrame = undefined;
       cachedWrapWidth = -1;
       cachedWrappedLines = [];
     },
@@ -92,9 +94,19 @@ export function buildThinkingBoxComponent(
     },
     render(width: number): string[] {
       const state = getState();
-      const hasText = state.text.trim().length > 0;
-
       const level = getCtx().thinkingLevel ?? "off";
+      const sharedGlow = getPromptGlowState();
+      const rows = tui.terminal?.rows || 24;
+      const maxBodyLines = isZen() ? 3 : rows <= 20 ? 4 : 6;
+      // Pi can render many token deltas between glow ticks. Keep the text,
+      // counters and borders on one frame, but never defer layout or scroll changes.
+      const clock = state.streaming && sharedGlow?.active ? sharedGlow : undefined;
+      const layout = `${width}:${maxBodyLines}:${level}:${state.startedAt}:${scroll.offset}`;
+      if (clock && streamingFrame?.clock === clock && streamingFrame.layout === layout) {
+        return streamingFrame.lines.slice();
+      }
+      streamingFrame = undefined;
+      const hasText = state.text.trim().length > 0;
       const borderColor = theme.getThinkingBorderColor
         ? theme.getThinkingBorderColor(level)
         : (str: string) => theme.fg("border", str);
@@ -106,7 +118,6 @@ export function buildThinkingBoxComponent(
       const leftCol = 1;
       const rightCol = boxWidth;
 
-      const sharedGlow = getPromptGlowState();
       const glowState: GlowClockSnapshot | undefined = sharedGlow
         ? sharedGlow.active
           ? sharedGlow
@@ -193,8 +204,6 @@ export function buildThinkingBoxComponent(
         );
         hintCandidates = [`${toggleHint} hide`];
       } else {
-        const rows = tui.terminal?.rows || 24;
-        const maxBodyLines = isZen() ? 3 : rows <= 20 ? 4 : 6;
         if (cachedWrapText !== state.text || cachedWrapWidth !== contentWidth) {
           cachedWrappedLines = wrapPlainLines(state.text, contentWidth);
           cachedWrapText = state.text;
@@ -256,6 +265,7 @@ export function buildThinkingBoxComponent(
           ? `${pad}${paintGlyph("╰", leftCol, true)}${paintRule(bottomFill + 1, 2, true)}${footerHint}${paintRule(1, 3 + bottomFill + visibleWidth(footerHint), true)}${paintGlyph("╯", rightCol, true)}`
           : `${pad}${paintGlyph("╰", leftCol, true)}${paintRule(innerWidth, 2, true)}${paintGlyph("╯", rightCol, true)}`;
       out.push(bottomLine);
+      if (clock && hasText) streamingFrame = { clock, layout, lines: out.slice() };
 
       return out;
     },

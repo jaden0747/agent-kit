@@ -145,7 +145,9 @@ export class ContextBloatOverlay implements Focusable {
       }
     }
 
-    this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, length - 1));
+    this.selectedIndex = this.mode === "timeline"
+      ? length - 1
+      : Math.max(0, Math.min(this.selectedIndex, length - 1));
   }
 
   private moveSelection(delta: number): void {

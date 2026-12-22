@@ -682,6 +682,14 @@ test("pstash and context-bloat overlays never overflow narrow terminal widths", 
           content: [{ type: "text", text: "line\n".repeat(40) }],
         },
       },
+      ...Array.from({ length: 40 }, (_, i) => ({
+        type: "message",
+        message: { role: "user", content: `Earlier message ${i}` },
+      })),
+      {
+        type: "message",
+        message: { role: "assistant", content: [{ type: "text", text: `Latest reply ${"x".repeat(550)} tailmarker` }] },
+      },
     ],
     uiOverrides: {
       async custom(factory) {
@@ -694,6 +702,7 @@ test("pstash and context-bloat overlays never overflow narrow terminal widths", 
   for (const modeArg of ["largest", "categories", "timeline"]) {
     await bloatHarness.commands.get("bloat").handler(modeArg, bloatSession.ctx);
     assert.ok(bloatOverlay);
+    if (modeArg === "timeline") assert.match(bloatOverlay.render(100).join("\n"), /Latest reply/);
     for (const width of [20, 28, 40]) {
       const lines = bloatOverlay.render(width);
       for (const line of lines) {
@@ -704,6 +713,8 @@ test("pstash and context-bloat overlays never overflow narrow terminal widths", 
       }
     }
   }
+  await bloatHarness.commands.get("bloat").handler("timeline tailmarker", bloatSession.ctx);
+  assert.match(bloatOverlay.render(100).join("\n"), /Latest reply/);
 });
 
 test("prompt-glow falls back safely when ctx.thinkingLevel is missing from theme.colors", () => {

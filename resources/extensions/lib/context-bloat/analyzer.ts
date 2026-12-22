@@ -333,7 +333,7 @@ function buildAssistantItem(ctx: ProjectedItemContext, message: Record<string, u
     timestamp: ctx.timestamp,
     preview: previewSections.join("\n"),
     detailLines: buildDetailLines(detailMeta, detailBodyParts.join("\n\n")),
-    searchText: `assistant ${label} ${calls.map((call) => `${call.name} ${call.target}`).join(" ")} ${joinedText.slice(0, 500)}`.toLowerCase(),
+    searchText: `assistant ${label} ${calls.map((call) => `${call.name} ${call.target}`).join(" ")} ${joinedText}`.toLowerCase(),
     assistantBreakdown: breakdown,
   };
 }

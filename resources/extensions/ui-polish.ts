@@ -436,6 +436,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
         startedAt: thinkingState.startedAt ?? Date.now(),
         durationMs: undefined,
       };
+      // The shared animation timer will draw the latest accumulated text.
+      if (thinkingWidgetMounted && getPromptGlowState()?.active) return;
       syncThinkingWidget(ctx);
       return;
     }
