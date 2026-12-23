@@ -47,6 +47,8 @@ Works in PowerShell too. Doctor checks Node, npm, Git, Pi, the terminal, setting
 
 Online install and update provision language servers under `~/.pi/agent/lsp/` using the pinned adapter. Run `node kit.mjs install --no-pi-update` to add missing servers without updating Pi. `--offline` skips server downloads. Restart Pi and use `/lsp` to check registrations.
 
+Lazy LSP: install/update checks every user `subagents.agentOverrides` profile, regardless of name. Profiles explicitly listing the kit adapter path in `extensions` or `subagentOnlyExtensions` and all seven LSP tools get `lsp_enable`. Partial permissions and explicit LSP exclusions are respected. After adding a profile, run `node kit.mjs install --offline` and restart Pi. Inherited, project-only and Markdown-only configurations are not rewritten.
+
 | Language | Server | Manual install or retry |
 | --- | --- | --- |
 | Python | Pyright | `/lsp install pyright` |

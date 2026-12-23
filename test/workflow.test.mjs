@@ -13,7 +13,49 @@ const stub = registerHooks({
   },
 });
 const { default: workflow } = await import("../resources/extensions/workflow.ts");
+const { default: lazyLsp } = await import("../resources/extensions/lsp-lazy.ts");
 stub.deregister();
+
+test("LSP loader defers all seven tools, resets and respects restricted selections", async () => {
+  const names = ["lsp_diagnostics", "lsp_hover", "lsp_definition", "lsp_references",
+    "lsp_document_symbols", "lsp_workspace_symbols", "lsp_more"];
+  function init(selection) {
+    let active = selection, start, loader, before;
+    lazyLsp({
+      on(event, fn) {
+        if (event === "session_start") start = fn;
+        if (event === "before_agent_start") before = fn;
+      },
+      registerTool(tool) { loader = tool; },
+      getActiveTools: () => active,
+      setActiveTools(next) { active = next; },
+    });
+    start();
+    return { start, before, loader, active: () => active, select: names => active = names };
+  }
+  const session = init(["read", "lsp_enable", ...names]);
+  assert.deepEqual(session.active(), ["read", "lsp_enable"]);
+  await session.loader.execute();
+  assert.deepEqual(session.active(), ["read", ...names]);
+  session.start();
+  assert.deepEqual(session.active(), ["read", "lsp_enable"]);
+  const restricted = init(["read", "lsp_enable", "lsp_hover"]);
+  assert.deepEqual(restricted.active(), ["read", "lsp_hover"]);
+  await assert.rejects(restricted.loader.execute(), /restricted/);
+  for (const hook of ["before", "start"]) {
+    const child = init(["read", "lsp_enable", ...names]);
+    assert.deepEqual(child.active(), ["read", "lsp_enable"]);
+    child.select(["read", "lsp_enable", "lsp_hover"]);
+    child[hook]();
+    assert.deepEqual(child.active(), ["read", "lsp_hover"]);
+    await assert.rejects(child.loader.execute(), /restricted/);
+  }
+  assert.deepEqual(init(names).active(), names);
+  const stale = init(["lsp_enable", ...names]);
+  stale.select(["read", "lsp_enable", "lsp_hover"]);
+  await assert.rejects(stale.loader.execute(), /restricted/);
+  assert.deepEqual(stale.active(), ["read", "lsp_enable", "lsp_hover"]);
+});
 
 function setup(t) {
   const dir = mkdtempSync(join(tmpdir(), "workflow-"));
@@ -61,6 +103,17 @@ test("navigation completes modes and routes by intent and available tools", asyn
   assert.match(start().systemPrompt, /Prefer text/);
   await navigation.handler("off", ctx);
   assert.equal(start(), undefined);
+});
+
+test("navigation distinguishes deferred from active LSP", async t => {
+  const { ctx, pi, commands } = setup(t);
+  let message;
+  ctx.ui.notify = text => message = text;
+  for (const [tool, status] of [["lsp_enable", "deferred"], ["lsp_hover", "available"], ["read", "unavailable"]]) {
+    pi.getActiveTools = () => [tool];
+    await commands.navigation.handler("stats", ctx);
+    assert.match(message, new RegExp(`LSP tools: ${status}`));
+  }
 });
 
 test("navigation counts results across requests, warns and resets", async t => {

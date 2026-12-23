@@ -42,7 +42,7 @@ export default function workflow(pi: ExtensionAPI) {
   let counts = fresh();
   const seen = new Set<string>();
   const failed = new Set<string>();
-  const hasLsp = () => pi.getActiveTools().some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics");
+  const hasLsp = () => pi.getActiveTools().some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics" && t !== "lsp_enable");
   function guidance(prompt: string) {
     const tools = pi.getActiveTools();
     const role = isWorker() ? "Scope edits to relevant ranges; check available diagnostics afterward."
@@ -50,7 +50,9 @@ export default function workflow(pi: ExtensionAPI) {
       : tools.includes("grep") && !tools.includes("edit") && !tools.includes("apply_patch")
         ? "Map files and symbols before reading bodies." : "";
     const semantic = navigation !== "text" && hasLsp();
-    const route = !semantic ? "Prefer text search for navigation."
+    const route = !semantic && navigation !== "text" && tools.includes("lsp_enable")
+      ? "Call lsp_enable before semantic lookups or diagnostics."
+      : !semantic ? "Prefer text search for navigation."
       : navigation === "semantic" ? "Prefer available LSP navigation. Search only for missing context or on failure."
       : /\b(rename|usages?|references?|callers?|impact)\b/i.test(prompt) ? "Find references before inspecting affected callers."
       : /\b(type errors?|diagnostics?|typecheck)\b/i.test(prompt) ? "Start with diagnostics, then inspect definitions."
@@ -198,7 +200,8 @@ export default function workflow(pi: ExtensionAPI) {
         seen.clear();
         failed.clear();
       } else if (arg && arg !== "stats") navigation = arg;
-      const rows = [`Navigation: ${navigation} | LSP tools: ${hasLsp() ? "available" : "unavailable"}`];
+      const status = hasLsp() ? "available" : pi.getActiveTools().includes("lsp_enable") ? "deferred" : "unavailable";
+      const rows = [`Navigation: ${navigation} | LSP tools: ${status}`];
       if (arg === "stats" || arg === "reset") {
         rows.push("Session: calls / estimated result tokens");
         const keys = Object.keys(counts.calls) as (keyof typeof counts.calls)[];

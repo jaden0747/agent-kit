@@ -44,6 +44,53 @@ test('role defaults preserve model, thinking, custom restrictions and reviewer i
   assert.ok(!roles.reviewer.tools.some(name => ['powershell', 'bash', 'edit', 'write', 'apply_patch'].includes(name)));
 });
 
+test('lazy LSP migrates kit roles but not restricted profiles', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
+  const settings = {};
+  configureAgents(settings, managed);
+  const roles = settings.subagents.agentOverrides;
+  const expected = structuredClone(roles);
+  for (const role of ['worker', 'scout', 'reviewer']) {
+    const path = roles[role].tools.pop();
+    assert.match(path, /lsp-lazy\.ts$/);
+    assert.equal(roles[role].tools.at(-1), 'lsp_enable');
+    roles[role].subagentOnlyExtensions.push(path);
+  }
+  configureAgents(settings, managed);
+  assert.deepEqual(roles, expected);
+  roles.scout.tools = ['read', 'lsp_hover'];
+  roles.scout.subagentOnlyExtensions.pop();
+  const restricted = structuredClone(roles.scout);
+  configureAgents(settings, managed);
+  assert.deepEqual(roles.scout, restricted);
+});
+
+test('lazy LSP follows custom profile capabilities without granting access', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
+  const settings = {};
+  configureAgents(settings, managed);
+  const roles = settings.subagents.agentOverrides;
+  const tools = roles.worker.tools.slice(0, -2);
+  const adapter = roles.worker.subagentOnlyExtensions.find(path => path.includes('pi-lsp-adapter'));
+  roles.architect = { tools: [...tools], extensions: [adapter], excludeTools: false };
+  roles.mapper = { tools: [...tools], subagentOnlyExtensions: [adapter] };
+  roles.partial = { tools: tools.slice(0, -1), extensions: [adapter] };
+  roles.blocked = { tools, excludeTools: [' lsp_hover '], extensions: [adapter] };
+  roles.plain = { tools, extensions: [] };
+  const before = structuredClone(roles);
+  configureAgents(settings, managed);
+  configureAgents(settings, managed);
+  for (const key of ['partial', 'blocked', 'plain']) assert.deepEqual(roles[key], before[key]);
+  for (const key of ['architect', 'mapper']) {
+    assert.deepEqual(roles[key].tools.slice(0, -2), tools);
+    const project = { ...roles[key], extensions: [adapter], subagentOnlyExtensions: [] };
+    assert.ok(project.tools.includes('lsp_enable'));
+    assert.match(project.tools.at(-1), /lsp-lazy\.ts$/);
+    const paths = roles[key].extensions ?? roles[key].subagentOnlyExtensions;
+    assert.deepEqual(paths, [adapter]);
+  }
+});
+
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'agent-kit-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

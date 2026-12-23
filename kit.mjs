@@ -313,6 +313,7 @@ export function configureAgents(settings, managed, platform = process.platform) 
   const legacy = join(npmDir, 'node_modules/pi-lsp/extensions/pi-lsp/index.ts');
   const lsp = join(npmDir, 'node_modules/pi-lsp-adapter/src/index.ts');
   const workflow = join(agent, 'extensions/workflow.ts');
+  const lazyLsp = join(agent, 'extensions/lsp-lazy.ts');
   const compat = managed.has('pi-openai-codex-compat');
   const symbols = ['lsp_document_symbols', 'lsp_workspace_symbols', 'lsp_more'];
   const navigation = ['lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references', ...symbols];
@@ -331,7 +332,6 @@ export function configureAgents(settings, managed, platform = process.platform) 
       if (Array.isArray(profile.tools))
         profile.tools = [...new Set(profile.tools.flatMap(t => t === 'lsp_symbols' ? symbols : [t]))];
     }
-    // Never replace a user's custom capability ceiling or extension selection.
     if (profile.tools !== undefined || profile.extensions !== undefined ||
         profile.subagentOnlyExtensions !== undefined || existsSync(join(agent, 'agents', `${role}.md`))) continue;
     profile.tools = [...tools, ...navigation];
@@ -339,6 +339,23 @@ export function configureAgents(settings, managed, platform = process.platform) 
       ...shared, lsp, workflow,
       ...(role === 'worker' && compat ? [join(npmDir, 'node_modules/pi-openai-codex-compat/extensions/index.ts')] : []),
     ];
+  }
+  // Match capabilities, not role names. Never add the adapter or infer permissions.
+  for (const profile of Object.values(overrides)) {
+    if (!Array.isArray(profile?.tools) || !navigation.every(name => profile.tools.includes(name))) continue;
+    const excluded = profile.excludeTools === false ? [] : profile.excludeTools ?? [];
+    if (!Array.isArray(excluded) || excluded.some(name => typeof name !== 'string' ||
+        name.trim() === 'lsp_enable' || navigation.includes(name.trim()))) continue;
+    const extensions = [profile.subagentOnlyExtensions, profile.extensions]
+      .find(list => Array.isArray(list) && list.includes(lsp));
+    if (!extensions) continue;
+    // A path in tools loads its provider even if a project replaces extensions.
+    // Keep both in the same override field so they are inherited together.
+    for (const field of ['subagentOnlyExtensions', 'extensions']) {
+      if (Array.isArray(profile[field]) && profile[field].includes(lazyLsp))
+        profile[field] = profile[field].filter(path => path !== lazyLsp);
+    }
+    profile.tools = [...new Set([...profile.tools, 'lsp_enable', lazyLsp])];
   }
 }
 
