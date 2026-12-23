@@ -134,6 +134,8 @@ Run `/skill:ponytail` to activate the [standalone Ponytail skill](https://github
 
 The kit disables Codex image generation. Install and update merge only `imageGeneration` into `~/.pi/agent/openai-codex-compat.json`. Capture reads just that boolean and keeps the previous kit value if absent. Project or environment overrides can still take precedence.
 
+OpenUI (`pi-openui`) starts with just `openui_enable`. Asking for an interactive chart, diagram, dashboard or choice lets Pi activate `render_widget` and its prompt rules for the session. Try `/openui-gallery` without a model request. This defers model context, not extension startup.
+
 Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-search.json` and `~/.pi/agent/extensions/subagent/config.json`, preserving explicit choices. Restart Pi and start a fresh session. Only `web_enable` and `subagents_enable` load initially, even on models that normally load both full tool sets. First use can cost a prompt-cache miss. Set `"toolActivation": "auto"` in either file to restore model-dependent behavior.
 
 `resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.

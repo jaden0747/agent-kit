@@ -21,7 +21,8 @@
       "npm:pi-antigravity-acp-provider@0.1.26",
       "npm:pi-web-access@0.48.0",
       "npm:pi-lsp-adapter@0.2.1",
-      "npm:pi-vimify@0.10.0"
+      "npm:pi-vimify@0.10.0",
+      "npm:pi-openui@0.5.0"
     ]
   },
   "removed": {

@@ -14,7 +14,31 @@ const stub = registerHooks({
 });
 const { default: workflow } = await import("../resources/extensions/workflow.ts");
 const { default: lazyLsp } = await import("../resources/extensions/lsp-lazy.ts");
+const { default: lazyOpenUI } = await import("../resources/extensions/openui-lazy.ts");
 stub.deregister();
+
+test("OpenUI defers widget prompts until enabled and respects tool restrictions", async () => {
+  let active = ["read", "openui_enable", "render_widget"], loader;
+  const hooks = {};
+  lazyOpenUI({
+    on(event, fn) { hooks[event] = fn; },
+    registerTool(tool) { loader = tool; },
+    getActiveTools: () => active,
+    setActiveTools(next) { active = next; },
+  });
+  hooks.session_start();
+  hooks.before_agent_start();
+  assert.deepEqual(active, ["read", "openui_enable"]);
+  await loader.execute();
+  hooks.before_agent_start();
+  assert.deepEqual(active, ["read", "render_widget"]);
+  hooks.session_start();
+  assert.deepEqual(active, ["read", "openui_enable"]);
+  active = ["read"];
+  hooks.before_agent_start();
+  await assert.rejects(loader.execute(), /restricted/);
+  assert.deepEqual(active, ["read"]);
+});
 
 test("LSP loader defers all seven tools, resets and respects restricted selections", async () => {
   const names = ["lsp_diagnostics", "lsp_hover", "lsp_definition", "lsp_references",
