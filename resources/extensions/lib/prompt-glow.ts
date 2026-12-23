@@ -60,12 +60,16 @@ export interface GlowBorderPainter {
   paintRule(count: number, startCol: number, totalWidth: number, state: GlowClockSnapshot, bottom: boolean): string;
 }
 
+function isIdle(mode: GlowMode) {
+  return mode === "READY" || mode === "WAITING";
+}
+
 export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"]): GlowBorderPainter {
   const dimColor = theme.colors?.dim ?? theme.colors?.border ?? rgbColor(134, 134, 134);
   const mintPalette = buildColorRamp(dimColor, rgbColor(115, 255, 195));
   const coralPalette = buildColorRamp(dimColor, rgbColor(255, 116, 101));
 
-  const colorAt = (state: GlowClockSnapshot, x: number, bottom: boolean): Color => {
+  const colorAt = (state: GlowClockSnapshot & { idleColor?: Color }, x: number, bottom: boolean): Color => {
     const clampedX = Math.max(0, Math.min(1, x));
     if (state.mode === "COMPACTING") {
       const idx = Math.min(
@@ -75,6 +79,12 @@ export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"]):
       return auroraPalette[idx]!;
     }
     const position = bottom ? 1 - clampedX / 2 : clampedX / 2;
+    if (state.idleColor) {
+      const phase = (state.elapsed % 3600) / 3600;
+      const distance = ((position - phase + 1.5) % 1) - 0.5;
+      const intensity = 0.12 + 0.55 * Math.exp(-(distance * distance) / 0.012);
+      return mixColors(dimColor, state.idleColor, intensity, "srgb");
+    }
     if (isWorkingGlowMode(state.mode)) {
       const phase = (position + 1 - (state.elapsed % 6000) / 6000) % 1;
       const idx = Math.min(auroraPalette.length - 1, Math.max(0, Math.floor(phase * auroraPalette.length)));
@@ -142,6 +152,13 @@ export function toolActivity(name: string, args?: { path?: unknown; command?: un
 export function installGlow(ctx: ExtensionContext, fps: number) {
   if (ctx.mode !== "tui" || ctx.ui.getEditorComponent()) return;
   const { theme } = ctx.ui;
+  function effortColor() {
+    return ({
+      off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
+      low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
+      high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
+    })[ctx.thinkingLevel ?? "off"] ?? theme.colors.accent ?? rgbColor(116, 226, 255);
+  }
   const painter = createGlowBorderPainter(theme);
   const frames = ["·", "✢", "✳", "✶", "✻", "✽", "✻", "✶", "✳", "✢"];
   let submittedAt = -Infinity;
@@ -166,9 +183,11 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   let elapsed = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
   let repaint: (() => void) | undefined;
+  let insertMode = false;
 
   function currentSnapshot(): GlowClockSnapshot {
-    return { mode, started, elapsed, active: Boolean(timer) };
+    // The idle wave drives only the editor, never the shared working clock.
+    return { mode, started, elapsed, active: !isIdle(mode) && Boolean(timer) };
   }
 
   function publishGlowState() {
@@ -179,7 +198,9 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
   class GlowEditor extends CustomEditor {
     private glow(line: string, width: number, bottom: boolean): string {
       if (!timer || width <= 0) return line;
-      const snapshot = currentSnapshot();
+      const snapshot = isIdle(mode)
+        ? { ...currentSnapshot(), elapsed: performance.now(), idleColor: effortColor() }
+        : currentSnapshot();
       // Keep Pi's spinner, status and scroll labels in place.
       return line.replace(/─+/g, (rule, offset) => {
         const start = visibleWidth(line.slice(0, offset));
@@ -198,11 +219,7 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
       const letters = Array.from(word);
       const center = (elapsed % 1800) / 1800 * (letters.length + 8) - 4;
       const dotsStart = word.endsWith("...") ? letters.length - 3 : letters.length;
-      const base = ({
-        off: theme.colors.thinkingOff, minimal: theme.colors.thinkingMinimal,
-        low: theme.colors.thinkingLow, medium: theme.colors.thinkingMedium,
-        high: theme.colors.thinkingHigh, xhigh: theme.colors.thinkingXhigh, max: theme.colors.thinkingMax,
-      })[ctx.thinkingLevel ?? "off"] ?? theme.colors.accent ?? rgbColor(116, 226, 255);
+      const base = effortColor();
       const shaded = status.replace(word, () => letters.map((char, i) => {
         const distance = Math.abs(i - center);
         const glyph = i >= dotsStart ? (distance < 0.65 ? "˙" : distance < 1.65 ? "·" : ".") : char;
@@ -222,8 +239,15 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
     return new GlowEditor(tui, theme, kb, { embedWorkingStatus: true });
   });
 
-  function startTimer() {
+  function syncTimer() {
+    if (isIdle(mode) && !insertMode) {
+      clearInterval(timer);
+      timer = undefined;
+      return;
+    }
+    if (timer) return;
     timer = setInterval(() => {
+      if (isIdle(mode)) return repaint?.();
       elapsed = performance.now() - started;
       if ((mode === "COMPLETE" || mode === "ERROR") && elapsed >= pulseMs) {
         setMode("READY");
@@ -245,14 +269,10 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
       updateWord();
       return;
     }
-    clearInterval(timer);
-    timer = undefined;
     elapsed = 0;
     updateWord();
-    if (mode !== "READY" && mode !== "WAITING") {
-      started = performance.now();
-      startTimer();
-    }
+    started = isIdle(mode) ? 0 : performance.now();
+    syncTimer();
     publishGlowState();
     repaint?.();
   }
@@ -262,10 +282,25 @@ export function installGlow(ctx: ExtensionContext, fps: number) {
       fps = next;
       if (timer) {
         clearInterval(timer);
-        startTimer();
+        timer = undefined;
+        syncTimer();
       }
     },
     beginPrompt() { submittedAt = performance.now(); },
+    setInsertMode(enabled: boolean) {
+      if (enabled === insertMode) return false;
+      insertMode = enabled;
+      if (!isIdle(mode)) return false;
+      syncTimer();
+      repaint?.();
+      return Boolean(repaint);
+    },
+    dispose() {
+      insertMode = false;
+      setMode("READY");
+      syncTimer();
+      repaint = undefined;
+    },
     setToolLabel(label: string) {
       if (toolLabel === label) return;
       toolLabel = label;

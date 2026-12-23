@@ -413,6 +413,79 @@ test("prompt-glow classifies toolActivity safely, renders gradients, and transit
   assert.equal(getPromptGlowState()?.mode, "READY");
 });
 
+test("insert wave batches borders and manages timers across mode and FPS changes", t => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const originalSet = globalThis.setInterval;
+  const originalClear = globalThis.clearInterval;
+  const timers = new Set();
+  globalThis.setInterval = (fn, delay) => {
+    const timer = { fn, delay, unref() {} };
+    timers.add(timer);
+    return timer;
+  };
+  globalThis.clearInterval = timer => timers.delete(timer);
+  t.after(() => { globalThis.setInterval = originalSet; globalThis.clearInterval = originalClear; });
+  const session = createMockContext({ thinkingLevel: "high" });
+  let calls = 0;
+  session.ctx.ui.theme.style = text => { calls++; return text; };
+  const glow = installGlow(session.ctx, 20);
+  assert.ok(glow);
+  const editor = session.editorComponent;
+  const before = session.tui.renderRequests;
+  glow.setInsertMode(true);
+  glow.setInsertMode(true);
+  assert.equal(session.tui.renderRequests, before + 1);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers][0].delay, 50);
+  const idleClock = getPromptGlowState();
+  [...timers][0].fn();
+  assert.equal(session.tui.renderRequests, before + 2);
+  assert.equal(getPromptGlowState(), idleClock);
+  assert.equal(editor.render(160)[0].length, 160);
+  if (process.platform === "win32" || process.platform === "linux" || process.env.TMUX)
+    assert.ok(calls <= 64, `expected batched borders, got ${calls} styles`);
+  assert.equal(getPromptGlowState()?.active, false);
+  glow.setFps(10);
+  assert.equal(timers.size, 1);
+  assert.equal([...timers][0].delay, 100);
+  glow("THINKING");
+  assert.equal(timers.size, 1);
+  assert.equal(getPromptGlowState()?.active, true);
+  const workingTimer = [...timers][0];
+  glow.setInsertMode(false);
+  assert.ok(timers.has(workingTimer));
+  glow("WAITING");
+  assert.equal(timers.size, 0);
+  glow.setInsertMode(true);
+  assert.equal(timers.size, 1);
+  assert.equal(getPromptGlowState()?.mode, "WAITING");
+  assert.equal(getPromptGlowState()?.active, false);
+  for (const pulse of ["COMPLETE", "ERROR"]) {
+    glow(pulse);
+    glow.setInsertMode(pulse === "COMPLETE");
+    assert.equal(timers.size, 1);
+    now += 450;
+    [...timers][0].fn();
+    assert.equal(getPromptGlowState()?.mode, pulse);
+    assert.equal(getPromptGlowState()?.active, true);
+    now += 450;
+    [...timers][0].fn();
+    assert.equal(getPromptGlowState()?.mode, "READY");
+    assert.equal(getPromptGlowState()?.active, false);
+    assert.equal(timers.size, pulse === "COMPLETE" ? 1 : 0);
+  }
+  glow.setInsertMode(true);
+  glow.setInsertMode(false);
+  assert.equal(timers.size, 0);
+  calls = 0;
+  editor.render(160);
+  assert.equal(calls, 0, "normal mode has no idle wave");
+  glow.setInsertMode(true);
+  glow.dispose();
+  assert.equal(timers.size, 0);
+});
+
 test("vscode-powerline runs full lifecycle and registers commands without errors", async () => {
   const harness = createMockPi();
   vscodePowerlineExtension(harness.pi);

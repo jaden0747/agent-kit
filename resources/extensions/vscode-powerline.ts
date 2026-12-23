@@ -158,6 +158,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   function enableGlow(ctx: ExtensionContext) {
     if (ctx.mode !== "tui" || glow || !selectedModel(ctx)) return;
     glow = installGlow(ctx, GLOW_RATES[glowRate]);
+    glow?.setInsertMode(vimMode === "insert");
     if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
   }
 
@@ -273,7 +274,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         if (!next || next === vimMode) return;
         vimMode = next;
         if (next !== "normal") lastNormalCtrlCAt = 0;
-        requestRender();
+        if (!glow?.setInsertMode(next === "insert")) requestRender();
       }),
     );
     if (typeof ctx.ui.onTerminalInput === "function") {
@@ -311,6 +312,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       cachepointLoaded = false;
       vimMode = undefined;
     }
+    glow?.setInsertMode(vimMode === "insert");
     activeTools.clear();
     activity = "READY";
 
@@ -537,7 +539,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     ++gitRevision;
     for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
     subagents.clear();
-    glow?.("READY");
+    glow?.dispose();
     glow = undefined;
     running = false;
   });

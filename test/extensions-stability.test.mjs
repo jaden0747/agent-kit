@@ -84,11 +84,24 @@ test("vscode-powerline shows pi-vimify mode pill in standard and zen footers", a
   hasVimify = true;
   await harness.emit("session_start", {}, session.ctx);
   await harness.emit("resources_discover", {}, session.ctx);
+  const borderGlows = () => {
+    let styled = false;
+    const original = session.theme.style;
+    session.theme.style = text => { styled = true; return text; };
+    try {
+      session.editorComponent.render(60);
+      return styled;
+    } finally {
+      session.theme.style = original;
+    }
+  };
+  assert.equal(borderGlows(), true);
   top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
   assert.ok(top.startsWith("  INSERT "));
 
   // Updates live on vimify:ModeChanged and ignores invalid payloads.
   harness.pi.events.emit("vimify:ModeChanged", { mode: "normal", previousMode: "insert" });
+  assert.equal(borderGlows(), false);
   top = stripVTControlCharacters(session.footerComponent.render(100)[0]);
   assert.ok(top.startsWith("  NORMAL "));
 
@@ -111,6 +124,8 @@ test("vscode-powerline shows pi-vimify mode pill in standard and zen footers", a
   const narrowZen = stripVTControlCharacters(session.footerComponent.render(16)[0]);
   assert.ok(narrowZen.length <= 16, `narrow zen overflowed 16: '${narrowZen}' (${narrowZen.length})`);
 
+  harness.pi.events.emit("vimify:ModeChanged", { mode: "insert", previousMode: "visual-block" });
+  assert.equal(borderGlows(), true);
   await harness.emit("session_shutdown", {}, session.ctx);
 });
 
