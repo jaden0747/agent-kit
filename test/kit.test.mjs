@@ -625,7 +625,17 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   writeFileSync(settings, JSON.stringify({ packages: ['npm:pi-subagents@0.91.0'], theme: 'custom' }));
   mkdirSync(join(agent, 'pi-subagents'), { recursive: true, mode: 0o755 });
   unlinkSync(join(agent, 'extensions/herdr-agent-state.ts'));
+  const plugin = join(agent, 'npm/node_modules/pi-subagents');
+  mkdirSync(plugin, { recursive: true });
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({ version: '0.90.0' }));
+  assert.throws(() => run('repair-herdr'), /requires pi-subagents >=0.91.0/);
+  assert.equal(JSON.parse(readFileSync(settings)).subagents, undefined);
+  writeFileSync(join(plugin, 'package.json'), JSON.stringify({ version: '0.91.0' }));
+  const config = join(agent, 'extensions/subagent/config.json');
+  mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
+  writeFileSync(config, JSON.stringify({ toolActivation: 'dynamic', keep: true }));
   run('repair-herdr');
+  assert.deepEqual(JSON.parse(readFileSync(config)), { keep: true });
   const repaired = JSON.parse(readFileSync(settings));
   assert.equal(repaired.theme, 'custom');
   assert.equal(repaired.subagents.agentOverrides.scout.machine, 'local');

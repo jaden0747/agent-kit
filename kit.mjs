@@ -636,6 +636,15 @@ function prepareHerdrLocks() {
   }
 }
 
+function planSubagentMigration(plan) {
+  if (!existsSync(join(home, subagentRel))) return;
+  const options = packageSettings(subagentRel);
+  if (Object.hasOwn(options, 'toolActivation')) {
+    const { toolActivation: _removed, ...rest } = options;
+    plan(subagentRel, format(rest), 0o600);
+  }
+}
+
 // Repair an existing installation over SSH without running a full kit update.
 function repairHerdr() {
   const bin = findHerdrBin();
@@ -649,16 +658,20 @@ function repairHerdr() {
     const local = json(settings);
     if (!local.packages?.some(p => pkgName(p?.source ?? p) === 'pi-subagents'))
       throw Error('Install pi-subagents first.');
+    const [major, minor] = pluginVersion('pi-subagents').split('.').map(Number);
+    if (!(major > 0 || (major === 0 && minor >= 91)))
+      throw Error('Herdr placement requires pi-subagents >=0.91.0. Run: pi install npm:pi-subagents@0.91.0 --no-approve');
     const before = format(local);
     configureHerdrTabs(local);
     const data = format(local);
     if (!before.equals(data)) changes.push({ rel: '.pi/agent/settings.json', old: readFileSync(settings), data });
+    planSubagentMigration((rel, data) => changes.push({ rel, data, old: readFileSync(join(home, rel)) }));
   }
   backupPlannedChanges(changes, [], []);
   if (tabs) prepareHerdrLocks();
   execFileSync(bin, ['integration', 'install', 'pi'], { cwd: home, stdio: 'inherit' });
   if (!existsSync(integration)) throw Error(`Missing Herdr integration: ${integration}`);
-  for (const change of changes) write(settings, change.data, 0o600);
+  for (const change of changes) write(join(home, change.rel), change.data, 0o600);
   console.log(tabs ? 'Herdr integration and local tab setup complete.' : 'Herdr integration installed. Use WSL for Pi subagent tabs.');
 }
 
@@ -702,13 +715,7 @@ function planInstallChanges(imageGeneration, managed, merged, tabs) {
       plan(rel, format({ ...options, toolActivation: 'dynamic' }), 0o600);
     }
   }
-  if (managed.has('pi-subagents') && existsSync(join(home, subagentRel))) {
-    const options = packageSettings(subagentRel);
-    if (Object.hasOwn(options, 'toolActivation')) {
-      const { toolActivation: _removed, ...rest } = options;
-      plan(subagentRel, format(rest), 0o600);
-    }
-  }
+  if (managed.has('pi-subagents')) planSubagentMigration(plan);
   return { currentFileSet, changes };
 }
 
