@@ -1,6 +1,26 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+// Serialize short read/modify/write operations across Pi processes. Never hold
+// this lock across UI interaction, or steal a slow writer's lock by age.
+export async function withFileLock<T>(filePath: string, mutate: () => T): Promise<T> {
+  mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
+  const lock = `${filePath}.lock`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      mkdirSync(lock, { mode: 0o700 });
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (attempt >= 50) throw Error(`Store busy; retry or check for an abandoned lock: ${lock}`);
+      await delay(20);
+    }
+  }
+  try { return await mutate(); }
+  finally { rmdirSync(lock); }
+}
 
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -27,6 +47,10 @@ export interface WriteJsonAtomicOptions {
  * Atomically writes formatted JSON via a unique `wx` temp file and rename, cleaning up on error.
  */
 export function writeJsonAtomic(filePath: string, value: unknown, options: WriteJsonAtomicOptions = {}): void {
+  writeTextAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`, options);
+}
+
+export function writeTextAtomic(filePath: string, payload: string, options: WriteJsonAtomicOptions = {}): void {
   const { mode, dirMode } = options;
   const resolvedDirMode = dirMode ?? (mode === 0o600 ? 0o700 : undefined);
   mkdirSync(dirname(filePath), {
@@ -35,7 +59,6 @@ export function writeJsonAtomic(filePath: string, value: unknown, options: Write
   });
 
   const tempPath = `${filePath}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  const payload = `${JSON.stringify(value, null, 2)}\n`;
   try {
     writeFileSync(tempPath, payload, {
       encoding: "utf8",

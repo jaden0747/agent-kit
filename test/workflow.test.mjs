@@ -109,11 +109,10 @@ test("LSP loader defers all seven tools, resets and respects restricted selectio
   assert.deepEqual(stale.active(), ["read", "lsp_enable", "lsp_hover"]);
 });
 
-function setup(t) {
-  const dir = mkdtempSync(join(tmpdir(), "workflow-"));
+function setup(t, dir = mkdtempSync(join(tmpdir(), "workflow-"))) {
   const old = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
-  t.after(() => {
+  if (old !== dir) t.after(() => {
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = old;
     rmSync(dir, { recursive: true, force: true });
@@ -130,8 +129,28 @@ function setup(t) {
   };
   workflow(pi);
   hooks.session_start({}, ctx);
-  return { hooks, tools, ctx, pi, branch, commands };
+  return { hooks, tools, ctx, pi, branch, commands, dir };
 }
+
+test("two sessions merge notes and never restore cleared project memory", async t => {
+  const a = setup(t);
+  const notes = (session, arg) => session.commands['project-memory'].handler(arg, session.ctx);
+  const injected = session => {
+    session.hooks.before_agent_start({ messageType: "user", prompt: "notes", systemPrompt: "" });
+    return session.hooks.context({ messages: [{ role: "user" }] })?.messages[0].content ?? "";
+  };
+  await notes(a, 'add obsolete');
+  const b = setup(t, a.dir);
+  await notes(a, 'clear');
+  assert.equal(injected(b), '');
+  await Promise.all([notes(b, 'add beta'), notes(a, 'add alpha')]);
+  for (const session of [a, b]) {
+    const text = injected(session);
+    assert.doesNotMatch(text, /obsolete/);
+    assert.match(text, /alpha/);
+    assert.match(text, /beta/);
+  }
+});
 
 test("completed checklist markers are case insensitive in model context", async t => {
   const { hooks, tools, ctx } = setup(t);
@@ -222,7 +241,7 @@ test("worker startup selects each mode before guidance and reports branch usage"
 
 test("notes survive reload; checklist follows branch; effort stays unchanged", async t => {
   const { hooks, ctx, tools, pi, branch } = setup(t);
-  hooks.input({ source: "interactive", text: "remember: use pnpm" });
+  await hooks.input({ source: "interactive", text: "remember: use pnpm" }, ctx);
   await tools.kit_tasks.execute("", { lines: ["[ ] build"] }, null, null, ctx);
   hooks.session_start({}, ctx);
   hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" });

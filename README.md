@@ -70,6 +70,8 @@ Existing registered servers and custom commands are retained, including earlier 
 
 Install seeds user-level tool overrides for `worker`, `scout` and `reviewer` when no custom tool or extension selection exists. All three get LSP. Worker and scout use PowerShell on Windows or bash elsewhere. Reviewer gets no shell or editing tools. Worker also gets `kit_tasks`, Codex `apply_patch` when installed, and `kit_worker_status` to inspect navigation, thinking and tools without nested Pi commands. Researcher and evidence-auditor explicitly load the web provider for foreground runs. Existing model and thinking overrides are preserved. Restart Pi after installing.
 
+Install also repairs missing provider paths for older profiles matching the full kit tool list including `lsp_enable`, without explicit extension lists, exclusions, shared child extensions or a local Markdown profile. Doctor checks configured and installed pins separately and warns about missing foreground providers. Review warnings manually for custom profiles.
+
 ## Live statusline
 
 - `/glow-fps` shows the current prompt glow rate. Use `/glow-fps low` (12.5 FPS) or `/glow-fps high` (20 FPS, default) until reload or restart.
@@ -140,12 +142,14 @@ Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-s
 
 `resources/extensions/subagents-lazy.ts` replaces the nine core pi-subagents 0.91 tools with `subagents_enable` until first use. The tools become available on the next model request. Partial tool sets (including wait-only children), `contact_supervisor`, and native tool search are left alone.
 
-`resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.
+`resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. Inside Herdr Desktop App / Herdr Core (`HC_TERMINAL_ID` set with a shell tool available), it routes delegation through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) so child Pi sessions appear in the Herdr side panel on Windows, macOS, and Linux (see `/skill:herdr-subagents` and `resources/herdrTemplates/`, installed to `~/.config/herdr-core/templates` on Unix and `%APPDATA%\herdr-core\templates` on Windows). Outside Herdr Core (such as Rex terminal or headless runs), it directs the model to `pi-subagents` (`subagents_enable` if needed, then `subagent`). It does not activate tools, authorize delegation, or launch agents itself.
 
 `resources/agents/` installs user-level `pi-subagents` profiles (`antigravity-agent` for read-only `agy --mode plan --model gemini-4-neon-high` analysis and `antigravity-agent-writer` for `agy --mode accept-edits --model gemini-4-hydrogen-high` file edits) into `~/.pi/agent/agents/`. Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
 
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
-Capture is manual, not a background sync. It copies supported source files from `~/.pi/agent/{extensions,themes,agents,skills}` and `~/.agents/skills`, prunes files that were deleted locally from `resources/`, records retired files and plugins in `kit.json` so other machines remove them cleanly on update, and pins installed npm plugin versions. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
+Capture is manual, not a background sync. It copies supported files from `~/.pi/agent/{extensions,themes,agents,skills}`, `~/.agents/skills` and the Herdr templates directory, and pins installed npm plugins. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
+
+Only files and packages recorded by a prior install in `~/.agent-kit-state.json` qualify for automatic pruning or retirement. Capture preserves newly pulled entries absent locally. Install preserves unowned items listed in `kit.json` as removed. Capture alone does not establish ownership; install after capturing new resources to track them. If the state file is lost, review leftovers manually.
 
 No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Only install revisions you trust: Pi extensions and npm packages execute code.

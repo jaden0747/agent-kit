@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, normalize } from 'node:path';
 
 // One sample only. Never echo or persist unknown input (including pasted text).
 async function testEnter() {
@@ -29,14 +29,16 @@ async function testEnter() {
   }
 }
 
-export async function doctor({ args, repo, home, agent, roots, exec, json, files, pkgName, pluginVersion }) {
+export async function doctor({ args, repo, home, agent, roots, resolveRoot, exec, json, files, pkgName, pluginVersion }) {
   const managedRoots = roots ?? {
     extensions: '.pi/agent/extensions',
     themes: '.pi/agent/themes',
     agents: '.pi/agent/agents',
     skills: '.agents/skills',
     piSkills: '.pi/agent/skills',
+    herdrTemplates: '.config/herdr-core/templates',
   };
+  const rootDir = resolveRoot ?? (relRoot => join(home, relRoot));
   const kit = json(join(repo, 'kit.json'));
   const win = process.platform === 'win32';
   const pi = win ? 'pi.cmd' : 'pi';
@@ -84,18 +86,36 @@ export async function doctor({ args, repo, home, agent, roots, exec, json, files
     const srcDir = join(repo, 'resources', key);
     const expected = [...files(srcDir, relRoot)];
     const changed = expected.filter(file => {
-      try { return !readFileSync(join(srcDir, file)).equals(readFileSync(join(home, relRoot, file))); }
+      try { return !readFileSync(join(srcDir, file)).equals(readFileSync(join(rootDir(relRoot), file))); }
       catch { return true; }
     });
     check(!changed.length, `${key}: ${expected.length - changed.length}/${expected.length} files match`, `missing or different: ${changed.join(', ')}`);
   }
   if (settings.theme !== kit.settings.theme) report('WARN', `Kit theme ${kit.settings.theme} is not selected`);
-  const configured = new Set((settings.packages ?? []).map(p => pkgName(p?.source ?? p)));
+  const configured = (settings.packages ?? []).map(p => p?.source ?? p);
   const missing = kit.settings.packages.filter(spec => {
     const name = pkgName(spec);
-    try { return !configured.has(name) || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
+    const matches = configured.filter(source => pkgName(source) === name);
+    try { return matches.length !== 1 || matches[0] !== spec || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
   });
   check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
+  const subagents = settings.subagents;
+  for (const [role, profile] of Object.entries(subagents?.agentOverrides ?? {})) {
+    if (!Array.isArray(profile?.tools)) continue;
+    const paths = [profile.tools, profile.extensions, profile.subagentOnlyExtensions ?? subagents.defaultSubagentOnlyExtensions]
+      .filter(Array.isArray).flat().filter(p => typeof p === 'string').map(p => normalize(p));
+    const required = [];
+    if (profile.tools.some(tool => typeof tool === 'string' && tool.startsWith('lsp_')))
+      required.push('npm/node_modules/pi-lsp-adapter/src/index.ts');
+    if (profile.tools.includes('lsp_enable')) required.push('extensions/lsp-lazy.ts');
+    if (profile.tools.some(tool => tool === 'kit_tasks' || tool === 'kit_worker_status')) required.push('extensions/workflow.ts');
+    if (profile.tools.includes('apply_patch')) required.push('npm/node_modules/pi-openai-codex-compat/extensions/index.ts');
+    for (const rel of required) {
+      const path = join(agent, rel);
+      if (!paths.includes(path) || !existsSync(path))
+        report('WARN', `${role}: could not confirm foreground tool provider ${rel}; check tools and subagentOnlyExtensions`);
+    }
+  }
   const provider = settings.defaultProvider ?? kit.settings.defaultProvider;
   if (piReady && typeof provider === 'string' && /^[a-z0-9][\w.-]*$/i.test(provider)) {
     try {

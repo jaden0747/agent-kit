@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { withFileLock } from "./lib/atomic-json.ts";
 import {
   defaultStorePath,
   deletePrompt,
@@ -68,23 +69,40 @@ function safeLoadPrompts(ctx?: ExtensionCommandContext): StashedPrompt[] | undef
   }
 }
 
-function safeSavePrompts(prompts: readonly StashedPrompt[], ctx: ExtensionCommandContext): boolean {
+async function changePrompt<T extends { prompts: StashedPrompt[] }>(
+  ctx: ExtensionCommandContext, name: string, expected: StashedPrompt | undefined,
+  change: (latest: StashedPrompt[]) => T,
+): Promise<T | undefined> {
+  const path = storePath();
   try {
-    savePrompts(storePath(), prompts);
-    invalidateCompletionCache();
-    return true;
+    return await withFileLock(path, () => {
+      const latest = loadPrompts(path);
+      const current = findPromptByName(latest, name);
+      // Last-use metadata may change while the editor is open; content may not.
+      if (current?.id !== expected?.id || current?.name !== expected?.name ||
+          current?.updatedAt !== expected?.updatedAt || current?.text !== expected?.text)
+        throw Error(`"${name}" changed in another session. Reopen it and retry.`);
+      const result = change(latest);
+      savePrompts(path, result.prompts);
+      invalidateCompletionCache();
+      return result;
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     ctx.ui.notify(`pstash: failed to save prompts (${message})`, "error");
-    return false;
+    return undefined;
   }
 }
 
-function insertPrompt(prompts: StashedPrompt[], prompt: StashedPrompt, ctx: ExtensionCommandContext): void {
+async function insertPrompt(prompt: StashedPrompt, ctx: ExtensionCommandContext): Promise<void> {
+  const path = storePath();
   try {
-    const latest = safeLoadPrompts() ?? prompts;
-    savePrompts(storePath(), markPromptUsed(latest, prompt.id));
-    invalidateCompletionCache();
+    await withFileLock(path, () => {
+      const latest = loadPrompts(path);
+      if (!latest.some(p => p.id === prompt.id)) return;
+      savePrompts(path, markPromptUsed(latest, prompt.id));
+      invalidateCompletionCache();
+    });
   } catch {
     // Still paste the prompt into the editor even if updating lastUsedAt fails.
   }
@@ -144,11 +162,9 @@ async function saveFlow(
     return { prompts: latestBeforeConfirm };
   }
 
-  const latest = safeLoadPrompts(ctx);
-  if (!latest) return { prompts: latestBeforeConfirm };
-
-  const { prompts: next, entry, replaced } = upsertPrompt(latest, name, text);
-  if (!safeSavePrompts(next, ctx)) return { prompts: latest };
+  const result = await changePrompt(ctx, name, existing, latest => upsertPrompt(latest, name, text));
+  if (!result) return { prompts: latestBeforeConfirm };
+  const { prompts: next, entry, replaced } = result;
   ctx.ui.notify(`${replaced ? "Updated" : "Saved"} prompt "${entry.name}"`, "info");
   return { prompts: next, saved: entry };
 }
@@ -169,18 +185,8 @@ async function editFlow(
     return { prompts, updated: target };
   }
 
-  const latest = safeLoadPrompts(ctx);
-  if (!latest) return { prompts };
-
-  let result: { prompts: StashedPrompt[]; entry: StashedPrompt };
-  try {
-    result = updatePromptText(latest, target.id, edited);
-  } catch (err) {
-    ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
-    return { prompts: latest };
-  }
-
-  if (!safeSavePrompts(result.prompts, ctx)) return { prompts: latest };
+  const result = await changePrompt(ctx, target.name, target, latest => updatePromptText(latest, target.id, edited));
+  if (!result) return { prompts };
   ctx.ui.notify(`Updated prompt "${result.entry.name}"`, "info");
   return { prompts: result.prompts, updated: result.entry };
 }
@@ -197,18 +203,8 @@ async function renameFlow(
     return { prompts, renamed: target };
   }
 
-  const latest = safeLoadPrompts(ctx);
-  if (!latest) return { prompts };
-
-  let result: { prompts: StashedPrompt[]; entry: StashedPrompt };
-  try {
-    result = renamePrompt(latest, target.id, newName);
-  } catch (err) {
-    ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
-    return { prompts: latest };
-  }
-
-  if (!safeSavePrompts(result.prompts, ctx)) return { prompts: latest };
+  const result = await changePrompt(ctx, target.name, target, latest => renamePrompt(latest, target.id, newName));
+  if (!result) return { prompts };
   ctx.ui.notify(`Renamed "${target.name}" → "${result.entry.name}"`, "info");
   return { prompts: result.prompts, renamed: result.entry };
 }
@@ -224,13 +220,10 @@ async function deleteFlow(
   );
   if (!confirmed) return { prompts, deleted: false };
 
-  const latest = safeLoadPrompts(ctx);
-  if (!latest) return { prompts, deleted: false };
-
-  const next = deletePrompt(latest, target.id);
-  if (!safeSavePrompts(next, ctx)) return { prompts: latest, deleted: false };
+  const result = await changePrompt(ctx, target.name, target, latest => ({ prompts: deletePrompt(latest, target.id) }));
+  if (!result) return { prompts, deleted: false };
   ctx.ui.notify(`Deleted prompt "${target.name}"`, "info");
-  return { prompts: next, deleted: true };
+  return { prompts: result.prompts, deleted: true };
 }
 
 async function openPicker(
@@ -278,7 +271,7 @@ async function runBrowseLoop(initialPrompts: StashedPrompt[], ctx: ExtensionComm
     if (result.type === "cancel") return;
 
     if (result.type === "select") {
-      insertPrompt(prompts, result.prompt, ctx);
+      await insertPrompt(result.prompt, ctx);
       return;
     }
 
@@ -377,7 +370,7 @@ export default function pstash(pi: ExtensionAPI) {
             ctx.ui.notify(`No saved prompt named "${command.name}". Run /pstash to browse.`, "warning");
             return;
           }
-          insertPrompt(prompts, match, ctx);
+          await insertPrompt(match, ctx);
           return;
         }
 

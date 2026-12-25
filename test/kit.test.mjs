@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
-import { files, configureAgents, languageConfig } from '../kit.mjs';
+import { files, configureAgents, languageConfig, resolveRootDir } from '../kit.mjs';
 
 test('language setup preserves overrides and selects managed clangd when missing', () => {
   const defaults = languageConfig({}, false);
@@ -42,6 +42,29 @@ test('role defaults preserve model, thinking, custom restrictions and reviewer i
   assert.ok(roles.worker.tools.includes('lsp_more'));
   assert.ok(roles.reviewer.tools.includes('lsp_document_symbols'));
   assert.ok(!roles.reviewer.tools.some(name => ['powershell', 'bash', 'edit', 'write', 'apply_patch'].includes(name)));
+});
+
+test('restores missing Windows kit providers without modifying custom or restricted profiles', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter', 'pi-openai-codex-compat']);
+  const settings = { subagents: { agentOverrides: { scout: { model: 'custom', thinking: 'low' } } } };
+  configureAgents(settings, managed, 'win32');
+  const roles = settings.subagents.agentOverrides;
+  const expected = structuredClone(roles);
+  for (const role of Object.values(roles)) {
+    delete role.subagentOnlyExtensions;
+    role.tools.pop();
+  }
+  const broken = structuredClone(settings);
+  configureAgents(settings, managed, 'win32');
+  configureAgents(settings, managed, 'win32');
+  assert.deepEqual(roles, expected);
+  const custom = broken.subagents.agentOverrides;
+  custom.scout.excludeTools = ['lsp_hover'];
+  custom.worker.tools.splice(0, 1);
+  custom.reviewer.subagentOnlyExtensions = [];
+  const before = structuredClone(broken);
+  configureAgents(broken, managed, 'win32');
+  assert.deepEqual(broken, before);
 });
 
 test('lazy LSP migrates kit roles but not restricted profiles', () => {
@@ -216,6 +239,7 @@ test('installs, captures, and prunes subagent profiles under ~/.pi/agent/agents'
   run('capture');
   assert.equal(readFileSync(join(repoAgents, 'antigravity-agent-writer.md'), 'utf8'), '---\nname: antigravity-agent-writer\n---\nWriter.\n');
 
+  run('install', '--offline'); // Capture alone does not claim ownership.
   unlinkSync(join(installedAgents, 'antigravity-agent-writer.md'));
   run('capture');
   assert.equal(existsSync(join(repoAgents, 'antigravity-agent-writer.md')), false);
@@ -346,3 +370,120 @@ test('doctor verifies skills and piSkills roots and skips Orca skills via root-a
   assert.doesNotMatch(output, /orca-cli/);
 });
 
+test('doctor detects mismatched configured pins and incomplete foreground profiles', async t => {
+  const { doctor } = await import('../doctor.mjs');
+  const home = makeTempDir(t);
+  const logs = [];
+  const prev = process.exitCode;
+  t.mock.method(console, 'log', s => logs.push(s));
+  try {
+    await doctor({
+      args: [], repo: home, home, agent: home, roots: {},
+      exec: () => '1.10.0',
+      json: path => path.endsWith('kit.json')
+        ? { pi: '1.10.0', settings: { packages: ['npm:pi-subagents@0.91.0'] } }
+        : { packages: [{ source: 'npm:pi-subagents@0.90.0' }],
+            subagents: { agentOverrides: { scout: { tools: ['lsp_enable', 'lsp_hover'] } } } },
+      pkgName: spec => spec.split('@')[0], pluginVersion: () => '0.91.0',
+    });
+    assert.equal(process.exitCode, 1);
+    assert.match(logs.join('\n'), /\[FAIL\] Pinned plugins.*0\.91\.0/);
+    assert.match(logs.join('\n'), /scout:.*pi-lsp-adapter/);
+    assert.match(logs.join('\n'), /scout:.*lsp-lazy/);
+  } finally { process.exitCode = prev; }
+});
+
+test('resolveRootDir maps Herdr Core templates to APPDATA on Windows and ~/.config on Unix', () => {
+  assert.equal(
+    resolveRootDir('.config/herdr-core/templates', '/Users/dev', 'darwin', {}),
+    '/Users/dev/.config/herdr-core/templates',
+  );
+  assert.equal(
+    resolveRootDir('.config/herdr-core/templates', 'C:\\Users\\jaden', 'win32', { APPDATA: 'C:\\Users\\jaden\\AppData\\Roaming' }),
+    'C:\\Users\\jaden\\AppData\\Roaming\\herdr-core\\templates',
+  );
+  assert.equal(
+    resolveRootDir('.config/herdr-core/templates', 'C:\\Temp\\isolated-home', 'win32', { APPDATA: 'C:\\Users\\jaden\\AppData\\Roaming' }),
+    'C:\\Temp\\isolated-home\\AppData\\Roaming\\herdr-core\\templates',
+  );
+  assert.equal(
+    resolveRootDir('.pi/agent/extensions', 'C:\\Users\\jaden', 'win32', { APPDATA: 'C:\\Users\\jaden\\AppData\\Roaming' }),
+    'C:\\Users\\jaden\\.pi\\agent\\extensions',
+  );
+});
+
+test('installs, captures, and prunes Herdr Core templates and bundles scout/reviewer/worker', t => {
+  for (const name of ['scout', 'reviewer', 'worker']) {
+    const content = readFileSync(new URL(`../resources/herdrTemplates/${name}.md`, import.meta.url), 'utf8');
+    assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
+    assert.match(content, /^command: pi --no-session /m);
+    assert.match(content, /subagent,subagent_workflow/);
+    assert.doesNotMatch(content, /subagents_enable/);
+    if (name !== 'worker') assert.match(content, /edit,write,apply_patch/);
+  }
+
+  const home = makeTempDir(t);
+  const kit = join(home, 'kit.mjs');
+  const manifest = join(home, 'kit.json');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  const win = process.platform === 'win32';
+  writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
+  const repoTemplates = join(home, 'resources/herdrTemplates');
+  const installedTemplates = resolveRootDir('.config/herdr-core/templates', home, process.platform, env);
+  mkdirSync(repoTemplates, { recursive: true });
+  writeFileSync(join(repoTemplates, 'scout.md'), '---\nname: scout\ncommand: pi --no-session\n---\nScout.\n');
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', settings: { packages: [] } }));
+
+  run('install');
+  assert.equal(readFileSync(join(installedTemplates, 'scout.md'), 'utf8'), '---\nname: scout\ncommand: pi --no-session\n---\nScout.\n');
+
+  writeFileSync(join(installedTemplates, 'worker.md'), '---\nname: worker\ncommand: pi --no-session\n---\nWorker.\n');
+  run('capture');
+  assert.equal(readFileSync(join(repoTemplates, 'worker.md'), 'utf8'), '---\nname: worker\ncommand: pi --no-session\n---\nWorker.\n');
+
+  run('install', '--offline');
+  unlinkSync(join(installedTemplates, 'worker.md'));
+  run('capture');
+  assert.equal(existsSync(join(repoTemplates, 'worker.md')), false);
+  const captured = JSON.parse(readFileSync(manifest, 'utf8'));
+  assert.deepEqual(captured.removed?.files, ['.config/herdr-core/templates/worker.md']);
+
+  writeFileSync(join(installedTemplates, 'worker.md'), 'stale');
+  run('install');
+  assert.equal(existsSync(join(installedTemplates, 'worker.md')), false);
+});
+
+test('capture keeps uninstalled upstream additions; retirements cannot claim personal files or plugins', t => {
+  const home = makeTempDir(t);
+  const kit = join(home, 'kit.mjs');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  const win = process.platform === 'win32';
+  writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env, stdio: 'pipe' });
+  const manifest = join(home, 'kit.json');
+  const settings = join(home, '.pi/agent/settings.json');
+  const upstream = join(home, 'resources/extensions');
+  mkdirSync(upstream, { recursive: true });
+  mkdirSync(join(home, '.pi/agent'), { recursive: true });
+  const config = { pi: '1.10.0', settings: { packages: ['npm:new-plugin@1.0.0'] } };
+  writeFileSync(manifest, JSON.stringify(config));
+  writeFileSync(settings, '{"packages":[]}');
+  writeFileSync(join(upstream, 'new.ts'), 'new');
+  run('capture');
+  assert.equal(readFileSync(join(upstream, 'new.ts'), 'utf8'), 'new');
+  assert.deepEqual(JSON.parse(readFileSync(manifest)).settings.packages, config.settings.packages);
+  const personal = join(home, '.pi/agent/extensions');
+  mkdirSync(personal);
+  writeFileSync(join(personal, 'old.ts'), 'mine');
+  writeFileSync(settings, '{"packages":["npm:mine@1.2.3"]}');
+  config.settings.packages = [];
+  config.removed = { files: ['.pi/agent/extensions/old.ts'], packages: ['npm:mine'] };
+  writeFileSync(manifest, JSON.stringify(config));
+  run('install', '--offline');
+  run('install', '--offline');
+  assert.equal(readFileSync(join(personal, 'old.ts'), 'utf8'), 'mine');
+  assert.deepEqual(JSON.parse(readFileSync(settings)).packages, ['npm:mine@1.2.3']);
+});

@@ -639,6 +639,50 @@ test("pstash reloads disk state before saving to prevent lost updates and update
   assert.equal(updatedCompletions?.some((c) => c.value === "concurrent"), true);
 });
 
+test("pstash never overwrites a concurrently created or changed prompt", async t => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  const store = defaultStorePath(dir);
+  const harness = createMockPi();
+  pstashExtension(harness.pi);
+  const command = harness.commands.get("pstash");
+  for (const action of ["save", "edit", "rename", "delete"]) {
+    savePrompts(store, action === "save" ? [] : upsertPrompt([], "alpha", "before").prompts);
+    const change = () => savePrompts(store, upsertPrompt(loadPrompts(store), "alpha", "newer").prompts);
+    const messages = [];
+    const session = createMockContext({ uiOverrides: {
+      async editor() { change(); return "stale"; },
+      async input() { change(); return "renamed"; },
+      async confirm() { change(); return true; },
+      notify(text) { messages.push(text); },
+    } });
+    await command.handler(`${action} alpha`, session.ctx);
+    assert.deepEqual(loadPrompts(store).map(p => [p.name, p.text]), [["alpha", "newer"]]);
+    assert.match(messages.join(" "), /changed in another session/);
+  }
+});
+
+test("pstash insertion can paste cached text but cannot overwrite a failed reload", async t => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  const store = defaultStorePath(dir);
+  const { prompts, entry } = upsertPrompt([], "alpha", "first prompt");
+  savePrompts(store, prompts);
+  const harness = createMockPi();
+  pstashExtension(harness.pi);
+  let pasted;
+  const session = createMockContext({ uiOverrides: {
+    async custom() {
+      writeFileSync(store, "{broken");
+      return { type: "select", prompt: entry };
+    },
+    setEditorText(text) { pasted = text; },
+  } });
+  await harness.commands.get("pstash").handler("", session.ctx);
+  assert.equal(pasted, entry.text);
+  assert.equal(readFileSync(store, "utf8"), "{broken");
+});
+
 test("pstash and context-bloat overlays never overflow narrow terminal widths", async (t) => {
   const dir = makeTempDir(t);
   setStubAgentDir(dir);

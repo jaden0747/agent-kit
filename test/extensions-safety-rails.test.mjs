@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
@@ -53,7 +54,10 @@ test("all first-party extension TypeScript files pass Node erasable-syntax check
   assert.ok(tsFiles.length >= 15, `expected at least 15 first-party TS files, found ${tsFiles.length}`);
   for (const file of tsFiles) {
     assert.doesNotThrow(
-      () => execFileSync(process.execPath, ["--check", file], { stdio: "pipe" }),
+      () => execFileSync(process.execPath, ["--input-type=module", "--check"], {
+        input: stripTypeScriptTypes(readFileSync(file, "utf8"), { mode: "strip" }),
+        stdio: "pipe",
+      }),
       `node --check failed for ${file}`,
     );
   }

@@ -1,7 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { withFileLock, writeTextAtomic } from "./lib/atomic-json.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -11,7 +12,7 @@ const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, " ").trim();
 
 export default function workflow(pi: ExtensionAPI) {
   const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
-  let notes: string[] = [];
+  let memoryFile: string;
   let tasks: string[] = [];
   let navigation = "auto";
   let firstRequest = true;
@@ -99,7 +100,24 @@ export default function workflow(pi: ExtensionAPI) {
     counts.tokens[kind] += Math.ceil((text.length + hint.length) / 4);
     if (hint) return { content: [...e.content, { type: "text" as const, text: hint }] };
   });
-  let save: (note: string) => void = () => {};
+  function readNotes(file: string): string[] {
+    try { return readFileSync(file, "utf8").split("\n").filter(Boolean); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+  async function save(text: string, ctx: ExtensionContext) {
+    const file = memoryFile;
+    const line = clean(text).slice(0, 300);
+    try {
+      await withFileLock(file, () => {
+        const notes = readNotes(file);
+        const next = line ? [...notes.filter(n => n !== line), line].slice(-30) : [];
+        if (next.join("\n") !== notes.join("\n")) writeTextAtomic(file, next.join("\n"), { mode: 0o600 });
+      });
+    } catch (error) { ctx.ui.notify(`Could not save project memory: ${error}`, "warning"); }
+  }
   const isWorker = () => pi.getActiveTools().includes("kit_worker_status");
   pi.registerTool({
     name: "kit_worker_status", label: "Worker settings", defaultActive: false,
@@ -135,31 +153,20 @@ export default function workflow(pi: ExtensionAPI) {
     seen.clear();
     failed.clear();
     rebuild(ctx);
-    const dir = join(agentDir, "memory");
-    const file = join(dir, createHash("sha256").update(ctx.cwd).digest("hex") + ".txt");
-    notes = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
-    save = text => {
-      const line = clean(text).slice(0, 300);
-      const next = line ? [...notes.filter(n => n !== line), line].slice(-30) : [];
-      if (next.join("\n") === notes.join("\n")) return;
-      try {
-        mkdirSync(dir, { recursive: true, mode: 0o700 });
-        writeFileSync(file, next.join("\n"), { mode: 0o600 });
-        notes = next;
-      } catch { ctx.ui.notify("Could not save project memory", "warning"); }
-    };
+    memoryFile = join(agentDir, "memory", createHash("sha256").update(ctx.cwd).digest("hex") + ".txt");
   });
   pi.registerCommand("project-memory", {
     description: "Show project notes, add <note>, or clear",
     async handler(arg, ctx) {
-      if (arg.startsWith("add ") && arg.slice(4).trim()) save(arg.slice(4));
-      if (arg === "clear" && await ctx.ui.confirm("Clear project memory?", ctx.cwd)) save("");
-      ctx.ui.notify(notes.join("\n") || "No project notes", "info");
+      if (arg.startsWith("add ") && arg.slice(4).trim()) await save(arg.slice(4), ctx);
+      if (arg === "clear" && await ctx.ui.confirm("Clear project memory?", ctx.cwd)) await save("", ctx);
+      try { ctx.ui.notify(readNotes(memoryFile).join("\n") || "No project notes", "info"); }
+      catch { ctx.ui.notify("Could not read project memory", "warning"); }
     },
   });
-  pi.on("input", e => {
+  pi.on("input", async (e, ctx) => {
     const note = /^remember:\s*(.+)$/i.exec(e.text);
-    if (e.source === "interactive" && note?.[1].trim()) save(note[1]);
+    if (e.source === "interactive" && note?.[1].trim()) await save(note[1], ctx);
   });
   function update(lines: string[], ctx: ExtensionContext) {
     tasks = lines.map(clean);
@@ -231,7 +238,8 @@ export default function workflow(pi: ExtensionAPI) {
     firstRequest = false;
     const words = new Set(prompt.toLowerCase().match(/\w{4,}/g));
     const score = (n: string) => (n.toLowerCase().match(/\w{4,}/g) ?? []).filter(w => words.has(w)).length;
-    context = [...notes].reverse().sort((a, b) => score(b) - score(a)).join("\n").slice(0, 1200);
+    try { context = readNotes(memoryFile).reverse().sort((a, b) => score(b) - score(a)).join("\n").slice(0, 1200); }
+    catch { /* Omit unreadable notes rather than sending an old copy. */ }
     if (navigation !== "off") return { systemPrompt: `${e.systemPrompt}\n\n${guidance(prompt)}` };
   });
   pi.on("context", e => {

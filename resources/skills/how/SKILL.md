@@ -12,7 +12,7 @@ If the scope is ambiguous, state your interpretation and explore. The user can r
 
 ## 1. Explain
 
-Use Pi's `subagent` tool directly. If it isn't active, call `subagents_enable` first. Launch one built-in `scout` with `output: false` to explore and explain in one pass. In `task`, include the user's question, instruct the scout to use only read-only operations and return its explanation inline without writing files, and give it this brief:
+For authorized delegation, follow the session's routing instructions. Inside Herdr Core use `hc` when available unless the user requests pi-subagents. Otherwise use Pi's `subagent` with `output: false`, calling `subagents_enable` first if needed. Launch one read-only `scout` to explore and explain in one pass. Include the user's question, ask for an inline explanation without writing files, and give it this brief:
 
 > You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
 

@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
-import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
 
 const home = homedir();
 const repo = import.meta.dirname;
@@ -18,7 +18,14 @@ const activationConfigs = [
 ];
 const stateFile = join(home, '.agent-kit-state.json');
 const manifest = join(repo, 'kit.json');
-const roots = { extensions: '.pi/agent/extensions', themes: '.pi/agent/themes', agents: '.pi/agent/agents', skills: '.agents/skills', piSkills: '.pi/agent/skills' };
+const roots = {
+  extensions: '.pi/agent/extensions',
+  themes: '.pi/agent/themes',
+  agents: '.pi/agent/agents',
+  skills: '.agents/skills',
+  piSkills: '.pi/agent/skills',
+  herdrTemplates: '.config/herdr-core/templates',
+};
 const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
 const json = path => JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, ''));
@@ -132,6 +139,26 @@ function managedRootFor(rel) {
   return rootValues.find(root => clean.startsWith(`${root}/`));
 }
 
+export function resolveRootDir(relRoot, userHome = home, platform = process.platform, env = process.env) {
+  const p = platform === 'win32' ? win32 : posix;
+  if (relRoot === roots.herdrTemplates && platform === 'win32') {
+    const homeResolved = p.resolve(userHome);
+    const appData = env.APPDATA ? p.resolve(env.APPDATA) : undefined;
+    const base = appData && (appData.toLowerCase().startsWith(`${homeResolved.toLowerCase()}${p.sep}`) || appData.toLowerCase() === homeResolved.toLowerCase())
+      ? appData
+      : p.join(userHome, 'AppData', 'Roaming');
+    return p.join(base, 'herdr-core', 'templates');
+  }
+  return p.join(userHome, relRoot);
+}
+
+function resolveManagedPath(rel, userHome = home, platform = process.platform, env = process.env) {
+  const clean = normalize(rel);
+  const root = managedRootFor(clean);
+  if (!root) return join(userHome, rel);
+  return join(resolveRootDir(root, userHome, platform, env), clean.slice(root.length + 1));
+}
+
 function assertNoSymlink(path, stopAt = home) {
   const stop = resolve(stopAt);
   for (let p = resolve(path); p !== stop && p !== dirname(p); p = dirname(p)) {
@@ -196,6 +223,9 @@ function packageSettings(rel) {
 
 function capture() {
   const prevManifest = existsSync(manifest) ? json(manifest) : {};
+  const installed = existsSync(stateFile) ? json(stateFile) : {};
+  const ownedFiles = new Set(installed.files ?? []);
+  const ownedPackages = new Set((installed.packages ?? []).map(pkgName).filter(Boolean));
   const { imageGeneration = prevManifest.imageGeneration } = packageSettings(codexRel);
   if (imageGeneration !== undefined && typeof imageGeneration !== 'boolean') throw Error('Expected boolean imageGeneration');
   const prevPackages = new Set((prevManifest.settings?.packages ?? []).map(pkgName).filter(Boolean));
@@ -217,12 +247,21 @@ function capture() {
     if (!name) throw Error('Review non-npm or filtered packages manually before capture.');
     return `npm:${name}@${version(pluginVersion(name))}`;
   });
+  // A pull can bring in resources and pins this machine has never installed.
+  const localNames = new Set(config.packages.map(pkgName));
+  for (const source of prevManifest.settings?.packages ?? []) {
+    const name = pkgName(source);
+    if (name && !localNames.has(name) && !ownedPackages.has(name)) {
+      console.warn(`Keeping untracked package absent locally: ${source}`);
+      config.packages.push(source);
+    }
+  }
 
   const currentFiles = new Set();
   let filesAdded = 0;
   let filesUpdated = 0;
   for (const [key, root] of Object.entries(roots)) {
-    const src = join(home, root);
+    const src = resolveRootDir(root);
     for (const file of files(src, root)) {
       const path = join(src, file);
       const content = readFileSync(path);
@@ -243,6 +282,11 @@ function capture() {
   const prunedFiles = [];
   for (const [rel, repoPath] of prevFiles) {
     if (currentFiles.has(rel)) continue;
+    if (!ownedFiles.has(rel)) {
+      console.warn(`Keeping untracked resource absent locally: ${rel}`);
+      currentFiles.add(rel);
+      continue;
+    }
     unlinkSync(repoPath);
     removeEmptyDirs(dirname(repoPath), join(repo, 'resources'));
     prunedFiles.push(rel);
@@ -286,9 +330,9 @@ function validatePinnedPackages(packages) {
   }
 }
 
-function collectRetiredPackages(prevState, removed, managed) {
+function collectRetiredPackages(prevState, managed) {
   const retiredPackages = new Set();
-  for (const spec of [...(prevState.packages ?? []), ...(removed?.packages ?? [])]) {
+  for (const spec of prevState.packages ?? []) {
     const name = pkgName(spec);
     if (!name) throw Error(`Invalid retired package spec: ${spec}`);
     if (!managed.has(name)) retiredPackages.add(name);
@@ -331,9 +375,18 @@ export function configureAgents(settings, managed, platform = process.platform) 
       if (Array.isArray(profile.tools))
         profile.tools = [...new Set(profile.tools.flatMap(t => t === 'lsp_symbols' ? symbols : [t]))];
     }
-    if (profile.tools !== undefined || profile.extensions !== undefined ||
-        profile.subagentOnlyExtensions !== undefined || existsSync(join(agent, 'agents', `${role}.md`))) continue;
-    profile.tools = [...tools, ...navigation];
+    if (profile.extensions !== undefined || profile.subagentOnlyExtensions !== undefined ||
+        existsSync(join(agent, 'agents', `${role}.md`))) continue;
+    const defaults = [...tools, ...navigation];
+    if (profile.tools !== undefined) {
+      // Older kit profiles could retain the tool names but lose both provider paths.
+      // Match the complete ordered signature; never expand a custom allowlist.
+      const legacyTools = [...defaults, 'lsp_enable'];
+      if (profile.excludeTools !== undefined || shared.length ||
+          JSON.stringify(profile.tools) !== JSON.stringify(legacyTools)) continue;
+    } else {
+      profile.tools = defaults;
+    }
     profile.subagentOnlyExtensions = [
       ...shared, lsp, workflow,
       ...(role === 'worker' && compat ? [join(npmDir, 'node_modules/pi-openai-codex-compat/extensions/index.ts')] : []),
@@ -424,7 +477,7 @@ function planInstallChanges(imageGeneration, managed, merged) {
   const currentFileSet = new Set();
   const changes = [];
   function plan(rel, content, mode) {
-    const path = join(home, rel);
+    const path = resolveManagedPath(rel);
     assertNoSymlink(path);
     const old = existsSync(path) ? readFileSync(path) : undefined;
     if (!old?.equals(content)) changes.push({ rel, path, data: content, old, mode });
@@ -471,17 +524,23 @@ function planInstallChanges(imageGeneration, managed, merged) {
 
 function planRetiredFileRemovals(prevState, removed, currentFileSet) {
   const filesToRemove = [];
-  const retiredFiles = new Set([...(prevState.files ?? []), ...(removed?.files ?? [])]);
+  const retiredFiles = new Set(prevState.files ?? []);
+  // A retirement in a shared manifest is not proof of local ownership.
+  for (const rel of removed?.files ?? []) {
+    if (!managedRootFor(rel)) throw Error(`Refusing to remove unmanaged path: ${rel}`);
+    if (!retiredFiles.has(rel) && !currentFileSet.has(rel) && existsSync(resolveManagedPath(rel)))
+      console.warn(`Keeping unmanaged local file: ${rel}`);
+  }
   for (const rel of [...retiredFiles].sort()) {
     if (currentFileSet.has(rel) || normalize(rel) === subagentRel) continue;
     const root = managedRootFor(rel);
     if (!root) throw Error(`Refusing to remove unmanaged path: ${rel}`);
     // Older installs tracked Orca skills; relinquish ownership without deleting them.
     if (isOrcaSkill(root, normalize(rel).slice(root.length + 1).split('/')[0])) continue;
-    const path = join(home, rel);
+    const path = resolveManagedPath(rel);
     assertNoSymlink(path);
     if (stat(path)?.isFile()) {
-      filesToRemove.push({ rel, path, old: readFileSync(path), rootDir: join(home, root) });
+      filesToRemove.push({ rel, path, old: readFileSync(path), rootDir: resolveRootDir(root) });
     }
   }
   return filesToRemove;
@@ -521,10 +580,16 @@ async function install(args = []) {
   const prevState = existsSync(stateFile) ? json(stateFile) : {};
   const local = existsSync(settings) ? json(settings) : {};
   const managed = new Set(config.packages.map(pkgName));
-  const retiredPackages = collectRetiredPackages(prevState, removed, managed);
+  const retiredPackages = collectRetiredPackages(prevState, managed);
 
   const localPackageNames = new Set((local.packages ?? []).map(pkg => pkgName(pkg?.source ?? pkg)).filter(Boolean));
   const npmDeps = installedNpmDeps();
+  for (const spec of removed?.packages ?? []) {
+    const name = pkgName(spec);
+    if (!name) throw Error(`Invalid retired package spec: ${spec}`);
+    if (!managed.has(name) && !retiredPackages.has(name) && (localPackageNames.has(name) || npmDeps.has(name)))
+      console.warn(`Keeping unmanaged local package: npm:${name}`);
+  }
   const packagesToRemove = [...retiredPackages].filter(name => localPackageNames.has(name) || npmDeps.has(name)).sort();
 
   const extra = (local.packages ?? []).filter(pkg => {
@@ -615,6 +680,6 @@ if (isMain) {
   } else if (cmd === 'doctor') {
     assertAllowedFlags(cmd, args, ['--keys']);
     const { doctor } = await import('./doctor.mjs');
-    await doctor({ args, repo, home, agent, roots, exec, json, files, pkgName, pluginVersion });
+    await doctor({ args, repo, home, agent, roots, resolveRoot: resolveRootDir, exec, json, files, pkgName, pluginVersion });
   } else throw Error(USAGE);
 }
