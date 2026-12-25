@@ -29,7 +29,7 @@ async function testEnter() {
   }
 }
 
-export async function doctor({ args, repo, home, agent, roots, resolveRoot, exec, json, files, pkgName, pluginVersion }) {
+export async function doctor({ args, repo, home, agent, roots, resolveRoot, findHerdr, exec, json, files, pkgName, pluginVersion }) {
   const managedRoots = roots ?? {
     extensions: '.pi/agent/extensions',
     themes: '.pi/agent/themes',
@@ -37,6 +37,7 @@ export async function doctor({ args, repo, home, agent, roots, resolveRoot, exec
     skills: '.agents/skills',
     piSkills: '.pi/agent/skills',
     herdrTemplates: '.config/herdr-core/templates',
+    herdrConfig: '.config/herdr',
   };
   const rootDir = resolveRoot ?? (relRoot => join(home, relRoot));
   const kit = json(join(repo, 'kit.json'));
@@ -123,6 +124,28 @@ export async function doctor({ args, repo, home, agent, roots, resolveRoot, exec
       report(result === 'ready' ? 'OK' : 'WARN', `${provider}: ${result === 'ready' ? 'credentials ready (not a model availability check)' : 'could not confirm credentials'}`);
     } catch (e) {
       report('WARN', e.status === 1 ? `${provider}: credentials not ready. Try ${pi} auth login ${provider}` : `${provider}: auth check failed. Try /login in Pi.`);
+    }
+  }
+  if (kit.herdr?.tui) {
+    const herdrBin = findHerdr?.(home, process.platform, process.env);
+    if (!herdrBin) {
+      report('WARN', 'herdr not found (run kit.mjs install or see https://herdr.dev/tui/docs/install/)');
+    } else {
+      try {
+        const version = run(herdrBin, ['--version']).match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
+        report('OK', version ? `herdr ${version} (${herdrBin})` : `herdr (${herdrBin})`);
+      } catch {
+        report('WARN', `herdr --version failed (${herdrBin})`);
+      }
+      if (Array.isArray(kit.herdr.integrations) && kit.herdr.integrations.includes('pi')) {
+        const extPath = join(agent, 'extensions', 'herdr-agent-state.ts');
+        report(
+          existsSync(extPath) ? 'OK' : 'WARN',
+          existsSync(extPath)
+            ? 'Herdr Pi integration installed'
+            : 'Herdr Pi integration missing (run: herdr integration install pi)',
+        );
+      }
     }
   }
   if (args.includes('--keys')) {

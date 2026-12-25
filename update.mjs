@@ -10,12 +10,13 @@ if (args.includes('-h') || args.includes('--help')) {
   node update.mjs                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
   node update.mjs --no-pull       Apply local agent-kit changes without running git pull
   node update.mjs --no-pi-update  Skip running pi update --self
-  node update.mjs --offline       Skip git pull and pi update --self
+  node update.mjs --no-herdr      Skip installing Herdr TUI and its integrations
+  node update.mjs --offline       Skip git pull, pi update --self, and Herdr TUI setup
   node update.mjs --capture       Capture newly installed extensions and prune removed ones into this repo`);
   process.exit(0);
 }
 
-const allowedUpdateFlags = new Set(['--no-pull', '--no-pi-update', '--offline']);
+const allowedUpdateFlags = new Set(['--no-pull', '--no-pi-update', '--no-herdr', '--offline']);
 const kit = join(repo, 'kit.mjs');
 if (args.includes('--capture')) {
   const extra = args.filter(a => a !== '--capture');

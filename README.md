@@ -116,9 +116,9 @@ node ~/agent-kit/update.mjs
 
 (Or directly `~/agent-kit/update.mjs`, or `node ~/agent-kit/kit.mjs update`.)
 
-This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling, `--no-pi-update` to skip `pi update --self`, or `--offline` to skip both.
+This pulls the latest snapshot (`git pull --ff-only`), installs or updates any newly added or changed local extensions, themes, agents, skills and pinned Pi npm plugins, and automatically removes any kit-managed files or plugins that were removed from the kit. Use `--no-pull` to apply local repository changes without pulling, `--no-pi-update` to skip `pi update --self`, `--no-herdr` to skip Herdr TUI setup, or `--offline` to skip all of them.
 
-The installer ensures npm is installed (bootstrapping nvm + Node.js LTS if absent), installs Pi if absent or updates an existing Pi install via `pi update --self --no-approve` (skipped with `--no-pi-update`, `--offline`, or `PI_OFFLINE=1`; if an update check fails, it warns and continues with the existing Pi), restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
+The installer ensures npm is installed (bootstrapping nvm + Node.js LTS if absent), installs Pi if absent or updates an existing Pi install via `pi update --self --no-approve` (skipped with `--no-pi-update`, `--offline`, or `PI_OFFLINE=1`; if an update check fails, it warns and continues with the existing Pi), restores resources, merges settings, installs missing or mismatched plugins, removes retired kit-managed files and plugins, sets up Herdr TUI (when `herdr.tui` is enabled in `kit.json`), and records managed items in `~/.agent-kit-state.json`. Matching preferences, package specs and files in the kit take precedence. Other machine-local plugins, settings and files are left in place. Changed or removed files are backed up under `~/.agent-kit-backups/<timestamp>/` before replacement or deletion; copy them back to the corresponding home-relative paths to undo file changes. Package installations/removals are not rolled back. After a network error, rerun `node ~/agent-kit/update.mjs`.
 
 ## Save changes from the main machine
 
@@ -142,13 +142,47 @@ Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-s
 
 `resources/extensions/subagents-lazy.ts` replaces the nine core pi-subagents 0.91 tools with `subagents_enable` until first use. The tools become available on the next model request. Partial tool sets (including wait-only children), `contact_supervisor`, and native tool search are left alone.
 
-`resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. Inside Herdr Desktop App / Herdr Core (`HC_TERMINAL_ID` set with a shell tool available), it routes delegation through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) so child Pi sessions appear in the Herdr side panel on Windows, macOS, and Linux (see `/skill:herdr-subagents` and `resources/herdrTemplates/`, installed to `~/.config/herdr-core/templates` on Unix and `%APPDATA%\herdr-core\templates` on Windows). Outside Herdr Core (such as Rex terminal or headless runs), it directs the model to `pi-subagents` (`subagents_enable` if needed, then `subagent`). It does not activate tools, authorize delegation, or launch agents itself.
+### Herdr TUI and Herdr Core
+
+| Platform | From the repository root | Automatic Pi tabs |
+| --- | --- | --- |
+| macOS / Linux | `AGENT_KIT_HERDR_TABS=1 ./setup.sh` | Supported |
+| Windows PowerShell | `.\setup.ps1` | TUI and Pi integration only |
+| Windows with WSL | Run the Linux command inside WSL | Use Linux Pi and Herdr together in WSL |
+
+Launch `herdr`, then `pi` inside it. For existing installs run `node update.mjs` inside Herdr
+or set `AGENT_KIT_HERDR_TABS=1` for the update. Native Windows is excluded from
+tab placement because pi-subagents 0.91.0 rejects `machine: local` on Windows.
+
+On macOS/Linux, installing or updating inside Herdr also enables tabs by default.
+This writes **persistent user-wide** `machine: "local"` overrides in `~/.pi/agent/settings.json`
+for delegate, scout, worker, reviewer, researcher and evidence-auditor. Oracle uses
+forked context and external CLI runners do not support this placement. The installer
+changes `~/.pi/agent` and its `pi-subagents` directory to mode 0700 for allocation locks,
+replaces kit extension paths with npm sources, and removes explicit local lazy-LSP
+and workflow script paths. Child workflow tools may be unavailable. Model choices stay intact.
+
+Outside a supported host, pinned agents can fail to launch. Set `AGENT_KIT_HERDR_TABS=0`
+to skip this migration; that does not undo existing pins. To revert, restore the previous
+`subagents` settings from the kit backup or set each role's `machine` to `false` and restart Pi.
+
+Verify with a fresh scout and `herdr tab list`. Use `subagent_steer` while it runs,
+or `subagent_resume` with the completed run ID for a follow-up in the saved session.
+Finished tabs stay open. Close an idle tab with `herdr tab close <tab_id>`.
+
+`kit.json` enables `"herdr": { "tui": true, "integrations": ["pi"] }` so `setup.sh`, `setup.ps1`, `node kit.mjs install`, and `node update.mjs` set up **Herdr TUI** (`herdr`) automatically across Linux, macOS, and Windows (skip with `--no-herdr`, `--offline`, or `PI_OFFLINE=1`):
+
+- **Binary install (when missing):** Runs the official `https://herdr.dev/install.sh` on Linux/macOS (`~/.local/bin/herdr`) or `https://herdr.dev/install.ps1` on Windows (`%LOCALAPPDATA%\Programs\Herdr\bin\herdr.exe` and `%USERPROFILE%\.herdr\packages\standalone\current\herdr.exe`). Failures warn without aborting the rest of the install.
+- **Pi integration:** Runs `herdr integration install pi`, which writes `~/.pi/agent/extensions/herdr-agent-state.ts`. That file is excluded from kit capture so Herdr manages updates per machine.
+- **Config sync:** Captures and restores **only** `config.toml` between `resources/herdrConfig/config.toml` and `~/.config/herdr/config.toml` (Linux/macOS) or `%APPDATA%\herdr\config.toml` (Windows). Runtime sockets, logs, locks, and session snapshots inside that directory are ignored. No `config.toml` is bundled by default; run `herdr --default-config > ~/.config/herdr/config.toml`, customize it, and run `node update.mjs --capture` to replicate it across machines.
+- **Doctor check:** `node kit.mjs doctor` warns if `herdr` or the Pi integration is missing.
+- **Herdr TUI vs. Herdr Core (`hc`):** Herdr TUI (`herdr`) and Herdr Desktop App / Herdr Core (`hc`) are separate runtimes. `resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. Inside Herdr Desktop App / Herdr Core (`HC_TERMINAL_ID` set with a shell tool available), it routes delegation through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) so child Pi sessions appear in the Herdr side panel on Windows, macOS, and Linux (see `/skill:herdr-subagents` and `resources/herdrTemplates/`, installed to `~/.config/herdr-core/templates` on Unix and `%APPDATA%\herdr-core\templates` on Windows). Outside Herdr Core (such as Rex terminal or headless runs), it directs the model to `pi-subagents` (`subagents_enable` if needed, then `subagent`). It does not activate tools, authorize delegation, or launch agents itself.
 
 `resources/agents/` installs user-level `pi-subagents` profiles (`antigravity-agent` for read-only `agy --mode plan --model gemini-4-neon-high` analysis and `antigravity-agent-writer` for `agy --mode accept-edits --model gemini-4-hydrogen-high` file edits) into `~/.pi/agent/agents/`. Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
 
 Manage Orca skills separately. Capture, install and update leave `orca-*` and `orchestration` untouched in both skill directories, even if a previous install tracked them.
 
-Capture is manual, not a background sync. It copies supported files from `~/.pi/agent/{extensions,themes,agents,skills}`, `~/.agents/skills` and the Herdr templates directory, and pins installed npm plugins. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
+Capture is manual, not a background sync. It copies supported files from `~/.pi/agent/{extensions,themes,agents,skills}`, `~/.agents/skills`, the Herdr templates directory, and `config.toml` from the Herdr TUI config directory, and pins installed npm plugins. It skips hidden files and `node_modules`, and rejects symlinks inside resource trees and unsupported files. Filtered packages and local/git package sources require manual review. Update pinned plugins explicitly with `pi install npm:<name>@<version>` (or `pi update --extensions`), then capture again.
 
 Only files and packages recorded by a prior install in `~/.agent-kit-state.json` qualify for automatic pruning or retirement. Capture preserves newly pulled entries absent locally. Install preserves unowned items listed in `kit.json` as removed. Capture alone does not establish ownership; install after capturing new resources to track them. If the state file is lost, review leftovers manually.
 

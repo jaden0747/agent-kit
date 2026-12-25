@@ -16,6 +16,7 @@ usage() {
 Usage:
   ./setup.sh [kit args...]              Ensure nvm and npm are installed (if npm is missing), run kit.mjs install, and run doctor
   ./setup.sh --no-doctor [kit args...]  Skip running kit.mjs doctor after install
+  ./setup.sh --no-herdr [kit args...]   Skip installing Herdr TUI and its integrations
   ./setup.sh --ensure-npm               Only ensure nvm and npm are installed if npm is missing
   ./setup.sh --write-bin-dir <path>     Write the directory containing npm to <path>
 EOF
@@ -63,7 +64,7 @@ if [ "$#" -gt 0 ]; then
     -*)
       for arg in "$@"; do
         case "$arg" in
-          --no-pi-update|--offline) ;;
+          --no-pi-update|--no-herdr|--offline) ;;
           *)
             echo "Error: unknown option: $arg" >&2
             usage >&2

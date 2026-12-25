@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, isAbsolute, join, posix, resolve, sep, win32 } from 'node:path';
@@ -25,6 +25,7 @@ const roots = {
   skills: '.agents/skills',
   piSkills: '.pi/agent/skills',
   herdrTemplates: '.config/herdr-core/templates',
+  herdrConfig: '.config/herdr',
 };
 const rootValues = Object.values(roots);
 const preferences = ['theme', 'defaultProvider', 'defaultModel', 'defaultThinkingLevel', 'tuiMode', 'quietStartup', 'compaction', 'hideThinkingBlock', 'showHardwareCursor'];
@@ -125,6 +126,116 @@ function ensurePi(snapshotPi, { skipUpdate = false } = {}) {
   const current = piVersion();
   if (current !== snapshotPi) console.warn(`Pi is ${current}; snapshot used ${snapshotPi}.`);
 }
+function withinHome(candidate, userHome, p) {
+  const homeResolved = p.resolve(userHome);
+  const resolved = p.resolve(candidate);
+  const homeNorm = p === win32 ? homeResolved.toLowerCase() : homeResolved;
+  const resNorm = p === win32 ? resolved.toLowerCase() : resolved;
+  return resNorm === homeNorm || resNorm.startsWith(`${homeNorm}${p.sep}`);
+}
+export function findHerdrBin(userHome = home, platform = process.platform, env = process.env) {
+  const win = platform === 'win32';
+  const p = win ? win32 : posix;
+  const binName = win ? 'herdr.exe' : 'herdr';
+  const sepChar = win ? ';' : ':';
+  for (const entry of (env.PATH ?? '').split(sepChar)) {
+    const dir = entry.trim().replace(/^"(.*)"$/, '$1');
+    if (!dir || !p.isAbsolute(dir)) continue;
+    const candidate = p.join(dir, binName);
+    if (existsSync(candidate)) return candidate;
+  }
+  const candidates = [];
+  if (env.HERDR_INSTALL_DIR?.trim()) {
+    candidates.push(p.join(env.HERDR_INSTALL_DIR.trim(), binName));
+  }
+  if (win) {
+    if (env.LOCALAPPDATA?.trim() && withinHome(env.LOCALAPPDATA.trim(), userHome, p)) {
+      candidates.push(p.join(env.LOCALAPPDATA.trim(), 'Programs', 'Herdr', 'bin', binName));
+    }
+    const herdrHome = env.HERDR_HOME?.trim() && withinHome(env.HERDR_HOME.trim(), userHome, p)
+      ? env.HERDR_HOME.trim()
+      : p.join(userHome, '.herdr');
+    const standaloneRoot = p.join(herdrHome, 'packages', 'standalone');
+    candidates.push(p.join(standaloneRoot, 'current', binName));
+    const foundDirect = candidates.find(candidate => existsSync(candidate));
+    if (foundDirect) return foundDirect;
+    const releasesDir = p.join(standaloneRoot, 'releases');
+    if (existsSync(releasesDir)) {
+      const releases = readdirSync(releasesDir, { withFileTypes: true })
+        .filter(entry => entry.isDirectory() && !entry.name.startsWith('.staging.') && !entry.name.startsWith('.backup.'))
+        .map(entry => {
+          const exe = p.join(releasesDir, entry.name, binName);
+          if (!existsSync(exe)) return null;
+          return { exe, mtimeMs: stat(p.join(releasesDir, entry.name))?.mtimeMs ?? 0 };
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      if (releases.length) return releases[0].exe;
+    }
+    return undefined;
+  }
+  candidates.push(p.join(userHome, '.local', 'bin', binName));
+  return candidates.find(candidate => existsSync(candidate));
+}
+function ensureHerdrTui(herdrConfig, { skipHerdr = false } = {}) {
+  if (!herdrConfig?.tui || skipHerdr) return;
+  let herdrBin = findHerdrBin();
+  if (!herdrBin) {
+    console.log('Installing Herdr TUI...');
+    try {
+      if (process.platform === 'win32') {
+        execFileSync('powershell.exe', [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+          "$ErrorActionPreference='Stop'; irm https://herdr.dev/install.ps1 | iex",
+        ], { cwd: home, stdio: 'inherit' });
+      } else if (process.platform === 'darwin' || process.platform === 'linux') {
+        const tempDir = mkdtempSync(join(tmpdir(), 'agent-kit-herdr-'));
+        const script = join(tempDir, 'install.sh');
+        try {
+          execFileSync('curl', ['-fsSL', '--retry', '3', '--connect-timeout', '10', '--max-time', '30', 'https://herdr.dev/install.sh', '-o', script], { cwd: home, stdio: 'inherit' });
+          execFileSync('/bin/sh', [script], { cwd: home, stdio: 'inherit' });
+        } finally {
+          rmSync(tempDir, { recursive: true, force: true });
+        }
+      } else {
+        console.warn(`Warning: unsupported platform for automatic Herdr TUI install (${process.platform}).`);
+        return;
+      }
+    } catch (e) {
+      console.warn(`Warning: Herdr TUI install failed (${e.message}). Install manually from https://herdr.dev/tui/docs/install/`);
+      return;
+    }
+    herdrBin = findHerdrBin();
+    if (!herdrBin) {
+      console.warn('Warning: Herdr TUI installer finished, but herdr binary was not found. Check PATH or reopen your terminal.');
+      return;
+    }
+    const herdrDir = dirname(herdrBin);
+    const onPath = (process.env.PATH ?? '').split(delimiter).some(entry => entry.trim().replace(/^"(.*)"$/, '$1') === herdrDir);
+    if (!onPath) {
+      prependPath(herdrDir);
+      console.log(
+        process.platform === 'win32'
+          ? 'Note: Open a new PowerShell window to use herdr in future sessions.'
+          : `Note: Add "${herdrDir}" to your PATH (e.g. export PATH="${herdrDir}:$PATH") to run herdr in future shells.`,
+      );
+    }
+  } else {
+    prependPath(dirname(herdrBin));
+  }
+  const integrations = Array.isArray(herdrConfig.integrations) ? herdrConfig.integrations : [];
+  for (const name of integrations) {
+    if (typeof name !== 'string' || !/^[a-z0-9-]+$/.test(name)) {
+      console.warn(`Warning: skipping invalid Herdr integration name: ${String(name)}`);
+      continue;
+    }
+    try {
+      execFileSync(herdrBin, ['integration', 'install', name], { cwd: home, stdio: 'inherit' });
+    } catch (e) {
+      console.warn(`Warning: failed to install Herdr ${name} integration (${e.message}). Retry with: herdr integration install ${name}`);
+    }
+  }
+}
 const pluginVersion = name => json(join(npmDir, 'node_modules', name, 'package.json')).version;
 const version = value => {
   if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(value)) throw Error(`Expected an exact version: ${value}`);
@@ -141,13 +252,14 @@ function managedRootFor(rel) {
 
 export function resolveRootDir(relRoot, userHome = home, platform = process.platform, env = process.env) {
   const p = platform === 'win32' ? win32 : posix;
-  if (relRoot === roots.herdrTemplates && platform === 'win32') {
-    const homeResolved = p.resolve(userHome);
+  if ((relRoot === roots.herdrTemplates || relRoot === roots.herdrConfig) && platform === 'win32') {
     const appData = env.APPDATA ? p.resolve(env.APPDATA) : undefined;
-    const base = appData && (appData.toLowerCase().startsWith(`${homeResolved.toLowerCase()}${p.sep}`) || appData.toLowerCase() === homeResolved.toLowerCase())
+    const base = appData && withinHome(appData, userHome, p)
       ? appData
       : p.join(userHome, 'AppData', 'Roaming');
-    return p.join(base, 'herdr-core', 'templates');
+    return relRoot === roots.herdrTemplates
+      ? p.join(base, 'herdr-core', 'templates')
+      : p.join(base, 'herdr');
   }
   return p.join(userHome, relRoot);
 }
@@ -174,7 +286,7 @@ function removeEmptyDirs(dir, stopAt) {
   }
 }
 
-const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|ya?ml)$/i.test(name);
+const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|toml|ya?ml)$/i.test(name);
 
 function isOrcaSkill(root, name) {
   return (root === roots.skills || root === roots.piSkills) &&
@@ -184,9 +296,21 @@ function isOrcaSkill(root, name) {
 export function* files(dir, root, prefix = '') {
   if (!stat(dir)) return;
   if (!stat(dir).isDirectory()) throw Error(`Not a real directory: ${dir}`);
+  // ~/.config/herdr (and %APPDATA%\herdr) also stores runtime sockets, logs, and sessions.
+  if (root === roots.herdrConfig) {
+    if (prefix) return;
+    const cfgPath = join(dir, 'config.toml');
+    const cfgStat = stat(cfgPath);
+    if (!cfgStat) return;
+    if (cfgStat.isFile()) yield 'config.toml';
+    else throw Error(`Review unsupported file or symlink: ${cfgPath}`);
+    return;
+  }
   for (const item of readdirSync(dir, { withFileTypes: true })) {
     if (item.name.startsWith('.') || item.name === 'node_modules' || item.name === '__pycache__') continue;
     if (!prefix && isOrcaSkill(root, item.name)) continue;
+    // Managed per-machine by `herdr integration install pi`.
+    if (root === roots.extensions && !prefix && item.name === 'herdr-agent-state.ts') continue;
     const path = join(dir, item.name);
     const rel = join(prefix, item.name);
     // Package settings may contain private values. Never snapshot them as resources.
@@ -307,6 +431,7 @@ function capture() {
   const snapshot = {
     pi: version(piVersion()),
     imageGeneration,
+    ...(prevManifest.herdr !== undefined ? { herdr: prevManifest.herdr } : {}),
     settings: config,
     ...(Object.keys(removed).length ? { removed } : {}),
   };
@@ -473,7 +598,45 @@ async function installLanguages() {
   }
 }
 
-function planInstallChanges(imageGeneration, managed, merged) {
+export function configureHerdrTabs(settings, platform = process.platform) {
+  if (!['darwin', 'linux'].includes(platform)) return;
+  const roles = ((settings.subagents ??= {}).agentOverrides ??= {});
+  const packages = new Map([
+    [join(npmDir, 'node_modules/pi-lsp-adapter/src/index.ts'), 'npm:pi-lsp-adapter'],
+    [join(npmDir, 'node_modules/pi-web-access/dist/index.js'), 'npm:pi-web-access'],
+    [join(npmDir, 'node_modules/pi-openai-codex-compat/extensions/index.ts'), 'npm:pi-openai-codex-compat'],
+  ]);
+  const workflow = join(agent, 'extensions/workflow.ts');
+  const lazy = join(agent, 'extensions/lsp-lazy.ts');
+  for (const role of ['delegate', 'worker', 'scout', 'reviewer', 'researcher', 'evidence-auditor']) {
+    if (existsSync(join(agent, 'agents', `${role}.md`))) continue;
+    const profile = roles[role] ??= {};
+    if (profile.machine !== undefined && profile.machine !== 'local') continue;
+    // A placed Pi resolves package sources itself and rejects local extension paths.
+    const sources = profile.subagentOnlyExtensions ?? [];
+    if (profile.extensions !== undefined || !Array.isArray(sources) ||
+        sources.some(s => s !== workflow && !packages.has(s) && !/^npm:/.test(s))) continue;
+    if (Array.isArray(profile.tools)) {
+      const tools = profile.tools.filter(t => t !== lazy);
+      if (tools.some(t => typeof t !== 'string' || t.includes('/') || t.includes('\\'))) continue;
+      profile.tools = tools;
+    }
+    if (sources.length) profile.subagentOnlyExtensions = sources.filter(s => s !== workflow).map(s => packages.get(s) ?? s);
+    profile.machine = 'local';
+  }
+}
+
+function prepareHerdrLocks() {
+  for (const dir of [agent, join(agent, 'pi-subagents')]) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = lstatSync(dir);
+    if (!stat.isDirectory() || stat.uid !== process.getuid())
+      throw Error(`Expected an owned, non-symlink directory: ${dir}`);
+    chmodSync(dir, 0o700);
+  }
+}
+
+function planInstallChanges(imageGeneration, managed, merged, tabs) {
   const currentFileSet = new Set();
   const changes = [];
   function plan(rel, content, mode) {
@@ -492,6 +655,7 @@ function planInstallChanges(imageGeneration, managed, merged) {
     }
   }
   configureAgents(merged, managed);
+  if (tabs) configureHerdrTabs(merged);
   plan('.pi/agent/settings.json', format(merged), 0o600);
   if (managed.has('pi-lsp-adapter')) {
     assertNoSymlink(lspConfig);
@@ -574,7 +738,8 @@ function verifyInstalledState(config, packagesToRemove) {
 
 async function install(args = []) {
   const skipPiUpdate = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-pi-update');
-  const { pi, imageGeneration, settings: config, removed } = json(manifest);
+  const skipHerdr = process.env.PI_OFFLINE === '1' || args.includes('--offline') || args.includes('--no-herdr');
+  const { pi, imageGeneration, herdr, settings: config, removed } = json(manifest);
   validatePinnedPackages(config.packages);
 
   const prevState = existsSync(stateFile) ? json(stateFile) : {};
@@ -598,12 +763,16 @@ async function install(args = []) {
   });
   const merged = { ...local, ...config, compaction: { ...local.compaction, ...config.compaction }, packages: [...config.packages, ...extra] };
 
-  const { currentFileSet, changes } = planInstallChanges(imageGeneration, managed, merged);
+  const tabs = !skipHerdr && herdr?.tui && managed.has('pi-subagents') &&
+    ['darwin', 'linux'].includes(process.platform) &&
+    (process.env.AGENT_KIT_HERDR_TABS ?? process.env.HERDR_ENV) === '1';
+  const { currentFileSet, changes } = planInstallChanges(imageGeneration, managed, merged, tabs);
   const filesToRemove = planRetiredFileRemovals(prevState, removed, currentFileSet);
 
   const installedNpm = ensureNpm();
   ensurePi(pi, { skipUpdate: skipPiUpdate });
   backupPlannedChanges(changes, filesToRemove, packagesToRemove);
+  if (tabs) prepareHerdrLocks();
 
   for (const name of packagesToRemove) {
     if (localPackageNames.has(name)) run('pi', ['remove', `npm:${name}`, '--no-approve']);
@@ -626,6 +795,7 @@ async function install(args = []) {
     try { await installLanguages(); }
     catch (error) { console.warn(`Language server setup skipped: ${error.message}. Use /lsp install <serverId> in Pi.`); }
   }
+  ensureHerdrTui(herdr, { skipHerdr });
 
   write(stateFile, format({
     files: [...currentFileSet].sort(),
@@ -650,12 +820,12 @@ function update(args) {
   if (!args.includes('--no-pull') && !args.includes('--offline')) {
     run('git', ['-C', repo, 'pull', '--ff-only'], repo);
   }
-  const installArgs = args.filter(a => a === '--no-pi-update' || a === '--offline');
+  const installArgs = args.filter(a => a === '--no-pi-update' || a === '--no-herdr' || a === '--offline');
   // Spawn a fresh process so any git-pulled updates to kit.mjs take effect immediately.
   run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
 }
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--offline]|update [--no-pull|--no-pi-update|--offline]|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline]|capture|doctor [--keys]';
 
 function assertAllowedFlags(cmd, args, allowed) {
   const allowedSet = new Set(allowed);
@@ -672,14 +842,14 @@ if (isMain) {
     assertAllowedFlags(cmd, args, []);
     capture();
   } else if (cmd === 'install') {
-    assertAllowedFlags(cmd, args, ['--no-pi-update', '--offline']);
+    assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline']);
     await install(args);
   } else if (cmd === 'update') {
-    assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--offline']);
+    assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline']);
     update(args);
   } else if (cmd === 'doctor') {
     assertAllowedFlags(cmd, args, ['--keys']);
     const { doctor } = await import('./doctor.mjs');
-    await doctor({ args, repo, home, agent, roots, resolveRoot: resolveRootDir, exec, json, files, pkgName, pluginVersion });
+    await doctor({ args, repo, home, agent, roots, resolveRoot: resolveRootDir, findHerdr: findHerdrBin, exec, json, files, pkgName, pluginVersion });
   } else throw Error(USAGE);
 }

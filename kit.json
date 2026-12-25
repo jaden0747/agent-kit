@@ -1,6 +1,12 @@
 {
   "pi": "1.10.0",
   "imageGeneration": false,
+  "herdr": {
+    "tui": true,
+    "integrations": [
+      "pi"
+    ]
+  },
   "settings": {
     "theme": "vscode-dark-modern",
     "defaultProvider": "openai-codex",

@@ -4,7 +4,35 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
-import { files, configureAgents, languageConfig, resolveRootDir } from '../kit.mjs';
+import { files, configureAgents, configureHerdrTabs, findHerdrBin, languageConfig, resolveRootDir } from '../kit.mjs';
+
+test('Herdr placement migrates kit paths on macOS and Linux, not native Windows', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter', 'pi-web-access', 'pi-openai-codex-compat']);
+  for (const platform of ['darwin', 'linux', 'win32']) {
+    const settings = {};
+    configureAgents(settings, managed, platform);
+    const original = structuredClone(settings);
+    configureHerdrTabs(settings, platform);
+    if (platform === 'win32') {
+      assert.deepEqual(settings, original);
+      continue;
+    }
+    const roles = settings.subagents.agentOverrides;
+    assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 6);
+    assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-lsp-adapter', 'npm:pi-openai-codex-compat']);
+    assert.deepEqual(roles.researcher.subagentOnlyExtensions, ['npm:pi-web-access']);
+    assert.ok(!roles.scout.tools.some(t => t.includes('/')));
+    const snapshot = structuredClone(settings);
+    configureAgents(settings, managed, platform);
+    configureHerdrTabs(settings, platform);
+    assert.deepEqual(settings, snapshot);
+  }
+  const roles = { scout: { machine: false }, worker: { machine: 'remote' }, reviewer: { extensions: ['/custom'] } };
+  configureHerdrTabs({ subagents: { agentOverrides: roles } }, 'linux');
+  assert.equal(roles.scout.machine, false);
+  assert.equal(roles.worker.machine, 'remote');
+  assert.equal(roles.reviewer.machine, undefined);
+});
 
 test('language setup preserves overrides and selects managed clangd when missing', () => {
   const defaults = languageConfig({}, false);
@@ -486,4 +514,162 @@ test('capture keeps uninstalled upstream additions; retirements cannot claim per
   run('install', '--offline');
   assert.equal(readFileSync(join(personal, 'old.ts'), 'utf8'), 'mine');
   assert.deepEqual(JSON.parse(readFileSync(settings)).packages, ['npm:mine@1.2.3']);
+});
+
+test('resolveRootDir maps Herdr TUI config to APPDATA on Windows and ~/.config on Unix', () => {
+  assert.equal(
+    resolveRootDir('.config/herdr', '/Users/dev', 'darwin', {}),
+    '/Users/dev/.config/herdr',
+  );
+  assert.equal(
+    resolveRootDir('.config/herdr', '/home/dev', 'linux', {}),
+    '/home/dev/.config/herdr',
+  );
+  assert.equal(
+    resolveRootDir('.config/herdr', 'C:\\Users\\jaden', 'win32', { APPDATA: 'C:\\Users\\jaden\\AppData\\Roaming' }),
+    'C:\\Users\\jaden\\AppData\\Roaming\\herdr',
+  );
+  assert.equal(
+    resolveRootDir('.config/herdr', 'C:\\Temp\\isolated-home', 'win32', { APPDATA: 'C:\\Users\\jaden\\AppData\\Roaming' }),
+    'C:\\Temp\\isolated-home\\AppData\\Roaming\\herdr',
+  );
+});
+
+test('files() isolates config.toml inside .config/herdr and skips herdr-agent-state.ts in extensions', t => {
+  const dir = makeTempDir(t);
+  writeFileSync(join(dir, 'config.toml'), 'onboarding = false\n');
+  writeFileSync(join(dir, 'herdr.log'), 'runtime log\n');
+  writeFileSync(join(dir, 'herdr.sock'), '');
+  mkdirSync(join(dir, 'session-snapshots'));
+  writeFileSync(join(dir, 'session-snapshots', 'latest.json'), '{}');
+  assert.deepEqual([...files(dir, '.config/herdr')], ['config.toml']);
+
+  const emptyDir = makeTempDir(t);
+  assert.deepEqual([...files(emptyDir, '.config/herdr')], []);
+
+  const extDir = makeTempDir(t);
+  writeFileSync(join(extDir, 'herdr-agent-state.ts'), '// managed by herdr\n');
+  writeFileSync(join(extDir, 'custom.ts'), '// user extension\n');
+  assert.deepEqual([...files(extDir, '.pi/agent/extensions')], ['custom.ts']);
+});
+
+test('findHerdrBin detects herdr across Unix and Windows default locations', t => {
+  const home = makeTempDir(t);
+  if (process.platform === 'win32') {
+    const localAppData = join(home, 'AppData', 'Local');
+    const binDir = join(localAppData, 'Programs', 'Herdr', 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const exe = join(binDir, 'herdr.exe');
+    writeFileSync(exe, '');
+    assert.equal(findHerdrBin(home, 'win32', { PATH: '', LOCALAPPDATA: localAppData }), exe);
+
+    const relHome = makeTempDir(t);
+    const relDir = join(relHome, '.herdr', 'packages', 'standalone', 'releases', '0.9.5-x86_64-pc-windows-msvc');
+    const stagingDir = join(relHome, '.herdr', 'packages', 'standalone', 'releases', '.staging.tmp');
+    mkdirSync(relDir, { recursive: true });
+    mkdirSync(stagingDir, { recursive: true });
+    const relExe = join(relDir, 'herdr.exe');
+    writeFileSync(relExe, '');
+    writeFileSync(join(stagingDir, 'herdr.exe'), '');
+    assert.equal(findHerdrBin(relHome, 'win32', { PATH: '' }), relExe);
+  } else {
+    const binDir = join(home, '.local', 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const bin = join(binDir, 'herdr');
+    writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(findHerdrBin(home, 'darwin', { PATH: '' }), bin);
+    assert.equal(findHerdrBin(home, 'linux', { PATH: '' }), bin);
+
+    const customDir = makeTempDir(t);
+    const customBin = join(customDir, 'herdr');
+    writeFileSync(customBin, '#!/bin/sh\n', { mode: 0o755 });
+    assert.equal(findHerdrBin(home, 'linux', { PATH: '', HERDR_INSTALL_DIR: customDir }), customBin);
+  }
+});
+
+test('install runs herdr integration install pi, respects --no-herdr, and capture preserves herdr config and config.toml', { skip: process.platform === 'win32' }, t => {
+  const home = makeTempDir(t);
+  const kit = join(home, 'kit.mjs');
+  const manifest = join(home, 'kit.json');
+  const logFile = join(home, 'herdr.log');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  writeFileSync(join(home, 'pi'), '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  writeFileSync(
+    join(home, 'herdr'),
+    `#!/bin/sh\necho "$*" >> "${logFile}"\nif [ "$1" = "integration" ] && [ "$2" = "install" ] && [ "$3" = "pi" ]; then\n  mkdir -p "${home}/.pi/agent/extensions"\n  echo "// herdr v2" > "${home}/.pi/agent/extensions/herdr-agent-state.ts"\nfi\necho "herdr 0.9.5"\n`,
+    { mode: 0o755 },
+  );
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
+  const herdrSection = { tui: true, integrations: ['pi'] };
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', herdr: herdrSection, settings: { packages: [] } }));
+  mkdirSync(join(home, 'resources/herdrConfig'), { recursive: true });
+  writeFileSync(join(home, 'resources/herdrConfig/config.toml'), 'onboarding = false\n');
+
+  run('install', '--no-herdr');
+  assert.equal(existsSync(logFile), false);
+  assert.equal(readFileSync(join(home, '.config/herdr/config.toml'), 'utf8'), 'onboarding = false\n');
+
+  run('install');
+  assert.equal(readFileSync(logFile, 'utf8').trim(), 'integration install pi');
+  assert.equal(existsSync(join(home, '.pi/agent/extensions/herdr-agent-state.ts')), true);
+
+  writeFileSync(join(home, '.config/herdr/runtime.log'), 'ignore me\n');
+  run('capture');
+  assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).herdr, herdrSection);
+  assert.equal(existsSync(join(home, 'resources/herdrConfig/runtime.log')), false);
+  assert.equal(existsSync(join(home, 'resources/extensions/herdr-agent-state.ts')), false);
+});
+
+test('doctor reports Herdr TUI status and warns without failing when missing', async t => {
+  const { doctor } = await import('../doctor.mjs');
+  const home = makeTempDir(t);
+  const agent = join(home, '.pi/agent');
+  mkdirSync(join(agent, 'extensions'), { recursive: true });
+  writeFileSync(join(home, 'kit.json'), JSON.stringify({ pi: '1.10.0', herdr: { tui: true, integrations: ['pi'] }, settings: { theme: 'dark', packages: [] } }));
+  writeFileSync(join(agent, 'settings.json'), JSON.stringify({ theme: 'dark', packages: [] }));
+
+  const runDoctor = async (findHerdrImpl) => {
+    const logs = [];
+    const prevExit = process.exitCode;
+    const origLog = console.log;
+    console.log = (...parts) => logs.push(parts.join(' '));
+    process.exitCode = undefined;
+    let exitCode;
+    try {
+      await doctor({
+        args: [],
+        repo: home,
+        home,
+        agent,
+        roots: {},
+        findHerdr: findHerdrImpl,
+        exec: (_cmd, argv) => (argv[0] === '--version' ? '0.9.5' : 'ready'),
+        json: p => JSON.parse(readFileSync(p, 'utf8')),
+        files,
+        pkgName: s => s,
+        pluginVersion: () => '1.0.0',
+      });
+      exitCode = process.exitCode;
+    } finally {
+      console.log = origLog;
+      process.exitCode = prevExit;
+    }
+    return { output: logs.join('\n'), exitCode };
+  };
+
+  const missing = await runDoctor(() => undefined);
+  assert.equal(missing.exitCode, undefined);
+  assert.match(missing.output, /\[WARN\] herdr not found/);
+
+  const noIntegration = await runDoctor(() => '/fake/herdr');
+  assert.equal(noIntegration.exitCode, undefined);
+  assert.match(noIntegration.output, /\[OK\] herdr 0\.9\.5/);
+  assert.match(noIntegration.output, /\[WARN\] Herdr Pi integration missing/);
+
+  writeFileSync(join(agent, 'extensions/herdr-agent-state.ts'), '// herdr\n');
+  const ready = await runDoctor(() => '/fake/herdr');
+  assert.equal(ready.exitCode, undefined);
+  assert.match(ready.output, /\[OK\] herdr 0\.9\.5/);
+  assert.match(ready.output, /\[OK\] Herdr Pi integration installed/);
 });
