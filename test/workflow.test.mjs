@@ -15,7 +15,35 @@ const stub = registerHooks({
 const { default: workflow } = await import("../resources/extensions/workflow.ts");
 const { default: lazyLsp } = await import("../resources/extensions/lsp-lazy.ts");
 const { default: lazyOpenUI } = await import("../resources/extensions/openui-lazy.ts");
+const { default: lazySubagents } = await import("../resources/extensions/subagents-lazy.ts");
 stub.deregister();
+
+test("pi-subagents defers only the complete parent tool set and preserves child restrictions", async () => {
+  const core = ["subagent", "subagent_agents", "subagent_status", "subagent_steer",
+    "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
+  const keep = ["read", "contact_supervisor", "tool_search"];
+  const hooks = {};
+  let active = [...keep, "subagents_enable", ...core], loader;
+  lazySubagents({
+    on(event, fn) { hooks[event] = fn; },
+    registerTool(tool) { loader = tool; },
+    getActiveTools: () => active,
+    setActiveTools(next) { active = next; },
+  });
+  hooks.session_start();
+  hooks.before_agent_start();
+  assert.deepEqual(active, [...keep, "subagents_enable"]);
+  active.push("subagent_schedule");
+  await loader.execute();
+  hooks.before_agent_start();
+  assert.deepEqual(active, [...keep, "subagent_schedule", ...core]);
+  hooks.session_start();
+  assert.deepEqual(active, [...keep, "subagent_schedule", "subagents_enable"]);
+  active = [...keep, "subagents_enable", "subagent_wait"];
+  hooks.before_agent_start();
+  await assert.rejects(loader.execute(), /restricted/);
+  assert.deepEqual(active, [...keep, "subagent_wait"]);
+});
 
 test("OpenUI defers widget prompts until enabled and respects tool restrictions", async () => {
   let active = ["read", "openui_enable", "render_widget"], loader;

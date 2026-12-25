@@ -97,7 +97,7 @@ function makeTempDir(t) {
   return dir;
 }
 
-test('syncs imageGeneration and defaults optional tools to dynamic without capturing private settings', t => {
+test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy subagent toolActivation without capturing private settings', t => {
   const home = makeTempDir(t);
   const kit = join(home, 'kit.mjs');
   const manifest = join(home, 'kit.json');
@@ -121,12 +121,13 @@ test('syncs imageGeneration and defaults optional tools to dynamic without captu
   writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', imageGeneration: false, settings: { packages } }));
   run('install');
   assert.deepEqual(read(web), { localOnly: true, toolActivation: 'dynamic' });
-  assert.deepEqual(read(sub), { toolActivation: 'dynamic' });
-  writeFileSync(sub, '{"toolActivation":"auto","localOnly":true}');
+  assert.equal(existsSync(sub), false);
+  mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
+  writeFileSync(sub, '{"toolActivation":"dynamic","localOnly":true}');
   assert.deepEqual(read(codex), { imageGeneration: false });
   writeFileSync(codex, JSON.stringify({ imageGeneration: true, speed: 'fast' }));
   run('update', '--no-pull');
-  assert.deepEqual(read(sub), { toolActivation: 'auto', localOnly: true });
+  assert.deepEqual(read(sub), { localOnly: true });
   assert.deepEqual(read(codex), { imageGeneration: false, speed: 'fast' });
   run('capture');
   assert.deepEqual([...files(join(home, 'resources/extensions'))], []);

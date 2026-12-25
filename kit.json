@@ -14,7 +14,7 @@
     "showHardwareCursor": true,
     "packages": [
       "npm:pi-context-usage@2.1.1",
-      "npm:pi-subagents@0.90.0",
+      "npm:pi-subagents@0.91.0",
       "npm:pi-cachepoint@0.1.1",
       "npm:pi-prefix-cache-compaction@0.6.1",
       "npm:pi-openai-codex-compat@0.0.44",

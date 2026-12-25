@@ -136,7 +136,9 @@ The kit disables Codex image generation. Install and update merge only `imageGen
 
 OpenUI (`pi-openui`) starts with just `openui_enable`. Asking for an interactive chart, diagram, dashboard or choice lets Pi activate `render_widget` and its prompt rules for the session. Try `/openui-gallery` without a model request. This defers model context, not extension startup.
 
-Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-search.json` and `~/.pi/agent/extensions/subagent/config.json`, preserving explicit choices. Restart Pi and start a fresh session. Only `web_enable` and `subagents_enable` load initially, even on models that normally load both full tool sets. First use can cost a prompt-cache miss. Set `"toolActivation": "auto"` in either file to restore model-dependent behavior.
+Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-search.json`, preserving explicit choices, so only `web_enable` loads initially even on models that normally load the full web tool set (set `"toolActivation": "auto"` to restore model-dependent behavior). For `pi-subagents` 0.91+, infrequent tools use Pi's built-in tool search natively and `toolActivation` was removed; install and update automatically strip any legacy `toolActivation` key from `~/.pi/agent/extensions/subagent/config.json`.
+
+`resources/extensions/subagents-lazy.ts` replaces the nine core pi-subagents 0.91 tools with `subagents_enable` until first use. The tools become available on the next model request. Partial tool sets (including wait-only children), `contact_supervisor`, and native tool search are left alone.
 
 `resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning subagents, delegation, or common agent launch requests. It directs the model to use the available Pi tools before searching files or docs. It does not activate tools, authorize delegation, or launch agents itself.
 

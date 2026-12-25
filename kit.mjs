@@ -14,7 +14,6 @@ const settings = join(agent, 'settings.json');
 const codexRel = '.pi/agent/openai-codex-compat.json';
 const subagentRel = '.pi/agent/extensions/subagent/config.json';
 const activationConfigs = [
-  ['pi-subagents', subagentRel],
   ['pi-web-access', '.pi/agent/web-search.json'],
 ];
 const stateFile = join(home, '.agent-kit-state.json');
@@ -458,6 +457,13 @@ function planInstallChanges(imageGeneration, managed, merged) {
     const options = packageSettings(rel);
     if (!Object.hasOwn(options, 'toolActivation')) {
       plan(rel, format({ ...options, toolActivation: 'dynamic' }), 0o600);
+    }
+  }
+  if (managed.has('pi-subagents') && existsSync(join(home, subagentRel))) {
+    const options = packageSettings(subagentRel);
+    if (Object.hasOwn(options, 'toolActivation')) {
+      const { toolActivation: _removed, ...rest } = options;
+      plan(subagentRel, format(rest), 0o600);
     }
   }
   return { currentFileSet, changes };
