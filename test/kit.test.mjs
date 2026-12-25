@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
@@ -619,6 +619,19 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   assert.deepEqual(JSON.parse(readFileSync(manifest, 'utf8')).herdr, herdrSection);
   assert.equal(existsSync(join(home, 'resources/herdrConfig/runtime.log')), false);
   assert.equal(existsSync(join(home, 'resources/extensions/herdr-agent-state.ts')), false);
+
+  const agent = join(home, '.pi/agent');
+  const settings = join(agent, 'settings.json');
+  writeFileSync(settings, JSON.stringify({ packages: ['npm:pi-subagents@0.91.0'], theme: 'custom' }));
+  mkdirSync(join(agent, 'pi-subagents'), { recursive: true, mode: 0o755 });
+  unlinkSync(join(agent, 'extensions/herdr-agent-state.ts'));
+  run('repair-herdr');
+  const repaired = JSON.parse(readFileSync(settings));
+  assert.equal(repaired.theme, 'custom');
+  assert.equal(repaired.subagents.agentOverrides.scout.machine, 'local');
+  assert.equal(statSync(join(agent, 'pi-subagents')).mode & 0o777, 0o700);
+  assert.equal(existsSync(join(agent, 'extensions/herdr-agent-state.ts')), true);
+  assert.doesNotMatch(run('repair-herdr').toString(), /Backing up/);
 });
 
 test('doctor reports Herdr TUI status and warns without failing when missing', async t => {

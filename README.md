@@ -144,6 +144,16 @@ Install and update default `toolActivation` to `"dynamic"` in `~/.pi/agent/web-s
 
 ### Herdr TUI and Herdr Core
 
+**Repair an existing setup (including over SSH):** run `node ~/agent-kit/kit.mjs repair-herdr`
+with Herdr and Pi already installed, then restart Pi. This installs the Pi integration
+without updating packages or syncing other kit resources. On Linux, WSL and macOS
+it explicitly enables local placement for compatible profiles even outside Herdr,
+backs up changed settings under `~/.agent-kit-backups/`, and sets the agent and
+`pi-subagents` directories to mode `0700`. Native Windows gets the integration only.
+In WSL run from a Linux login shell; check `command -v node pi herdr` for Windows
+paths. For Pi-managed Node, use `export PATH="$HOME/.local/share/pi-node/current/bin:$HOME/.local/bin:$PATH"`
+in the Linux shell profile rather than pasting an expanded Windows PATH into Bash.
+
 | Platform | From the repository root | Automatic Pi tabs |
 | --- | --- | --- |
 | macOS / Linux | `AGENT_KIT_HERDR_TABS=1 ./setup.sh` | Supported |

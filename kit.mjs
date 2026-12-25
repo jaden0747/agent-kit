@@ -636,6 +636,32 @@ function prepareHerdrLocks() {
   }
 }
 
+// Repair an existing installation over SSH without running a full kit update.
+function repairHerdr() {
+  const bin = findHerdrBin();
+  if (!bin) throw Error('Install Herdr TUI first.');
+  const integration = join(agent, 'extensions/herdr-agent-state.ts');
+  assertNoSymlink(integration);
+  assertNoSymlink(settings);
+  const tabs = ['linux', 'darwin'].includes(process.platform);
+  const changes = [];
+  if (tabs) {
+    const local = json(settings);
+    if (!local.packages?.some(p => pkgName(p?.source ?? p) === 'pi-subagents'))
+      throw Error('Install pi-subagents first.');
+    const before = format(local);
+    configureHerdrTabs(local);
+    const data = format(local);
+    if (!before.equals(data)) changes.push({ rel: '.pi/agent/settings.json', old: readFileSync(settings), data });
+  }
+  backupPlannedChanges(changes, [], []);
+  if (tabs) prepareHerdrLocks();
+  execFileSync(bin, ['integration', 'install', 'pi'], { cwd: home, stdio: 'inherit' });
+  if (!existsSync(integration)) throw Error(`Missing Herdr integration: ${integration}`);
+  for (const change of changes) write(settings, change.data, 0o600);
+  console.log(tabs ? 'Herdr integration and local tab setup complete.' : 'Herdr integration installed. Use WSL for Pi subagent tabs.');
+}
+
 function planInstallChanges(imageGeneration, managed, merged, tabs) {
   const currentFileSet = new Set();
   const changes = [];
@@ -825,7 +851,7 @@ function update(args) {
   run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
 }
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline]|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline]|repair-herdr|capture|doctor [--keys]';
 
 function assertAllowedFlags(cmd, args, allowed) {
   const allowedSet = new Set(allowed);
@@ -838,7 +864,10 @@ if (isMain) {
   if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
   const cmd = process.argv[2];
   const args = process.argv.slice(3);
-  if (cmd === 'capture') {
+  if (cmd === 'repair-herdr') {
+    assertAllowedFlags(cmd, args, []);
+    repairHerdr();
+  } else if (cmd === 'capture') {
     assertAllowedFlags(cmd, args, []);
     capture();
   } else if (cmd === 'install') {
