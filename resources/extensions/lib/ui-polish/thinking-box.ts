@@ -11,6 +11,9 @@ import {
 import {
   createGlowBorderPainter,
   getPromptGlowState,
+  paintShimmerText,
+  resolveEffortColor,
+  starSpinnerFrame,
   type GlowClockSnapshot,
 } from "../prompt-glow.ts";
 import {
@@ -68,7 +71,6 @@ export function buildThinkingBoxComponent(
   getTasks: () => string[] = () => [],
   showThinking: () => boolean = () => true,
 ): Component {
-  const frames = ["◐", "◓", "◑", "◒"];
   const painter = createGlowBorderPainter(theme);
   let cachedWrapText: string | undefined;
   let cachedWrapWidth = -1;
@@ -142,32 +144,27 @@ export function buildThinkingBoxComponent(
 
       const glowState = sharedGlow?.active ? sharedGlow : undefined;
 
-      const paintGlyph = (glyph: string, col: number, bottom: boolean): string =>
-        glowState ? painter.paintText(glyph, glowState, (origin + col + 0.5) / totalWidth, bottom) : borderColor(glyph);
+      const paintGlyph = (glyph: string, col: number, bottom: boolean, y?: number): string =>
+        glowState
+          ? painter.paintText(
+              glyph,
+              glowState,
+              (origin + col + 0.5) / totalWidth,
+              bottom,
+              y !== undefined ? { y } : undefined,
+            )
+          : borderColor(glyph);
 
       const paintRule = (count: number, startCol: number, bottom: boolean): string =>
         glowState
           ? painter.paintRule(count, origin + startCol, totalWidth, glowState, bottom)
           : borderColor("─".repeat(Math.max(0, count)));
 
-      const paintHeading = (text: string, startCol: number): string => {
-        if (!glowState) return borderColor(text);
-        let out = "";
-        let col = startCol;
-        for (const ch of Array.from(text)) {
-          const chWidth = Math.max(1, visibleWidth(ch));
-          out += painter.paintText(ch, glowState, (origin + col + chWidth / 2) / totalWidth, false);
-          col += chWidth;
-        }
-        return out;
-      };
-
-      const leftWall = paintGlyph("│", leftCol, false);
-      const rightWall = paintGlyph("│", rightCol, false);
-
-      const frame = (body: string): string => {
+      const frameRow = (body: string, y: number): string => {
         const clipped = truncateToWidth(body, contentWidth, "…");
         const fill = Math.max(0, contentWidth - visibleWidth(clipped));
+        const leftWall = paintGlyph("│", leftCol, false, y);
+        const rightWall = paintGlyph("│", rightCol, false, y);
         return `${pad}${leftWall} ${clipped}${" ".repeat(fill)} ${rightWall}`;
       };
 
@@ -179,11 +176,13 @@ export function buildThinkingBoxComponent(
       const levelStr = level && level !== "off" ? ` · ${level}` : "";
 
       const spinnerClock = glowState ? glowState.elapsed : Date.now();
-      const spinner = state.streaming
-        ? frames[Math.floor(spinnerClock / 180) % frames.length]!
-        : "✦";
+      const spinner = state.streaming ? starSpinnerFrame(spinnerClock) : "✦";
       const headingWord = state.streaming ? "Thinking" : hasText ? "Thought" : "Thinking";
-      const leftTitle = ` ${paintHeading(`${spinner} ${headingWord}`, 4)}${levelStr ? theme.fg("dim", levelStr) : ""} `;
+      const headingText = `${spinner} ${headingWord}`;
+      const styledHeading = state.streaming
+        ? paintShimmerText(theme, headingText, resolveEffortColor(theme, level), spinnerClock, { periodMs: 2100 })
+        : borderColor(headingText);
+      const leftTitle = ` ${styledHeading}${levelStr ? theme.fg("dim", levelStr) : ""} `;
       const metaParts = [tokStr, elapsedStr].filter(Boolean);
       const rightTitle = metaParts.length > 0 ? ` ${theme.fg("dim", metaParts.join(" · "))} ` : "";
 
@@ -195,7 +194,7 @@ export function buildThinkingBoxComponent(
           ? `${pad}${paintGlyph("╭", leftCol, false)}${paintRule(1, 2, false)}${leftTitle}${paintRule(topFill, 3 + leftTitleWidth, false)}${rightTitle}${paintRule(1, 3 + leftTitleWidth + topFill + rightTitleWidth, false)}${paintGlyph("╮", rightCol, false)}`
           : `${pad}${paintGlyph("╭", leftCol, false)}${paintRule(innerWidth, 2, false)}${paintGlyph("╮", rightCol, false)}`;
 
-      const out = [topLine];
+      const bodyRows: string[] = [];
       let hintCandidates: string[];
 
       const { toggleHint, scrollHint } = getThinkboxShortcutConfig();
@@ -206,12 +205,10 @@ export function buildThinkingBoxComponent(
         scroll.maxScroll = 0;
         scroll.lastTotalLines = 0;
         scroll.lastContentWidth = contentWidth;
-        out.push(
-          frame(
-            theme.fg(
-              "dim",
-              state.streaming ? "Waiting for thoughts…" : "Idle — model thinking will stream here.",
-            ),
+        bodyRows.push(
+          theme.fg(
+            "dim",
+            state.streaming ? "Waiting for thoughts…" : "Idle — model thinking will stream here.",
           ),
         );
         hintCandidates = [`${toggleHint} hide`];
@@ -248,7 +245,7 @@ export function buildThinkingBoxComponent(
         scroll.lastContentWidth = contentWidth;
 
         for (const line of slice.lines) {
-          out.push(frame(theme.fg("thinkingText", line)));
+          bodyRows.push(theme.fg("thinkingText", line));
         }
 
         const rangeText = `${slice.startLine}–${slice.endLine}/${slice.totalLines}`;
@@ -268,7 +265,12 @@ export function buildThinkingBoxComponent(
             : [`${toggleHint} hide · /thinkbox full`, "/thinkbox full"];
       }
 
-      while (out.length <= minBody) out.push(frame(""));
+      while (bodyRows.length < minBody) bodyRows.push("");
+      const out = [topLine];
+      for (let i = 0; i < bodyRows.length; i++) {
+        out.push(frameRow(bodyRows[i]!, (i + 1) / (bodyRows.length + 1)));
+      }
+
       let footerHint = "";
       let bottomFill = -1;
       for (const candidate of hintCandidates) {
@@ -305,8 +307,10 @@ export function buildThinkingBoxComponent(
     taskHeight = height + 2;
     const clock = sharedGlow?.active ? sharedGlow : undefined;
     const border = theme.getThinkingBorderColor(getCtx().thinkingLevel ?? "off");
-    const paint = (text: string, col: number, bottom = false) =>
-      clock ? painter.paintText(text, clock, (col + 0.5) / canvasWidth, bottom) : border(text);
+    const paint = (text: string, col: number, bottom = false, y?: number) =>
+      clock
+        ? painter.paintText(text, clock, (col + 0.5) / canvasWidth, bottom, y !== undefined ? { y } : undefined)
+        : border(text);
     const edge = (title: string, bottom = false) => {
       const label = visibleWidth(title) <= inner - 2 ? title : "";
       const count = inner - visibleWidth(label) - 1;
@@ -318,13 +322,14 @@ export function buildThinkingBoxComponent(
     };
     const lines = [edge(` Tasks ${done}/${tasks.length} `)];
     for (let i = 0; i < height; i++) {
+      const y = (i + 1) / (height + 1);
       const task = tasks[taskStart + i];
       const complete = /^\[x\]/i.test(task ?? "");
       const current = taskStart + i === active;
       const icon = complete ? theme.fg("success", "✓") : current ? theme.fg("accent", "❯") : theme.fg("muted", "○");
       const text = truncateToWidth(task?.replace(/^\[[ x>]\]\s*/i, "") ?? "", inner - 4, "…");
       const body = task ? ` ${icon} ${theme.fg(complete ? "dim" : current ? "accent" : "text", text)}` : "";
-      lines.push(" " + paint("│", 1) + body + " ".repeat(Math.max(0, inner - visibleWidth(body))) + paint("│", taskWidth - 2));
+      lines.push(" " + paint("│", 1, false, y) + body + " ".repeat(Math.max(0, inner - visibleWidth(body))) + paint("│", taskWidth - 2, false, y));
     }
     const percent = Math.round(done * 100 / tasks.length);
     lines.push(edge(maxStart ? ` ${percent}% · ${taskStart + 1}–${taskStart + height}/${tasks.length} ` : ` ${percent}% complete `, true));

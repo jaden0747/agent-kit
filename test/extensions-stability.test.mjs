@@ -22,7 +22,7 @@ const { extractGatewayCost, lookupBuiltinCatalogModel, parseDevmateModelsRespons
 );
 const { default: pstashExtension } = await import("../resources/extensions/pstash.ts");
 const { default: contextBloatExtension } = await import("../resources/extensions/context-bloat.ts");
-const { installGlow } = await import("../resources/extensions/lib/prompt-glow.ts");
+const { getPromptGlowState, installGlow } = await import("../resources/extensions/lib/prompt-glow.ts");
 const { defaultStorePath, loadPrompts, savePrompts, upsertPrompt } = await import("../resources/extensions/lib/pstash.ts");
 
 function makeTempDir(t) {
@@ -796,3 +796,97 @@ test("prompt-glow falls back safely when ctx.thinkingLevel is missing from theme
   // Stop the animation interval cleanly
   setGlow("READY");
 });
+
+test("vscode-powerline /glow-demo previews modes, provides completions, and cleans up cleanly", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  vscodePowerline(harness.pi);
+
+  const session = createMockContext();
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+
+  const cmd = harness.commands.get("glow-demo");
+  assert.ok(cmd, "expected /glow-demo command to be registered");
+
+  // Argument completions include all modes plus stop
+  const completions = cmd.getArgumentCompletions("");
+  assert.ok(Array.isArray(completions));
+  const values = completions.map((item) => item.value);
+  for (const expected of ["thinking", "generating", "tools", "compacting", "background", "complete", "error", "idle", "stop"]) {
+    assert.ok(values.includes(expected), `expected completion for ${expected}`);
+  }
+  assert.deepEqual(
+    cmd.getArgumentCompletions("comp")?.map((item) => item.value),
+    ["compacting", "complete"],
+  );
+
+  const progressCellColors = () => {
+    const fgColors = new Set();
+    const original = session.theme.style;
+    session.theme.style = (text, opts) => {
+      if ((text === "█" || text === "░") && opts?.fg) {
+        fgColors.add(`${Math.round(opts.fg.r)},${Math.round(opts.fg.g)},${Math.round(opts.fg.b)}`);
+      }
+      return original(text, opts);
+    };
+    try {
+      session.footerComponent.render(120);
+      return fgColors;
+    } finally {
+      session.theme.style = original;
+    }
+  };
+
+  // Single-mode preview activates the requested glow mode and /glow-demo stop restores READY
+  await cmd.handler("tools", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "TOOLS");
+  assert.equal(getPromptGlowState()?.active, true);
+  assert.equal(progressCellColors().size, 0, "TOOLS preview should not shimmer the context progress bar");
+  assert.match(session.notifications.at(-1)?.message ?? "", /TOOLS/);
+
+  await cmd.handler("compacting", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "COMPACTING");
+  assert.equal(getPromptGlowState()?.active, true);
+  assert.ok(progressCellColors().size >= 3, "COMPACTING preview should shimmer the footer context progress bar");
+
+  await cmd.handler("stop", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "READY");
+  assert.equal(getPromptGlowState()?.active, false);
+  assert.equal(progressCellColors().size, 0, "stopping /glow-demo should restore the static context progress bar");
+  assert.match(session.notifications.at(-1)?.message ?? "", /stopped/i);
+
+  // One-shot pulse modes work and invalid arguments report usage
+  await cmd.handler("complete", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "COMPLETE");
+  assert.equal(getPromptGlowState()?.active, true);
+  await cmd.handler("stop", session.ctx);
+
+  await cmd.handler("bogus", session.ctx);
+  assert.equal(session.notifications.at(-1)?.level, "warning");
+  assert.match(session.notifications.at(-1)?.message ?? "", /Usage: \/glow-demo/);
+
+  // No-arg invocation starts the cycle on THINKING (Apple Intelligence) and calling it again toggles it off
+  await cmd.handler("", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "THINKING");
+  assert.equal(getPromptGlowState()?.active, true);
+  assert.match(session.notifications.at(-1)?.message ?? "", /Apple Intelligence/);
+  await cmd.handler("", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "READY");
+  assert.equal(getPromptGlowState()?.active, false);
+
+  // Real agent runs stop any active demo and block starting a demo mid-run
+  await cmd.handler("background", session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "BACKGROUND");
+  await harness.emit("agent_start", {}, session.ctx);
+  assert.equal(getPromptGlowState()?.mode, "THINKING");
+  await cmd.handler("tools", session.ctx);
+  assert.equal(session.notifications.at(-1)?.level, "warning");
+  assert.equal(getPromptGlowState()?.mode, "THINKING");
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+  assert.equal(getPromptGlowState()?.active, false);
+});
+
+
+

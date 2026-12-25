@@ -819,3 +819,42 @@ test("ui-polish settles thinking on agent_settled (not agent_end) and reads live
   await harness.emit("session_shutdown", {}, session.ctx);
   assert.equal(session.terminalInputHandlerCount, 0, "terminal input handler cleaned up on shutdown");
 });
+
+test("thinking-box animates vertical wall rows smoothly and uses cohesive star spinner", async (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+  const session = createMockContext({ thinkingLevel: "high" });
+  const glow = Symbol.for("agent-kit.promptGlowState");
+  const previous = globalThis[glow];
+  t.after(() => { globalThis[glow] = previous; });
+
+  const wallColors = [];
+  session.ctx.ui.theme.style = (text, style) => {
+    if (text === "│") wallColors.push(style.fg);
+    return text;
+  };
+
+  await harness.emit("session_start", {}, session.ctx);
+  const multiLine = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5";
+  await harness.emit(
+    "message_update",
+    {
+      message: { role: "assistant", content: [{ type: "thinking", thinking: multiLine }] },
+      assistantMessageEvent: { type: "thinking_start", contentIndex: 0 },
+    },
+    session.ctx,
+  );
+  globalThis[glow] = { active: true, mode: "THINKING", started: 1, elapsed: 2000 };
+  const widget = session.widgets.get("ui-polish:thinking");
+  const rendered = widget.render(80);
+  // Top border uses cohesive star pulse glyph instead of half-circle spinner.
+  assert.match(rendered[0], /[✽✻✶✳✢] Thinking/);
+  // Five body rows = 10 vertical walls (left + right per row), smoothly varying top to bottom.
+  assert.equal(wallColors.length, 10);
+  assert.notDeepEqual(wallColors[0], wallColors[8], "left wall should interpolate vertically across rows");
+  assert.notDeepEqual(wallColors[1], wallColors[9], "right wall should interpolate vertically across rows");
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+});
+

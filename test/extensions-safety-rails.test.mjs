@@ -31,6 +31,7 @@ const {
   getPromptGlowState,
   installGlow,
   isWorkingGlowMode,
+  starSpinnerFrame,
   toolActivity,
 } = await import("../resources/extensions/lib/prompt-glow.ts");
 const { default: vscodePowerlineExtension } = await import("../resources/extensions/vscode-powerline.ts");
@@ -404,7 +405,37 @@ test("prompt-glow classifies toolActivity safely, renders gradients, and transit
   const painter = createGlowBorderPainter(theme);
   const snapshot = { mode: "THINKING", started: 0, elapsed: 100, active: true };
   assert.equal(stripVTControlCharacters(painter.paintRule(10, 0, 20, snapshot, false)).length, 10);
+  assert.equal(stripVTControlCharacters(painter.paintRule(10, 0, 20, snapshot, false, { edgeFade: true })).length, 10);
   assert.equal(stripVTControlCharacters(painter.paintText("hello", snapshot, 0.5, false)), "hello");
+
+  // Distinct working modes produce distinct visual palettes and smooth 2D vertical gradients.
+  const thinkingMid = painter.colorAt({ mode: "THINKING", started: 0, elapsed: 2000, active: true }, 0.5, false);
+  const generatingMid = painter.colorAt({ mode: "GENERATING", started: 0, elapsed: 1100, active: true }, 0.5, false);
+  const toolsMid = painter.colorAt({ mode: "TOOLS", started: 0, elapsed: 1300, active: true }, 0.5, false);
+  assert.notDeepEqual(thinkingMid, generatingMid);
+  assert.notDeepEqual(generatingMid, toolsMid);
+  assert.notDeepEqual(
+    painter.colorAt({ mode: "THINKING", started: 0, elapsed: 2000, active: true }, 0.45, false, { y: 0.1 }),
+    painter.colorAt({ mode: "THINKING", started: 0, elapsed: 2000, active: true }, 0.45, false, { y: 0.9 }),
+  );
+  const blended = painter.colorAt(
+    {
+      mode: "TOOLS",
+      started: 0,
+      elapsed: 1300,
+      active: true,
+      transition: { from: "GENERATING", fromElapsed: 1100, progress: 0.5 },
+    },
+    0.5,
+    false,
+  );
+  assert.notDeepEqual(blended, toolsMid);
+  assert.notDeepEqual(blended, generatingMid);
+
+  // Star spinner blooms at submit and continues cycling well past 1s.
+  assert.equal(starSpinnerFrame(0, 0), "·");
+  const lateFrames = new Set([0, 150, 300, 450, 600].map(dt => starSpinnerFrame(5000 + dt, 5000 + dt)));
+  assert.ok(lateFrames.size >= 4, "expected star spinner to continue pulsing after 1s");
 
   const session = createMockContext({ thinkingLevel: "medium" });
   const setMode = installGlow(session.ctx, 100);
@@ -493,7 +524,7 @@ test("insert wave batches borders and manages timers across mode and FPS changes
 test("vscode-powerline runs full lifecycle and registers commands without errors", async () => {
   const harness = createMockPi();
   vscodePowerlineExtension(harness.pi);
-  for (const cmd of ["glow-fps", "toggle-quota", "auto-compact", "dashboard"]) {
+  for (const cmd of ["glow-fps", "glow-demo", "toggle-quota", "auto-compact", "dashboard"]) {
     assert.ok(harness.commands.has(cmd), `expected command /${cmd}`);
   }
 
@@ -518,3 +549,50 @@ test("vscode-powerline runs full lifecycle and registers commands without errors
   assert.equal(harness.busListenerCount(), 0);
   assert.equal(session.branchListenerCount, 0);
 });
+
+test("prompt-glow uses Apple Intelligence for THINKING and COMPACTING, and Refined Minimal for other phases", () => {
+  const theme = createMockTheme();
+  const painter = createGlowBorderPainter(theme);
+  const effort = { r: 151, g: 118, b: 229 };
+
+  // THINKING uses Apple Intelligence multi-hue liquid mesh across width (blue/violet/pink/peach).
+  const thinking = { mode: "THINKING", started: 0, elapsed: 900, active: true, effortColor: effort };
+  const samples = [0.1, 0.35, 0.6, 0.85].map((x) => painter.colorAt(thinking, x, false));
+  const distinct = new Set(samples.map((c) => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)}`));
+  assert.ok(distinct.size >= 3, `expected multi-hue Apple Intelligence gradient across width, got ${distinct.size}`);
+
+  // COMPACTING keeps Apple Intelligence mirrored inward iridescent compression bloom.
+  const compacting = { mode: "COMPACTING", started: 0, elapsed: 900, active: true, effortColor: effort };
+  const compactSamples = [0.05, 0.25, 0.4, 0.5].map((x) => painter.colorAt(compacting, x, false));
+  const compactDistinct = new Set(compactSamples.map((c) => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)}`));
+  assert.ok(compactDistinct.size >= 3, `expected multi-hue iridescent compacting wave, got ${compactDistinct.size}`);
+  assert.notDeepEqual(painter.colorAt(compacting, 0.05, false), painter.colorAt(compacting, 0.5, false));
+
+  // 2D vertical wall varies smoothly along y without snapping.
+  const wallTop = painter.colorAt(thinking, 0.1, false, { y: 0.1 });
+  const wallBot = painter.colorAt(thinking, 0.1, false, { y: 0.9 });
+  assert.notDeepEqual(wallTop, wallBot);
+
+  // Other phases stay in Refined Minimal: distinct palettes and smooth crossfade out of THINKING.
+  const gen = painter.colorAt({ ...thinking, mode: "GENERATING" }, 0.4, false);
+  const tools = painter.colorAt({ ...thinking, mode: "TOOLS" }, 0.4, false);
+  assert.notDeepEqual(gen, tools);
+
+  const midCrossfade = painter.colorAt(
+    { ...thinking, mode: "GENERATING", transition: { from: "THINKING", fromElapsed: 900, progress: 0.5 } },
+    0.4,
+    false,
+  );
+  assert.notDeepEqual(midCrossfade, painter.colorAt(thinking, 0.4, false));
+  assert.notDeepEqual(midCrossfade, gen);
+
+  // COMPLETE / ERROR settle cleanly into resting color with zero end-snap.
+  const restColor = painter.colorAt({ mode: "READY", started: 0, elapsed: 0, active: false, effortColor: effort }, 0.5, false);
+  for (const pulse of ["COMPLETE", "ERROR"]) {
+    const startColor = painter.colorAt({ mode: pulse, started: 0, elapsed: 0, active: true, effortColor: effort }, 0.5, false);
+    const endColor = painter.colorAt({ mode: pulse, started: 0, elapsed: 900, active: true, effortColor: effort }, 0.5, false);
+    assert.deepEqual(startColor, restColor, `${pulse} should start from resting color`);
+    assert.deepEqual(endColor, restColor, `${pulse} should settle back to resting color`);
+  }
+});
+

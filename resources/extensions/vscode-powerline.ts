@@ -15,7 +15,7 @@ import {
   parseGitNumstat,
   selectedModel,
 } from "./lib/powerline/session-context.ts";
-import { type Activity, installGlow, toolActivity } from "./lib/prompt-glow.ts";
+import { type Activity, type GlowMode, installGlow, toolActivity } from "./lib/prompt-glow.ts";
 import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { forecast } from "./lib/session-stats.ts";
@@ -25,6 +25,29 @@ import { defaultPrefsPath, loadUiPolishPrefs } from "./lib/ui-polish.ts";
 const GLOW_RATES = { low: 12.5, high: 20 } as const;
 const DOUBLE_CTRL_C_MS = 500;
 type GlowRateName = keyof typeof GLOW_RATES;
+
+type GlowDemoStep = {
+  key: string;
+  label: string;
+  mode: GlowMode;
+  insertMode?: boolean;
+  durationMs: number;
+  oneShot?: boolean;
+  summary: string;
+};
+
+const GLOW_DEMO_STEPS: readonly GlowDemoStep[] = [
+  { key: "thinking", label: "THINKING", mode: "THINKING", durationMs: 3600, summary: "Apple Intelligence liquid mesh" },
+  { key: "generating", label: "GENERATING", mode: "GENERATING", durationMs: 3200, summary: "sky-blue → cyan stream" },
+  { key: "tools", label: "TOOLS", mode: "TOOLS", durationMs: 3200, summary: "amber + teal dual comet" },
+  { key: "compacting", label: "COMPACTING", mode: "COMPACTING", durationMs: 3200, summary: "Apple Intelligence inward bloom" },
+  { key: "background", label: "BACKGROUND", mode: "BACKGROUND", durationMs: 3600, summary: "slow slate-cyan pulse" },
+  { key: "complete", label: "COMPLETE", mode: "COMPLETE", durationMs: 1500, oneShot: true, summary: "outward mint sheen" },
+  { key: "error", label: "ERROR", mode: "ERROR", durationMs: 1500, oneShot: true, summary: "outward coral sheen" },
+  { key: "idle", label: "IDLE", mode: "READY", insertMode: true, durationMs: 3200, summary: "subtle resting highlight" },
+];
+
+const GLOW_DEMO_USAGE = `Usage: /glow-demo [${GLOW_DEMO_STEPS.map((s) => s.key).join("|")}|stop]`;
 
 export default function vscodePowerline(pi: ExtensionAPI) {
   let activity: Activity = "READY";
@@ -45,6 +68,9 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let compacting: AbortSignal | undefined;
   let fallbackTimer: ReturnType<typeof setInterval> | undefined;
   let idleTimer: ReturnType<typeof setInterval> | undefined;
+  let demoTimer: ReturnType<typeof setTimeout> | undefined;
+  let demoActive = false;
+  let demoCompacting = false;
   let showQuota = true;
   let zenMode = loadUiPolishPrefs(defaultPrefsPath(getAgentDir())).zen;
   let cachepointLoaded = false;
@@ -105,6 +131,42 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     glow?.setToolLabel(formatActiveToolsLabel([...activeTools.values()]));
   }
 
+  function stopGlowDemo(opts?: { restore?: boolean; notifyCtx?: ExtensionContext; message?: string }): boolean {
+    if (demoTimer) {
+      clearTimeout(demoTimer);
+      demoTimer = undefined;
+    }
+    if (!demoActive) return false;
+    demoActive = false;
+    demoCompacting = false;
+    glow?.setInsertMode(vimMode === "insert");
+    syncToolLabel();
+    if (opts?.restore !== false) {
+      glow?.(compacting ? "COMPACTING" : activity === "ERROR" ? "READY" : activity);
+    }
+    requestRender();
+    if (opts?.notifyCtx && opts.message) {
+      opts.notifyCtx.ui.notify(opts.message, "info");
+    }
+    return true;
+  }
+
+  function applyGlowDemoStep(step: GlowDemoStep) {
+    if (!glow) return;
+    demoCompacting = step.mode === "COMPACTING";
+    if (step.insertMode) {
+      glow("READY");
+      glow.setInsertMode(true);
+    } else {
+      glow.setInsertMode(vimMode === "insert");
+      if (step.mode === "TOOLS") glow.setToolLabel("Previewing glow");
+      else syncToolLabel();
+      if (step.oneShot) glow("READY");
+      glow(step.mode);
+    }
+    requestRender();
+  }
+
   function updateActivity() {
     const next: Activity = waiting
       ? "WAITING"
@@ -117,7 +179,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
             : generating ? "GENERATING" : "THINKING";
     if (activity === next) return;
     activity = next;
-    if (!compacting) glow?.(next);
+    if (!compacting && !demoActive) glow?.(next);
     requestRender();
   }
 
@@ -176,6 +238,91 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     },
   });
 
+  pi.registerCommand?.("glow-demo", {
+    description: "Preview prompt & thinking box border glow animations (all modes or a single mode)",
+    getArgumentCompletions(prefix: string) {
+      const query = prefix.trim().toLowerCase();
+      if (query.includes(" ")) return null;
+      const items = [
+        ...GLOW_DEMO_STEPS.map((step) => ({
+          value: step.key,
+          label: step.key,
+          description: `${step.label} — ${step.summary}`,
+        })),
+        { value: "stop", label: "stop", description: "Stop an active glow animation preview" },
+      ].filter((item) => item.value.startsWith(query));
+      return items.length > 0 ? items : null;
+    },
+    async handler(args, ctx) {
+      const arg = args.trim().toLowerCase();
+      if (arg === "stop") {
+        if (!stopGlowDemo({ notifyCtx: ctx, message: "Glow demo stopped" })) {
+          ctx.ui.notify("Glow demo is not running", "info");
+        }
+        return;
+      }
+
+      if (!arg && demoActive) {
+        stopGlowDemo({ notifyCtx: ctx, message: "Glow demo stopped" });
+        return;
+      }
+
+      if (ctx.mode !== "tui") {
+        ctx.ui.notify("Glow demo is only available in TUI mode.", "warning");
+        return;
+      }
+      if (running || compacting) {
+        ctx.ui.notify("Wait for the current run to finish before starting /glow-demo.", "warning");
+        return;
+      }
+      if (!glow) enableGlow(ctx);
+      if (!glow) {
+        ctx.ui.notify("Prompt glow is not active in this session.", "warning");
+        return;
+      }
+
+      if (arg) {
+        const step = GLOW_DEMO_STEPS.find((item) => item.key === arg);
+        if (!step) {
+          ctx.ui.notify(GLOW_DEMO_USAGE, "warning");
+          return;
+        }
+        stopGlowDemo({ restore: false });
+        demoActive = true;
+        applyGlowDemoStep(step);
+        if (step.oneShot) {
+          ctx.ui.notify(`Glow demo: ${step.label} (${step.summary})`, "info");
+          demoTimer = setTimeout(() => {
+            stopGlowDemo();
+          }, step.durationMs);
+          demoTimer.unref();
+        } else {
+          ctx.ui.notify(`Glow demo: ${step.label} (${step.summary}) · /glow-demo stop to end`, "info");
+        }
+        return;
+      }
+
+      stopGlowDemo({ restore: false });
+      demoActive = true;
+      const runStep = (index: number) => {
+        if (!demoActive || !glow) return;
+        const step = GLOW_DEMO_STEPS[index];
+        if (!step) {
+          stopGlowDemo({ notifyCtx: ctx, message: "Glow demo finished" });
+          return;
+        }
+        applyGlowDemoStep(step);
+        ctx.ui.notify(
+          `Glow demo [${index + 1}/${GLOW_DEMO_STEPS.length}]: ${step.label} — ${step.summary}`,
+          "info",
+        );
+        demoTimer = setTimeout(() => runStep(index + 1), step.durationMs);
+        demoTimer.unref();
+      };
+      runStep(0);
+    },
+  });
+
   pi.registerCommand?.("toggle-quota", {
     description: "Show or hide provider quota windows in the footer",
     async handler(_args, ctx) {
@@ -219,6 +366,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_before_compact", ({ signal }, ctx) => {
     if (ctx.mode !== "tui" || signal.aborted) return;
+    stopGlowDemo({ restore: false });
     idle.fallback.cancel();
     stopCompaction();
     stopIdleTimer();
@@ -257,6 +405,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
+    stopGlowDemo();
     quotaTracker.clear();
     alerts?.dispose();
     alerts = completionAlerts();
@@ -274,7 +423,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         if (!next || next === vimMode) return;
         vimMode = next;
         if (next !== "normal") lastNormalCtrlCAt = 0;
-        if (!glow?.setInsertMode(next === "insert")) requestRender();
+        if (demoActive || !glow?.setInsertMode(next === "insert")) requestRender();
       }),
     );
     if (typeof ctx.ui.onTerminalInput === "function") {
@@ -327,7 +476,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     footer.install(ctx, {
       getSnapshot: () => ({
         running,
-        compacting: !!compacting,
+        compacting: !!compacting || demoCompacting,
         dirty,
         diff,
         activeToolsCount: activeTools.size,
@@ -388,6 +537,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("agent_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
+    stopGlowDemo({ restore: false });
     if (!running) {
       metrics = new RunMetrics();
       glow?.beginPrompt();
@@ -526,6 +676,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.on("session_shutdown", async () => {
+    stopGlowDemo({ restore: false });
     alerts?.dispose();
     alerts = undefined;
     stopCompaction();
