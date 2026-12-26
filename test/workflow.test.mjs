@@ -89,6 +89,9 @@ test("LSP loader defers all seven tools, resets and respects restricted selectio
   assert.deepEqual(session.active(), ["read", "lsp_enable"]);
   await session.loader.execute();
   assert.deepEqual(session.active(), ["read", ...names]);
+  const repeat = await session.loader.execute();
+  assert.equal(repeat.content[0].text, "LSP already enabled.");
+  assert.deepEqual(session.active(), ["read", ...names]);
   session.start();
   assert.deepEqual(session.active(), ["read", "lsp_enable"]);
   const restricted = init(["read", "lsp_enable", "lsp_hover"]);
@@ -102,7 +105,13 @@ test("LSP loader defers all seven tools, resets and respects restricted selectio
     assert.deepEqual(child.active(), ["read", "lsp_hover"]);
     await assert.rejects(child.loader.execute(), /restricted/);
   }
-  assert.deepEqual(init(names).active(), names);
+  const alreadyActive = init(names);
+  assert.deepEqual(alreadyActive.active(), names);
+  const alreadyRes = await alreadyActive.loader.execute();
+  assert.equal(alreadyRes.content[0].text, "LSP already enabled.");
+  assert.deepEqual(alreadyActive.active(), names);
+  alreadyActive.start();
+  assert.deepEqual(alreadyActive.active(), names);
   const stale = init(["lsp_enable", ...names]);
   stale.select(["read", "lsp_enable", "lsp_hover"]);
   await assert.rejects(stale.loader.execute(), /restricted/);

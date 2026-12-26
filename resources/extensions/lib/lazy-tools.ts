@@ -38,6 +38,14 @@ export function lazyTools(pi: ExtensionAPI, loader: string, tools: string[], lab
     parameters: Type.Object({}),
     async execute() {
       const active = pi.getActiveTools();
+      if (tools.every(name => active.includes(name))) {
+        deferred = false;
+        if (active.includes(loader)) {
+          pi.setActiveTools(active.filter(name => name !== loader));
+          enabled = true;
+        }
+        return { content: [{ type: "text", text: `${label} already enabled.` }], details: { enabled: tools } };
+      }
       if (!deferred || !active.includes(loader) || tools.some(name => active.includes(name))) {
         deferred = false;
         throw new Error(`${label} tools are unavailable or restricted.`);
