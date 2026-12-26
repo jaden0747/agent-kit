@@ -16,3 +16,5 @@
 - **Herdr Core (`hc`)**: Templates live in `resources/herdrTemplates/*.md`; pass `--no-session` and `--exclude-tools ...` to prevent nested subagents or unintended edits.
 - **`subagent-routing.ts`**: Keep strictly advisory (never activate tools or launch subagents); routes to `hc` only when `HC_TERMINAL_ID` + a shell tool exist, otherwise `pi-subagents`.
 - **`subagents-lazy.ts`**: Defers only the full core tool set via `lib/lazy-tools.ts`; leave restricted child tool sets, `contact_supervisor`, and native tool search untouched.
+- **`herdr-subagent-title.ts`**: Runs only inside placed `pi-subagents` Herdr tabs (`PI_SUBAGENTS_HERDR_BRIDGE=1` + `HERDR_ENV=1`) to rename unreadable `subagent-<hex>` tabs to `<kind>: <summary>`, set `pi:<kind>` pane metadata, and update the terminal title while preserving manual user renames.
+
