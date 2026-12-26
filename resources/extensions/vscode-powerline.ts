@@ -4,7 +4,23 @@ import { CachepointIdleTracker } from "./lib/cachepoint-idle.ts";
 import { completionAlerts } from "./lib/completion.ts";
 import { dashboard } from "./lib/dashboard.ts";
 import { PowerlineFooterController } from "./lib/powerline/footer.ts";
-import { QuotaTracker } from "./lib/powerline/quota-tracker.ts";
+import {
+  ActiveQuotaController,
+  detectConfiguredQuotaProviders,
+  isActiveQuotaProvider,
+  isFastHttpQuotaProvider,
+  quotaPollIntervalMs,
+  type ActiveQuotaProvider,
+} from "./lib/powerline/quota-fetcher.ts";
+import {
+  defaultQuotaCachePath,
+  defaultQuotaPrefsPath,
+  loadQuotaCache,
+  loadQuotaPrefs,
+  QuotaTracker,
+  saveQuotaCache,
+  saveQuotaPrefs,
+} from "./lib/powerline/quota-tracker.ts";
 import {
   collectTotals,
   compactionSettings,
@@ -16,11 +32,11 @@ import {
   selectedModel,
 } from "./lib/powerline/session-context.ts";
 import { type Activity, type GlowMode, installGlow, toolActivity } from "./lib/prompt-glow.ts";
-import { headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
+import { type AntigravityGroupKey, headerQuota, streamQuota, type Quota } from "./lib/quota.ts";
 import { RunMetrics } from "./lib/run-metrics.ts";
 import { forecast } from "./lib/session-stats.ts";
 import { type Outcome, parseVimMode, type VimMode } from "./lib/statusline.ts";
-import { defaultPrefsPath, loadUiPolishPrefs } from "./lib/ui-polish.ts";
+import { defaultPrefsPath, loadUiPolishPrefs, parseToggleMode } from "./lib/ui-polish.ts";
 
 const GLOW_RATES = { low: 12.5, high: 20 } as const;
 const DOUBLE_CTRL_C_MS = 500;
@@ -68,10 +84,13 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   let compacting: AbortSignal | undefined;
   let fallbackTimer: ReturnType<typeof setInterval> | undefined;
   let idleTimer: ReturnType<typeof setInterval> | undefined;
+  let quotaPollTimer: ReturnType<typeof setInterval> | undefined;
+  let quotaPollProvider: string | undefined;
+  let passiveQuotaSeenThisTurn = false;
   let demoTimer: ReturnType<typeof setTimeout> | undefined;
   let demoActive = false;
   let demoCompacting = false;
-  let showQuota = true;
+  let showQuota = loadQuotaPrefs(defaultQuotaPrefsPath(getAgentDir())).showQuota;
   let zenMode = loadUiPolishPrefs(defaultPrefsPath(getAgentDir())).zen;
   let cachepointLoaded = false;
   let pendingInput = 0;
@@ -82,6 +101,11 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   const subscriptions: Array<() => void> = [];
   const idle = new CachepointIdleTracker();
   const quotaTracker = new QuotaTracker();
+  const activeQuota = new ActiveQuotaController({
+    getAgentDir,
+    events: pi.events,
+    exec: (command, args, options) => pi.exec(command, args, options).catch(() => undefined),
+  });
   const footer = new PowerlineFooterController();
 
   const requestRender = () => footer.requestRender();
@@ -94,9 +118,109 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     }
   });
 
-  function updateQuota(provider: string | undefined, windows: Quota[]) {
-    if (!footer.isAttached) return;
-    quotaTracker.update(provider, windows, requestRender);
+  let lastSavedCacheJson = "";
+
+  function persistQuotaCache() {
+    try {
+      const snapshots = quotaTracker.exportSnapshots();
+      if (!Object.keys(snapshots).length) return;
+      const serialized = JSON.stringify(snapshots);
+      if (serialized === lastSavedCacheJson) return;
+      saveQuotaCache(defaultQuotaCachePath(getAgentDir()), snapshots);
+      lastSavedCacheJson = serialized;
+    } catch {
+      // Ignore cache write errors; in-memory tracker remains authoritative.
+    }
+  }
+
+  function hydrateQuotaCache() {
+    const snapshots = loadQuotaCache(defaultQuotaCachePath(getAgentDir()));
+    if (quotaTracker.hydrate(snapshots, requestRender)) {
+      lastSavedCacheJson = JSON.stringify(quotaTracker.exportSnapshots());
+    }
+  }
+
+  function updateQuota(provider: string | undefined, windows: Quota[], model?: { id?: string; name?: string }) {
+    if (!windows.length) return;
+    activeQuota.markFresh(provider, model);
+    quotaTracker.update(provider, windows, footer.isAttached ? requestRender : undefined, {
+      model,
+      notify: footer.isAttached,
+    });
+    persistQuotaCache();
+  }
+
+  function applyActiveQuotaResult(
+    ctx: ExtensionContext,
+    provider: ActiveQuotaProvider,
+    windows: Quota[],
+    allGroups?: Partial<Record<AntigravityGroupKey, Quota[]>>,
+  ) {
+    const activeModel = selectedModel(ctx);
+    const isCurrentProvider = activeModel?.provider === provider;
+    const renderFn = footer.isAttached ? requestRender : undefined;
+    if (allGroups && (provider === "antigravity-acp" || provider === "google-antigravity")) {
+      quotaTracker.updateGroupSnapshots(provider, allGroups, renderFn, { notify: isCurrentProvider && footer.isAttached });
+    } else if (windows.length) {
+      quotaTracker.update(provider, windows, renderFn, {
+        model: isCurrentProvider ? activeModel : undefined,
+        notify: isCurrentProvider && footer.isAttached,
+      });
+    } else {
+      return;
+    }
+    persistQuotaCache();
+  }
+
+  function refreshActiveQuota(
+    ctx: ExtensionContext,
+    opts?: { force?: boolean; ignoreHidden?: boolean },
+  ): Promise<Quota[]> {
+    if (ctx.mode !== "tui") return Promise.resolve([]);
+    if (!showQuota && !opts?.ignoreHidden) return Promise.resolve([]);
+    const model = selectedModel(ctx);
+    if (!model || !isActiveQuotaProvider(model.provider)) return Promise.resolve([]);
+    return activeQuota.refresh(
+      { provider: model.provider, model: { id: model.id, name: model.name } },
+      (provider, windows, allGroups) => applyActiveQuotaResult(ctx, provider, windows, allGroups),
+      { force: opts?.force },
+    );
+  }
+
+  function prewarmQuotas(ctx: ExtensionContext): Promise<void> {
+    if (ctx.mode !== "tui" || !showQuota) return Promise.resolve();
+    const providers = detectConfiguredQuotaProviders(getAgentDir());
+    if (!providers.length) return Promise.resolve();
+    return activeQuota.prewarm(
+      providers,
+      (provider, windows, allGroups) => applyActiveQuotaResult(ctx, provider, windows, allGroups),
+      { excludeProvider: selectedModel(ctx)?.provider },
+    );
+  }
+
+  function stopQuotaPollTimer() {
+    if (quotaPollTimer) {
+      clearInterval(quotaPollTimer);
+      quotaPollTimer = undefined;
+    }
+    quotaPollProvider = undefined;
+  }
+
+  function syncQuotaPollTimer(ctx: ExtensionContext) {
+    const provider = ctx.mode === "tui" && showQuota && footer.isAttached ? selectedModel(ctx)?.provider : undefined;
+    const intervalMs = quotaPollIntervalMs(provider);
+    if (!provider || !intervalMs) {
+      stopQuotaPollTimer();
+      return;
+    }
+    if (quotaPollTimer && quotaPollProvider === provider) return;
+    stopQuotaPollTimer();
+    quotaPollProvider = provider;
+    quotaPollTimer = setInterval(() => {
+      if (!showQuota || !footer.isAttached || running || compacting) return;
+      void refreshActiveQuota(ctx);
+    }, intervalMs);
+    quotaPollTimer.unref();
   }
 
   function stopIdleTimer() {
@@ -324,9 +448,38 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   });
 
   pi.registerCommand?.("toggle-quota", {
-    description: "Show or hide provider quota windows in the footer",
-    async handler(_args, ctx) {
-      showQuota = !showQuota;
+    description: "Show or hide provider quota windows in the footer (persisted across restarts)",
+    getArgumentCompletions(prefix: string) {
+      const query = prefix.trim().toLowerCase();
+      if (query.includes(" ")) return null;
+      const items = [
+        { value: "on", label: "on", description: "Show provider quotas in the footer" },
+        { value: "off", label: "off", description: "Hide provider quotas in the footer" },
+      ].filter((item) => item.value.startsWith(query));
+      return items.length > 0 ? items : null;
+    },
+    async handler(args, ctx) {
+      const mode = parseToggleMode(args);
+      if (!mode) {
+        ctx.ui.notify("Usage: /toggle-quota [on|off]", "warning");
+        return;
+      }
+      showQuota = mode === "toggle" ? !showQuota : mode === "on";
+      try {
+        saveQuotaPrefs(defaultQuotaPrefsPath(getAgentDir()), { showQuota });
+      } catch {
+        // Ignore persistence failures; still apply for the active session.
+      }
+      if (showQuota) {
+        hydrateQuotaCache();
+        const model = selectedModel(ctx);
+        void refreshActiveQuota(ctx, { force: !quotaTracker.has(model?.provider, model) });
+        void prewarmQuotas(ctx);
+        syncQuotaPollTimer(ctx);
+      } else {
+        stopQuotaPollTimer();
+        activeQuota.invalidate();
+      }
       requestRender();
       ctx.ui.notify(`Footer quotas ${showQuota ? "enabled" : "hidden"}`, "info");
     },
@@ -351,6 +504,19 @@ export default function vscodePowerline(pi: ExtensionAPI) {
       if (ctx.mode !== "tui") return;
       const stats = collectTotals(ctx);
       const model = selectedModel(ctx);
+      if (model && isActiveQuotaProvider(model.provider)) {
+        if (!quotaTracker.has(model.provider, model)) {
+          await Promise.race([
+            refreshActiveQuota(ctx, { force: true, ignoreHidden: true }),
+            new Promise<void>((resolve) => {
+              const timer = setTimeout(resolve, 1500);
+              timer.unref();
+            }),
+          ]);
+        } else {
+          void refreshActiveQuota(ctx, { ignoreHidden: true });
+        }
+      }
       const settings = compactionSettings(ctx.cwd, ctx.isProjectTrusted());
       await dashboard(ctx, {
         model: model && `${model.provider}/${model.id}`,
@@ -359,7 +525,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         auto: settings.enabled,
         turnsLeft: model && !compacting ? forecast(stats.growth, ctx.getContextUsage(), settings) : undefined,
         firstTokenMs: metrics?.firstTokenMs,
-        quotas: quotaTracker.forProvider(model?.provider),
+        quotas: quotaTracker.forProvider(model?.provider, model),
       });
     },
   });
@@ -406,7 +572,12 @@ export default function vscodePowerline(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     stopGlowDemo();
+    stopQuotaPollTimer();
+    showQuota = loadQuotaPrefs(defaultQuotaPrefsPath(getAgentDir())).showQuota;
+    activeQuota.invalidate();
+    activeQuota.clearCache();
     quotaTracker.clear();
+    if (showQuota) hydrateQuotaCache();
     alerts?.dispose();
     alerts = completionAlerts();
     for (const unsubscribe of subscriptions.splice(0)) unsubscribe();
@@ -449,6 +620,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     metrics = undefined;
     outcome = undefined;
     running = waiting = generating = failed = false;
+    passiveQuotaSeenThisTurn = false;
     pendingInput = pendingOutput = 0;
     footer.stopTokenTimer();
     stopIdleTimer();
@@ -464,6 +636,12 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     glow?.setInsertMode(vimMode === "insert");
     activeTools.clear();
     activity = "READY";
+
+    if (footer.isAttached && showQuota) {
+      void refreshActiveQuota(ctx);
+      void prewarmQuotas(ctx);
+      syncQuotaPollTimer(ctx);
+    }
 
     // Git status is optional; never hold up first-login input waiting for it.
     if (!selectedModel(ctx)) void refreshDirty();
@@ -490,7 +668,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         pendingOutput,
         zenMode,
         showQuota,
-        quotasForProvider: (provider) => quotaTracker.forProvider(provider),
+        quotasForProvider: (provider, model) => quotaTracker.forProvider(provider, model),
       }),
       onBranchChange: () => {
         void refreshDirty();
@@ -504,10 +682,17 @@ export default function vscodePowerline(pi: ExtensionAPI) {
         }
       },
       onDispose: () => {
+        stopQuotaPollTimer();
         stopIdleTimer();
+        activeQuota.invalidate();
         quotaTracker.clear();
       },
     });
+    if (showQuota) {
+      void refreshActiveQuota(ctx);
+      void prewarmQuotas(ctx);
+      syncQuotaPollTimer(ctx);
+    }
   });
 
   pi.on("input", (event) => {
@@ -524,14 +709,24 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("after_provider_response", (event, ctx) => {
     const provider = ctx.model?.provider;
-    if (ctx.mode === "tui") updateQuota(provider, headerQuota(provider, event.headers));
+    if (ctx.mode === "tui") {
+      const windows = headerQuota(provider, event.headers);
+      if (windows.length) {
+        passiveQuotaSeenThisTurn = true;
+        updateQuota(provider, windows, ctx.model);
+      }
+    }
     idle.onProviderResponse(ctx, event.status, !!compacting);
     syncIdleTimer();
   });
 
   pi.on("provider_stream_event", (event, ctx) => {
     if (ctx.mode === "tui" && event.provider === "openai-codex" && event.provider === ctx.model?.provider) {
-      updateQuota(event.provider, streamQuota(event.data));
+      const windows = streamQuota(event.data);
+      if (windows.length) {
+        passiveQuotaSeenThisTurn = true;
+        updateQuota(event.provider, windows, ctx.model);
+      }
     }
   });
 
@@ -547,6 +742,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     outcome = undefined;
     running = true;
     failed = generating = false;
+    passiveQuotaSeenThisTurn = false;
     updateActivity();
   });
 
@@ -555,6 +751,7 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     metrics?.beginRequest();
     pendingInput = pendingOutput = 0;
     generating = false;
+    passiveQuotaSeenThisTurn = false;
     updateActivity();
   });
 
@@ -622,8 +819,11 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     requestRender();
   });
 
-  pi.on("turn_end", () => {
+  pi.on("turn_end", (_event, ctx) => {
     requestRender();
+    if (showQuota && running && !passiveQuotaSeenThisTurn) {
+      void refreshActiveQuota(ctx);
+    }
   });
 
   pi.on("agent_settled", async (event, ctx) => {
@@ -648,6 +848,11 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     const completed = !event.aborted && !failed && !waiting && !compacting && !subagents.size;
     const finished = metrics;
     if (completed) glow?.("COMPLETE");
+    if (showQuota && !passiveQuotaSeenThisTurn) {
+      const model = selectedModel(ctx);
+      const force = isFastHttpQuotaProvider(model?.provider) || !quotaTracker.has(model?.provider, model);
+      void refreshActiveQuota(ctx, { force });
+    }
     await refreshDirty();
     if (completed && finished && metrics === finished && !running && !compacting && !subagents.size) {
       alerts?.completed(finished.elapsedMs(), diff);
@@ -656,9 +861,12 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("model_select", (_event, ctx) => {
     enableGlow(ctx);
-    quotaTracker.clear();
     idle.clear();
     stopIdleTimer();
+    if (showQuota) {
+      void refreshActiveQuota(ctx);
+      syncQuotaPollTimer(ctx);
+    }
     requestRender();
   });
 
@@ -677,9 +885,11 @@ export default function vscodePowerline(pi: ExtensionAPI) {
 
   pi.on("session_shutdown", async () => {
     stopGlowDemo({ restore: false });
+    stopQuotaPollTimer();
     alerts?.dispose();
     alerts = undefined;
     stopCompaction();
+    activeQuota.invalidate();
     quotaTracker.clear();
     footer.dispose();
     stopIdleTimer();

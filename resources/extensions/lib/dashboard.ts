@@ -42,8 +42,8 @@ export async function dashboard(ctx: ExtensionContext, snapshot: Snapshot) {
   if (turnsLeft) add("Until threshold", `~${turnsLeft} turn${turnsLeft === 1 ? "" : "s"}`);
   for (const quota of snapshot.quotas) {
     if (quota.reset && quota.reset <= now) continue;
-    const { duration, value, bar } = quotaLabel(quota, now);
-    add(`${duration} left`, `${bar} ${value}${quota.reset ? ` · resets in ${formatIdleElapsed(quota.reset - now)}` : ""}`);
+    const { duration, value, bar, detail } = quotaLabel(quota, now);
+    add(`${duration} left`, `${bar} ${value}${detail}${quota.reset ? ` · resets in ${formatIdleElapsed(quota.reset - now)}` : ""}`);
   }
   if (diff) add("Git vs HEAD", `+${diff.added} −${diff.removed}`);
 

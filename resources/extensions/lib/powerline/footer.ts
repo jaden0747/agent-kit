@@ -29,7 +29,7 @@ export interface PowerlineFooterSnapshot {
   pendingOutput: number;
   zenMode: boolean;
   showQuota: boolean;
-  quotasForProvider: (provider: string | undefined) => Quota[];
+  quotasForProvider: (provider: string | undefined, model?: { id?: string; name?: string }) => Quota[];
 }
 
 export interface PowerlineFooterCallbacks {
@@ -198,7 +198,7 @@ export class PowerlineFooterController {
             );
           }
 
-          const providerQuotas = snapshot.showQuota ? snapshot.quotasForProvider(model?.provider) : [];
+          const providerQuotas = snapshot.showQuota ? snapshot.quotasForProvider(model?.provider, model) : [];
           return renderStatusline(width, theme, {
             path,
             branch: footerData.getGitBranch(),

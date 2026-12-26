@@ -888,5 +888,340 @@ test("vscode-powerline /glow-demo previews modes, provides completions, and clea
   assert.equal(getPromptGlowState()?.active, false);
 });
 
+test("vscode-powerline /toggle-quota persists across restarts and supports Antigravity (5h+7d) and GitHub Copilot (30d)", async (t) => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  writeFileSync(
+    join(dir, "auth.json"),
+    JSON.stringify({
+      "github-copilot": { type: "oauth", refresh: "ghu_mock_token" },
+      "openai-codex": { type: "oauth", access: "codex_mock_access", accountId: "acct_123", expires: Date.now() + 3_600_000 },
+    }),
+    "utf8",
+  );
+
+  const originalFetch = globalThis.fetch;
+  let copilotFetches = 0;
+  let codexFetches = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/copilot_internal/user")) {
+      copilotFetches++;
+      return {
+        ok: true,
+        async json() {
+          return {
+            quota_reset_date_utc: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+            quota_snapshots: {
+              premium_interactions: { unlimited: false, percent_remaining: 51.7, remaining: 982, entitlement: 1900 },
+            },
+          };
+        },
+      };
+    }
+    if (String(url).includes("/backend-api/wham/usage")) {
+      codexFetches++;
+      return {
+        ok: true,
+        async json() {
+          return {
+            plan_type: "plus",
+            rate_limit: {
+              primary_window: { used_percent: 0, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 7200 },
+              secondary_window: { used_percent: 64, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 86400 },
+            },
+          };
+        },
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const harness = createMockPi();
+  let antigravityRequests = 0;
+  harness.pi.events.on("antigravity-acp:quota:request", ({ reply }) => {
+    antigravityRequests++;
+    reply({
+      ok: true,
+      quota: {
+        at: Date.now(),
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [
+              { window: "weekly", remainingFraction: 0.75, resetTime: new Date(Date.now() + 2 * 86_400_000).toISOString() },
+              { window: "5h", remainingFraction: 0.32, resetTime: new Date(Date.now() + 3_600_000).toISOString() },
+            ],
+          },
+          {
+            displayName: "Claude and GPT models",
+            buckets: [
+              { window: "weekly", remainingFraction: 0.91 },
+              { window: "5h", remainingFraction: 0.84 },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  vscodePowerline(harness.pi);
+  const session = createMockContext({
+    model: { provider: "antigravity-acp", id: "gemini-4-neon", name: "Gemini 4 Neon", contextWindow: 450000, maxTokens: 65536 },
+  });
+
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(antigravityRequests, 1);
+  let bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 5h .*32%.*7d .*75%/, `expected Antigravity 5h+7d quotas in footer, got: ${bottom}`);
+
+  // Switching to OpenAI Codex fetches 5h+7d usage immediately via wham/usage (even before a turn or on WebSocket).
+  session.ctx.model = { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 272000, maxTokens: 32000 };
+  await harness.emit("model_select", {}, session.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(codexFetches, 1);
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 5h ▰▰▰▰▰ 100%  7d ▰▰▱▱▱ 36%/, `expected Codex 5h+7d quotas in footer, got: ${bottom}`);
+
+  // Switching to GitHub Copilot fetches 30d monthly remaining quota.
+  session.ctx.model = { provider: "github-copilot", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 200000, maxTokens: 32000 };
+  await harness.emit("model_select", {}, session.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(copilotFetches, 1);
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected Copilot 30d quota with remaining count in footer, got: ${bottom}`);
+
+  // Medium width drops the 5-cell bar first so the remaining credit count stays visible.
+  const medium = stripVTControlCharacters(session.footerComponent.render(92)[1]);
+  assert.match(medium, /Left 30d 52% \(982\/1900\)/, `expected medium Copilot footer to retain credit count, got: ${medium}`);
+
+  // Tight width falls back to compact percentage without clipping stats.
+  const tight = stripVTControlCharacters(session.footerComponent.render(80)[1]);
+  assert.match(tight, /Left 30d 52%/, `expected tight Copilot footer to fall back cleanly, got: ${tight}`);
+
+  // /toggle-quota off hides footer quotas, persists across restarts, and suppresses new fetches.
+  const toggleCmd = harness.commands.get("toggle-quota");
+  assert.ok(toggleCmd);
+  assert.deepEqual(toggleCmd.getArgumentCompletions("")?.map((c) => c.value), ["on", "off"]);
+
+  await toggleCmd.handler("off", session.ctx);
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.doesNotMatch(bottom, /Left 30d/);
+
+  // Simulated restart in a fresh extension instance loads persisted showQuota = false.
+  await harness.emit("session_shutdown", {}, session.ctx);
+  const harness2 = createMockPi();
+  let restartedRequests = 0;
+  harness2.pi.events.on("antigravity-acp:quota:request", ({ reply }) => {
+    restartedRequests++;
+    reply({
+      ok: true,
+      quota: {
+        at: Date.now(),
+        groups: [{ displayName: "Claude and GPT models", buckets: [{ window: "5h", remainingFraction: 0.84 }, { window: "weekly", remainingFraction: 0.91 }] }],
+      },
+    });
+  });
+  vscodePowerline(harness2.pi);
+  const session2 = createMockContext({
+    model: { provider: "antigravity-acp", id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 450000, maxTokens: 65536 },
+  });
+  await harness2.emit("session_start", {}, session2.ctx);
+  await harness2.emit("resources_discover", {}, session2.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(restartedRequests, 0, "persisted off state should not fetch quotas on restart");
+  bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
+  assert.doesNotMatch(bottom, /Left 5h/);
+
+  // Re-enabling via bare /toggle-quota persists ON and fetches immediately.
+  const toggleCmd2 = harness2.commands.get("toggle-quota");
+  await toggleCmd2.handler("", session2.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  assert.equal(restartedRequests, 1);
+  bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 5h .*84%.*7d .*91%/, `expected re-enabled Antigravity 5h+7d quotas, got: ${bottom}`);
+
+  // Invalid argument reports usage warning without changing state.
+  await toggleCmd2.handler("invalid", session2.ctx);
+  assert.equal(session2.notifications.at(-1)?.level, "warning");
+  assert.match(session2.notifications.at(-1)?.message ?? "", /Usage: \/toggle-quota/);
+
+  await harness2.emit("session_shutdown", {}, session2.ctx);
+});
+
+test("vscode-powerline renders quotas synchronously on model switch (prewarm + multi-group), hydrates disk cache on restart, and refreshes right after turns", async (t) => {
+  const dir = makeTempDir(t);
+  setStubAgentDir(dir);
+  writeFileSync(
+    join(dir, "auth.json"),
+    JSON.stringify({
+      "github-copilot": { type: "oauth", refresh: "ghu_mock_token" },
+      "openai-codex": { type: "oauth", access: "codex_mock_access", accountId: "acct_123", expires: Date.now() + 3_600_000 },
+      "antigravity-acp": { type: "oauth", access: "agy_mock_access" },
+    }),
+    "utf8",
+  );
+
+  const originalFetch = globalThis.fetch;
+  let copilotRemaining = 982;
+  let copilotFetches = 0;
+  let codexFetches = 0;
+  let delayNextCopilotMs = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("/copilot_internal/user")) {
+      copilotFetches++;
+      if (delayNextCopilotMs > 0) {
+        const ms = delayNextCopilotMs;
+        delayNextCopilotMs = 0;
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      }
+      const remaining = copilotRemaining;
+      return {
+        ok: true,
+        async json() {
+          return {
+            quota_reset_date_utc: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+            quota_snapshots: {
+              premium_interactions: {
+                unlimited: false,
+                percent_remaining: Math.round((remaining / 1900) * 1000) / 10,
+                remaining,
+                entitlement: 1900,
+              },
+            },
+          };
+        },
+      };
+    }
+    if (String(url).includes("/backend-api/wham/usage")) {
+      codexFetches++;
+      return {
+        ok: true,
+        async json() {
+          return {
+            rate_limit: {
+              primary_window: { used_percent: 5, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 7200 },
+              secondary_window: { used_percent: 25, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 86400 },
+            },
+          };
+        },
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const harness = createMockPi();
+  let antigravityRequests = 0;
+  harness.pi.events.on("antigravity-acp:quota:request", ({ reply }) => {
+    antigravityRequests++;
+    reply({
+      ok: true,
+      quota: {
+        at: Date.now(),
+        groups: [
+          {
+            displayName: "Gemini Models",
+            buckets: [
+              { window: "5h", remainingFraction: 0.32 },
+              { window: "weekly", remainingFraction: 0.75 },
+            ],
+          },
+          {
+            displayName: "Claude and GPT models",
+            buckets: [
+              { window: "5h", remainingFraction: 0.88 },
+              { window: "weekly", remainingFraction: 0.94 },
+            ],
+          },
+        ],
+      },
+    });
+  });
+
+  vscodePowerline(harness.pi);
+  const session = createMockContext({
+    model: { provider: "antigravity-acp", id: "gemini-4-neon", name: "Gemini 4 Neon", contextWindow: 450000, maxTokens: 65536 },
+  });
+
+  await harness.emit("session_start", {}, session.ctx);
+  await harness.emit("resources_discover", {}, session.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  // Startup fetched Antigravity AND prewarmed Codex + Copilot in parallel.
+  assert.equal(antigravityRequests, 1);
+  assert.equal(codexFetches, 1);
+  assert.equal(copilotFetches, 1);
+
+  // Switching Gemini -> Claude inside Antigravity renders synchronously (0ms) with ZERO extra requests.
+  session.ctx.model = { provider: "antigravity-acp", id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 450000, maxTokens: 65536 };
+  await harness.emit("model_select", {}, session.ctx);
+  let bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 5h .*88%.*7d .*94%/, `expected instant Antigravity 3p group without waiting, got: ${bottom}`);
+  assert.equal(antigravityRequests, 1);
+
+  // Switching to OpenAI Codex renders synchronously (0ms) from prewarm cache with ZERO extra fetches.
+  session.ctx.model = { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 272000, maxTokens: 32000 };
+  await harness.emit("model_select", {}, session.ctx);
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 5h .*95%.*7d .*75%/, `expected instant Codex quota from prewarm, got: ${bottom}`);
+  assert.equal(codexFetches, 1);
+
+  // Switching to GitHub Copilot renders synchronously (0ms) from prewarm cache with ZERO extra fetches.
+  session.ctx.model = { provider: "github-copilot", id: "claude-sonnet-4", name: "Claude Sonnet 4", contextWindow: 200000, maxTokens: 32000 };
+  await harness.emit("model_select", {}, session.ctx);
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected instant Copilot quota from prewarm, got: ${bottom}`);
+  assert.equal(copilotFetches, 1);
+
+  // Completing a turn immediately forces a live HTTP refresh so credit count updates in near real time.
+  copilotRemaining = 981;
+  await harness.emit("agent_start", {}, session.ctx);
+  await harness.emit("turn_start", {}, session.ctx);
+  await harness.emit("turn_end", {}, session.ctx);
+  await harness.emit("agent_settled", { aborted: false }, session.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+
+  assert.equal(copilotFetches, 2, "agent_settled should immediately refresh Copilot quota");
+  bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected updated post-turn credit count, got: ${bottom}`);
+
+  await harness.emit("session_shutdown", {}, session.ctx);
+
+  // Simulated restart hydrates disk cache synchronously BEFORE the slow live fetch resolves, then updates live.
+  copilotRemaining = 980;
+  delayNextCopilotMs = 40;
+  const harness2 = createMockPi();
+  vscodePowerline(harness2.pi);
+  const session2 = createMockContext({
+    model: { provider: "github-copilot", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 200000, maxTokens: 32000 },
+  });
+  await harness2.emit("session_start", {}, session2.ctx);
+  await harness2.emit("resources_discover", {}, session2.ctx);
+
+  // Immediately after resources_discover (before 40ms fetch finishes), disk cache already paints 981/1900!
+  bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected instant disk-cached quota on restart, got: ${bottom}`);
+
+  // Once live revalidation completes, footer updates to 980/1900.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
+  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(980\/1900\)/, `expected live revalidated quota after restart, got: ${bottom}`);
+
+  await harness2.emit("session_shutdown", {}, session2.ctx);
+});
+
+
 
 

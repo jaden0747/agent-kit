@@ -429,10 +429,17 @@ function composeQuotaBar(
   const budget = room - visibleWidth(leadingParts.join("")) - 2 * nonEmptyCount;
   for (let count = windows.length; count > 0; count--) {
     const chosen = windows.slice(0, count).sort((a, b) => a.minutes - b.minutes);
-    for (const style of ["bar", "reset", "compact"] as const) {
+    const hasDetail = chosen.some((item) => Boolean(item.detail));
+    const styles = hasDetail
+      ? (["bar-detail", "detail", "bar", "reset", "compact"] as const)
+      : (["bar", "reset", "compact"] as const);
+    for (const style of styles) {
       const labels = chosen.map((item) => {
-        const { duration, bar, value, reset } = quotaLabel(item, now);
-        const label = `${duration} ${style === "bar" ? bar + " " : ""}${value}${style === "compact" ? "" : reset}`;
+        const { duration, bar, value, detail, reset } = quotaLabel(item, now);
+        const showBar = style === "bar-detail" || style === "bar";
+        const showDetail = style === "bar-detail" || style === "detail";
+        const showReset = style !== "compact";
+        const label = `${duration} ${showBar ? bar + " " : ""}${value}${showDetail ? detail : ""}${showReset ? reset : ""}`;
         return paint(label, item.left <= 10 ? coral : item.left <= 25 ? amber : mint);
       });
       const text = paint("Left ", muted) + labels.join(space(2));
