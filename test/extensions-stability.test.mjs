@@ -825,7 +825,7 @@ test("vscode-powerline /glow-demo previews modes, provides completions, and clea
     const fgColors = new Set();
     const original = session.theme.style;
     session.theme.style = (text, opts) => {
-      if ((text === "━" || text === "─") && opts?.fg) {
+      if ((text === "█" || text === "░") && opts?.fg) {
         fgColors.add(`${Math.round(opts.fg.r)},${Math.round(opts.fg.g)},${Math.round(opts.fg.b)}`);
       }
       return original(text, opts);

@@ -16,3 +16,5 @@ sessions/
 /resources/piSkills/orca-*
 /resources/piSkills/orchestration
 .clean/
+graphify-out/
+tmp/

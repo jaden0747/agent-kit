@@ -52,7 +52,6 @@ type State = {
 
 const surface = rgbColor(24, 24, 24);
 const sepColor = rgbColor(72, 76, 86);
-const trackColor = rgbColor(68, 72, 82);
 const softText = rgbColor(200, 206, 218);
 const muted = rgbColor(163, 169, 181);
 const dimText = rgbColor(116, 122, 134);
@@ -72,8 +71,8 @@ const ICONS = {
   autoOff: "\uf05e", //  nf-fa-ban
   sep: "│",
   dot: "·",
-  barFill: "━",
-  barEmpty: "─",
+  barFill: "█",
+  barEmpty: "░",
 } as const;
 
 const VIM_MODES: Record<VimMode, { label: string; shortLabel: string }> = {
@@ -361,20 +360,16 @@ function composeContextMeter(budget: number, state: State, painter: StatuslinePa
 
     const reservedSuffix = state.autoOff && visibleWidth(value) + autoOffReserve <= budget ? autoOffReserve : 0;
     const barRoom = budget - visibleWidth(value) - reservedSuffix - 1;
-    const cells = barRoom >= 8 ? 8 : barRoom >= 4 ? Math.min(6, barRoom) : 0;
-    const toneColor = percent >= 88 ? coral : percent >= 70 ? amber : undefined;
-    const styleFill = (text: string) => (toneColor ? paint(text, toneColor) : accent(text));
+    const cells = barRoom >= 10 ? 10 : barRoom >= 4 ? Math.min(6, barRoom) : 0;
 
     if (cells) {
       const filled = Math.min(cells, Math.max(0, Math.round(ratio * cells)));
       const filledStr = ICONS.barFill.repeat(filled);
       const emptyStr = ICONS.barEmpty.repeat(cells - filled);
-      const bar = state.compacting
-        ? shimmer(filledStr + emptyStr)
-        : styleFill(filledStr) + paint(emptyStr, trackColor);
-      meter = bar + space(1) + styleFill(value);
+      const bar = state.compacting ? shimmer(filledStr + emptyStr) : accent(filledStr + emptyStr);
+      meter = bar + space(1) + accent(value);
     } else {
-      meter = state.compacting ? shimmer(value) : styleFill(value);
+      meter = state.compacting ? shimmer(value) : accent(value);
     }
   } else if (state.compacting) {
     const fullLabel = "Compacting";

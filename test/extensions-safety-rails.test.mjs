@@ -129,7 +129,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
 
   const [wideRow1, wideRow2] = renderStatusline(140, theme, baseState).map((l) => stripVTControlCharacters(l));
   assert.match(wideRow1, /anthropic\/claude-sonnet-4/);
-  assert.match(wideRow1, /━+─+\s+45k\/200k \(23%\)/);
+  assert.match(wideRow1, /█+░+\s+45k\/200k \(23%\)/);
   assert.match(wideRow1, /✓ Done/);
   assert.match(wideRow2, /\ue5ff.*agent-kit/);
   assert.match(wideRow2, /\ue725 feature\/clean-code/);
