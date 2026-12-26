@@ -51,11 +51,29 @@ type State = {
 };
 
 const surface = rgbColor(24, 24, 24);
+const sepColor = rgbColor(72, 76, 86);
+const trackColor = rgbColor(68, 72, 82);
+const softText = rgbColor(200, 206, 218);
 const muted = rgbColor(163, 169, 181);
 const mint = rgbColor(113, 220, 181);
 const cyan = rgbColor(126, 214, 235);
 const amber = rgbColor(255, 200, 117);
 const coral = rgbColor(255, 119, 106);
+
+// BMP Nerd Font glyphs (UTF-16 length 1, terminal width 1) for compact, fast scanning.
+const ICONS = {
+  folder: "\ue5ff", //  nf-custom-folder_open
+  branch: "\ue725", //  nf-dev-git_branch
+  agents: "\uf2db", //  nf-fa-microchip
+  tools: "\uf0ad", //  nf-fa-wrench
+  cache: "\uf0e7", //  nf-fa-bolt
+  quota: "\uf252", //  nf-fa-hourglass_half
+  autoOff: "\uf05e", //  nf-fa-ban
+  sep: "│",
+  dot: "·",
+  barFill: "━",
+  barEmpty: "─",
+} as const;
 
 const VIM_MODES: Record<VimMode, { label: string; shortLabel: string }> = {
   normal: { label: "NORMAL", shortLabel: "N" },
@@ -191,14 +209,19 @@ function modelName(id: string) {
 interface StatuslinePainter {
   paint: (text: string, color: Color) => string;
   space: (count: number) => string;
+  sep: () => string;
+  dot: () => string;
   accent: (text: string) => string;
   shimmer: (text: string) => string;
   modeBadge: (mode: VimMode, compact?: boolean) => string;
 }
 
 function createStatuslinePainter(theme: Theme, thinking: State["thinking"]): StatuslinePainter {
-  const paint = (text: string, color: Color) => (text ? theme.style(text, { fg: color, bg: surface }) : "");
+  const paint = (text: string, color: Color) =>
+    text ? theme.style(text, { fg: color, bg: surface }) : "";
   const space = (count: number) => paint(" ".repeat(Math.max(0, count)), muted);
+  const sep = () => space(1) + paint(ICONS.sep, sepColor) + space(1);
+  const dot = () => paint(` ${ICONS.dot} `, sepColor);
   const effort = theme.getThinkingBorderColor(thinking);
   const accent = (text: string) => (text ? theme.style(effort(text), { bg: surface }) : "");
   const shimmer = (text: string) => {
@@ -211,162 +234,291 @@ function createStatuslinePainter(theme: Theme, thinking: State["thinking"]): Sta
     }).join("");
   };
   const modeBadge = (mode: VimMode, compact = false) => renderVimModeBadge(theme, mode, compact, thinking);
-  return { paint, space, accent, shimmer, modeBadge };
+  return { paint, space, sep, dot, accent, shimmer, modeBadge };
 }
 
-function createRowComposer(room: number, pad: number, space: (count: number) => string) {
-  return (...parts: string[]) => {
-    const groups = parts.filter(Boolean);
-    const gaps = Math.max(0, groups.length - 1);
-    const spare = room - groups.reduce((sum, group) => sum + visibleWidth(group), 0);
-    // Keep related values close together, even in a full-width terminal.
-    const gap = gaps ? Math.min(3, Math.floor(spare / gaps)) : 0;
-    return space(pad) + groups.join(space(gap)) + space(pad + spare - gap * gaps);
-  };
-}
-
-function composeTopRow(room: number, state: State, painter: StatuslinePainter): [string, string] {
-  const { paint, space, accent, shimmer, modeBadge } = painter;
-  const { outcome, elapsed } = state;
-  const label = outcome === "Done" ? "✓ Done" : outcome;
-  const color = outcome === "Done" ? mint : outcome === "Error" ? coral : outcome ? amber : cyan;
-  let timing = label ? [label, elapsed].filter(Boolean).join(" · ") : state.performance ?? "";
-  if (visibleWidth(timing) + 8 > room) timing = label ?? elapsed ?? "";
-  let right = paint(truncateToWidth(timing, room, ""), color);
-  let available = Math.max(0, room - visibleWidth(right) - (right ? 2 : 0));
-  const path = clean(state.path);
-
-  let modePrefix = "";
-  let modeHasGap = false;
-  if (state.vimMode) {
-    const full = modeBadge(state.vimMode, false);
-    const short = modeBadge(state.vimMode, true);
-    const picked =
-      visibleWidth(full) + 8 <= available
-        ? full
-        : visibleWidth(short) <= available
-          ? short
-          : "";
-    if (picked) {
-      available -= visibleWidth(picked);
-      if (path && available >= 3) {
-        modePrefix = picked + space(2);
-        available -= 2;
-        modeHasGap = true;
-      } else {
-        modePrefix = picked;
+function composeSplitRow(
+  room: number,
+  pad: number,
+  painter: StatuslinePainter,
+  left: string,
+  right: string,
+): string {
+  const { paint, space } = painter;
+  const ellipsis = paint("…", muted);
+  const leftWidth = visibleWidth(left);
+  const rightWidth = visibleWidth(right);
+  if (left && right) {
+    const gap = room - leftWidth - rightWidth;
+    if (gap >= 1) return space(pad) + left + space(gap) + right + space(pad);
+    const maxLeft = room - rightWidth - 1;
+    if (maxLeft >= 1) {
+      const trimmedLeft = truncateToWidth(left, maxLeft, ellipsis);
+      const trimmedWidth = visibleWidth(trimmedLeft);
+      const nextGap = room - trimmedWidth - rightWidth;
+      if (trimmedWidth > 0 && nextGap >= 1) {
+        return space(pad) + trimmedLeft + space(nextGap) + right + space(pad);
       }
     }
   }
-
-  // Reserve a readable badge before optional Git details and throughput take the space.
-  const idle = state.idle;
-  let badge = "";
-  if (idle) {
-    const budget = available - Math.min(14, visibleWidth(path)) - 2;
-    const text = [idle.text, idle.shortText].find((candidate) => candidate && visibleWidth(candidate) <= budget);
-    if (text) {
-      const colors = { muted, mint, amber, orange: rgbColor(255, 151, 80) };
-      badge = idle.tone === "aurora" ? shimmer(text) : paint(text, colors[idle.tone]);
-      available -= visibleWidth(badge) + 2;
-    }
-  }
-  if (outcome === "Done" && timing.includes(" · ") && state.performance?.includes("tok/s")) {
-    const rate = state.performance.split(" · ")[0];
-    const rateWidth = visibleWidth(rate) + 3;
-    if (rateWidth + Math.min(14, visibleWidth(path)) <= available) {
-      right += paint(` · ${rate}`, cyan);
-      available -= rateWidth;
-    }
-  }
-
-  const branch = clean(state.branch ?? "");
-  let git = "";
-  if (branch && available >= 14) {
-    const suffix = state.dirty ? " ●" : "";
-    const budget = Math.min(32, available - Math.min(12, Math.floor(available / 2)) - 4 - suffix.length);
-    git = paint(`   ${truncateToWidth(branch, budget, "…")}${suffix}`, state.dirty ? amber : mint);
-    available -= visibleWidth(git);
-  }
-
-  const folder = path && (!modePrefix || modeHasGap) ? tail(path, Math.min(available, 64)) : "";
-  let left = modePrefix + accent(folder) + git;
-  available -= visibleWidth(folder);
-  for (const status of state.statuses) {
-    const value = clean(status);
-    if (value && visibleWidth(value) + 2 <= available) {
-      left += paint(`  ${value}`, muted);
-      available -= visibleWidth(value) + 2;
-    }
-  }
-
-  // Optional badges consume only space left after the original fields fit.
-  const appendBadge = (badgeText: string) => {
-    const size = visibleWidth(badgeText) + 2;
-    if (!badgeText || size > available) return;
-    left += space(2) + badgeText;
-    available -= size;
-  };
-  if (state.agents) appendBadge(paint(`${state.agents} agent${state.agents === 1 ? "" : "s"}`, cyan));
-  if (state.tools) appendBadge(paint(`${state.tools} tool${state.tools === 1 ? "" : "s"}`, muted));
-  if (state.diff) {
-    const { added, removed } = state.diff;
-    appendBadge(
-      [added ? paint(`+${added}`, mint) : "", removed ? paint(`−${removed}`, coral) : ""].filter(Boolean).join(space(1)),
-    );
-  }
-  if (!outcome && timing.includes("tok/s") && state.sparkline && available >= 9) {
-    const sparkWidth = visibleWidth(state.sparkline) + 1;
-    if (sparkWidth <= available) {
-      right += paint(` ${state.sparkline}`, cyan);
-      available -= sparkWidth;
-    }
-  }
-  if (state.firstTokenMs != null && right && (!outcome || outcome === "Done")) {
-    const delay = `↯ ${latency(state.firstTokenMs)}`;
-    if (visibleWidth(delay) + 2 <= available) right += space(2) + paint(delay, muted);
-  }
-  if (badge) right += (right ? space(2) : "") + badge;
-  return [left, right];
+  const body = left || right;
+  const clamped = visibleWidth(body) > room ? truncateToWidth(body, room, ellipsis) : body;
+  const trailing = Math.max(0, room - visibleWidth(clamped));
+  return space(pad) + clamped + space(pad + trailing);
 }
 
-function composeContextMeter(
-  room: number,
-  name: string,
-  detail: string,
-  state: State,
-  painter: StatuslinePainter,
-): string {
+function outcomeLabel(outcome: Outcome | undefined): string | undefined {
+  if (outcome === "Done") return "✓ Done";
+  if (outcome === "Error") return "✕ Error";
+  if (outcome === "Stopped") return "■ Stopped";
+  return undefined;
+}
+
+function composeRunTelemetry(budget: number, state: State, painter: StatuslinePainter): string {
+  if (budget <= 0) return "";
+  const { paint, space, sep, dot, shimmer } = painter;
+  const { outcome, elapsed } = state;
+  const label = outcomeLabel(outcome);
+  const color = outcome === "Done" ? mint : outcome === "Error" ? coral : outcome ? amber : cyan;
+
+  const fullTiming = label ? [label, elapsed].filter(Boolean).join(" · ") : state.performance ?? "";
+  const shortTiming = label ?? elapsed ?? "";
+  let timingText = "";
+  if (fullTiming && visibleWidth(fullTiming) <= budget) timingText = fullTiming;
+  else if (shortTiming && visibleWidth(shortTiming) <= budget) timingText = shortTiming;
+
+  let run = timingText ? paint(timingText, color) : "";
+  let remaining = budget - visibleWidth(run);
+
+  // Reserve a readable cachepoint/idle badge before optional throughput extras.
+  let idleBadge = "";
+  if (state.idle) {
+    const sepWidth = run ? 3 : 0;
+    const idleBudget = remaining - sepWidth;
+    const candidate = [state.idle.text, state.idle.shortText].find(
+      (text) => text && visibleWidth(text) <= idleBudget,
+    );
+    if (candidate) {
+      const colors = { muted, mint, amber, orange: rgbColor(255, 151, 80) };
+      idleBadge = state.idle.tone === "aurora" ? shimmer(candidate) : paint(candidate, colors[state.idle.tone]);
+      remaining -= sepWidth + visibleWidth(idleBadge);
+    }
+  }
+
+  if (run && outcome === "Done" && timingText.includes(" · ") && state.performance?.includes("tok/s")) {
+    const rate = state.performance.split(" · ")[0];
+    const rateWidth = visibleWidth(rate) + 3;
+    if (rate && rateWidth <= remaining) {
+      run += dot() + paint(rate, cyan);
+      remaining -= rateWidth;
+    }
+  }
+
+  if (run && !outcome && timingText.includes("tok/s") && state.sparkline) {
+    const sparkWidth = visibleWidth(state.sparkline) + 1;
+    if (sparkWidth <= remaining) {
+      run += space(1) + paint(state.sparkline, cyan);
+      remaining -= sparkWidth;
+    }
+  }
+
+  if (run && state.firstTokenMs != null && (!outcome || outcome === "Done")) {
+    const delay = `↯ ${latency(state.firstTokenMs)}`;
+    const delayWidth = visibleWidth(delay) + 3;
+    if (delayWidth <= remaining) {
+      run += dot() + paint(delay, muted);
+      remaining -= delayWidth;
+    }
+  }
+
+  if (run && idleBadge) return run + sep() + idleBadge;
+  return run || idleBadge;
+}
+
+function composeContextMeter(budget: number, state: State, painter: StatuslinePainter): string {
+  if (budget < 3) return "";
   const { paint, space, accent, shimmer } = painter;
   const percent = state.percent;
+  const autoOffReserve = state.autoOff ? 2 : 0;
   let meter = "";
+
   if (percent != null && Number.isFinite(percent)) {
     const ratio = Math.max(0, Math.min(1, percent / 100));
     const pct = `${Math.round(percent)}%`;
     const sizes = state.tokens != null && state.maximum
       ? `${compact(state.tokens)}/${compact(state.maximum)} (${pct})`
       : pct;
-    const budget = room - Math.min(20, visibleWidth(name + detail)) - 2;
-    const value = visibleWidth(sizes) <= budget ? sizes : pct;
-    const barRoom = budget - visibleWidth(value) - 1;
-    const cells = barRoom >= 10 ? 10 : barRoom >= 4 ? Math.min(6, barRoom) : 0;
+    const value =
+      visibleWidth(sizes) + autoOffReserve <= budget
+        ? sizes
+        : visibleWidth(pct) + autoOffReserve <= budget
+          ? pct
+          : visibleWidth(pct) <= budget
+            ? pct
+            : "";
+    if (!value) return "";
+
+    const reservedSuffix = state.autoOff && visibleWidth(value) + autoOffReserve <= budget ? autoOffReserve : 0;
+    const barRoom = budget - visibleWidth(value) - reservedSuffix - 1;
+    const cells = barRoom >= 8 ? 8 : barRoom >= 4 ? Math.min(6, barRoom) : 0;
+    const toneColor = percent >= 88 ? coral : percent >= 70 ? amber : undefined;
+    const styleFill = (text: string) => (toneColor ? paint(text, toneColor) : accent(text));
+
     if (cells) {
       const filled = Math.min(cells, Math.max(0, Math.round(ratio * cells)));
-      meter = "█".repeat(filled) + "░".repeat(cells - filled) + " ";
+      const filledStr = ICONS.barFill.repeat(filled);
+      const emptyStr = ICONS.barEmpty.repeat(cells - filled);
+      const bar = state.compacting
+        ? shimmer(filledStr + emptyStr)
+        : styleFill(filledStr) + paint(emptyStr, trackColor);
+      meter = bar + space(1) + styleFill(value);
+    } else {
+      meter = state.compacting ? shimmer(value) : styleFill(value);
     }
-    // These labels are ASCII. Slice before styling so we never animate ANSI resets.
-    const label = value.slice(0, room);
-    if (!state.compacting) meter = accent(meter + label);
-    else if (cells) meter = shimmer(meter.trimEnd()) + space(1) + accent(label);
-    else meter = shimmer(label);
   } else if (state.compacting) {
-    meter = shimmer("Compacting".slice(0, room));
-    if (state.maximum && room >= 34) meter += accent(` ?/${compact(state.maximum)}`);
-  } else if (state.maximum && room >= 34) {
-    meter = accent(`?/${compact(state.maximum)}`);
+    const fullLabel = "Compacting";
+    const shortLabel = "Compact…";
+    const label =
+      visibleWidth(fullLabel) + autoOffReserve <= budget
+        ? fullLabel
+        : visibleWidth(shortLabel) + autoOffReserve <= budget
+          ? shortLabel
+          : visibleWidth(fullLabel) <= budget
+            ? fullLabel
+            : visibleWidth(shortLabel) <= budget
+              ? shortLabel
+              : "";
+    if (!label) return "";
+    meter = shimmer(label);
+    const reservedSuffix = state.autoOff && visibleWidth(meter) + autoOffReserve <= budget ? autoOffReserve : 0;
+    if (state.maximum) {
+      const cap = ` ?/${compact(state.maximum)}`;
+      if (visibleWidth(meter) + visibleWidth(cap) + reservedSuffix <= budget) meter += accent(cap);
+    }
+  } else if (state.maximum) {
+    const cap = `?/${compact(state.maximum)}`;
+    if (visibleWidth(cap) <= budget) meter = accent(cap);
   }
-  if (state.autoOff && room - visibleWidth(meter) >= 12) meter += paint("  󰅙", amber);
+
+  if (meter && state.autoOff && visibleWidth(meter) + 2 <= budget) {
+    meter += space(1) + paint(ICONS.autoOff, amber);
+  }
   return meter;
+}
+
+function composePrimaryRow(room: number, state: State, painter: StatuslinePainter): [string, string] {
+  const { paint, space, sep, accent, modeBadge } = painter;
+
+  const outcome = outcomeLabel(state.outcome);
+  const minRightHint = outcome ?? state.elapsed ?? "";
+  const reservedForRight = minRightHint ? Math.min(visibleWidth(minRightHint) + 2, Math.floor(room * 0.45)) : 0;
+
+  let modePrefix = "";
+  let modeWidth = 0;
+  if (state.vimMode) {
+    const full = modeBadge(state.vimMode, false);
+    const short = modeBadge(state.vimMode, true);
+    const modeRoom = room - reservedForRight;
+    const picked =
+      visibleWidth(full) + 8 <= modeRoom
+        ? full
+        : visibleWidth(short) <= room
+          ? short
+          : "";
+    if (picked) {
+      modePrefix = picked;
+      modeWidth = visibleWidth(picked);
+    }
+  }
+
+  const modeSep = modePrefix
+    ? room - modeWidth >= 24
+      ? sep()
+      : room - modeWidth >= 4
+        ? space(1)
+        : ""
+    : "";
+  const afterMode = Math.max(0, room - modeWidth - visibleWidth(modeSep));
+
+  if (!state.model) {
+    const fullHint = "No model · /login or /model";
+    const midHint = "No model · /login";
+    const shortHint = "/login";
+    const desiredLeft = Math.min(visibleWidth(fullHint), Math.floor(afterMode * 0.6));
+    const rightBudget = Math.max(0, afterMode - desiredLeft - 2);
+    const right = composeRunTelemetry(rightBudget, state, painter);
+    const hintBudget = Math.max(0, afterMode - (right ? visibleWidth(right) + 2 : 0));
+    const hint =
+      hintBudget >= visibleWidth(fullHint)
+        ? fullHint
+        : hintBudget >= visibleWidth(midHint)
+          ? midHint
+          : shortHint;
+    const hintStyled = hintBudget >= visibleWidth(shortHint) ? paint(hint, amber) : "";
+    const left = modePrefix + (hintStyled ? modeSep + hintStyled : "");
+    return [left, right];
+  }
+
+  const name = modelName(state.model);
+  const provider = clean(state.provider ?? "");
+  const providerPrefix = provider ? `${truncateToWidth(provider, 24, "…")}/` : "";
+  const level = state.thinking.replace(/^./, (char) => char.toUpperCase());
+  const detail = level ? ` · ${level}` : "";
+
+  const hasPercent = state.percent != null && Number.isFinite(state.percent);
+  const autoOffExtra = state.autoOff ? 2 : 0;
+  const fullIdentityLen = visibleWidth(providerPrefix) + visibleWidth(name) + visibleWidth(detail);
+  const idealMeterLen = (hasPercent ? 26 : state.compacting || state.maximum ? 10 : 0) + autoOffExtra;
+  const desiredLeft = Math.min(fullIdentityLen + (idealMeterLen ? idealMeterLen + 3 : 0), Math.floor(afterMode * 0.6));
+  const minLeft = Math.min(Math.max(10, visibleWidth(name)), Math.floor(afterMode * 0.52));
+  const rightBudget = Math.max(0, afterMode - Math.max(minLeft, desiredLeft) - 2);
+  const right = composeRunTelemetry(rightBudget, state, painter);
+
+  const leftBudget = Math.max(0, afterMode - (right ? visibleWidth(right) + 2 : 0));
+
+  // Allocate leftBudget between model identity and context meter.
+  const minIdentity = Math.min(visibleWidth(name), Math.max(8, Math.floor(leftBudget * 0.55)));
+  const maxMeterBudget = leftBudget >= minIdentity + 6 ? leftBudget - minIdentity - 3 : 0;
+  const preferredMeterBudget = Math.min(maxMeterBudget, Math.max(0, leftBudget - fullIdentityLen - 3));
+  let meter = composeContextMeter(preferredMeterBudget, state, painter);
+  if (!meter && maxMeterBudget >= 3) {
+    // Reserve compact % (or Compact…) first so model + thinking level stay visible before expanding the bar.
+    const minMeterSeed = hasPercent ? 4 + autoOffExtra : state.compacting ? 8 + autoOffExtra : 6;
+    meter = composeContextMeter(Math.min(maxMeterBudget, minMeterSeed), state, painter);
+  }
+
+  const meterBlockWidth = meter ? visibleWidth(meter) + 3 : 0;
+  const identityRoom = Math.max(0, leftBudget - meterBlockWidth);
+  const baseName = truncateToWidth(name, Math.min(36, identityRoom), "…");
+  const showDetail = visibleWidth(baseName) + visibleWidth(detail) <= identityRoom;
+  const showProvider =
+    !!providerPrefix &&
+    visibleWidth(baseName) > 0 &&
+    (!detail || showDetail) &&
+    visibleWidth(providerPrefix) + visibleWidth(baseName) + (showDetail ? visibleWidth(detail) : 0) <= identityRoom;
+
+  let identity =
+    (showProvider ? paint(providerPrefix, muted) : "") +
+    accent(baseName) +
+    (showDetail ? accent(detail) : "");
+
+  // If identity left extra room, expand the context meter before adding decorative effort pips.
+  const remainingForMeter = Math.max(0, leftBudget - visibleWidth(identity) - 3);
+  if (remainingForMeter > visibleWidth(meter)) {
+    const expanded = composeContextMeter(Math.min(remainingForMeter, 30 + autoOffExtra), state, painter);
+    if (visibleWidth(expanded) > visibleWidth(meter)) meter = expanded;
+  }
+
+  const strength = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].indexOf(state.thinking);
+  const fullName = visibleWidth(baseName) === visibleWidth(name);
+  const usedByMeter = meter ? visibleWidth(meter) + 3 : 0;
+  if (strength >= 0 && fullName && showDetail && visibleWidth(identity) + 7 + usedByMeter <= leftBudget) {
+    identity += accent(` ${"▰".repeat(strength)}${"▱".repeat(6 - strength)}`);
+  }
+
+  const primaryLeft = identity && meter ? identity + sep() + meter : identity || meter;
+  const left = modePrefix + (primaryLeft ? modeSep + primaryLeft : "");
+  return [left, right];
 }
 
 function formatTokenStat(
@@ -377,7 +529,7 @@ function formatTokenStat(
   estimated: boolean | undefined,
   paint: StatuslinePainter["paint"],
 ): string {
-  const text = `${arrow} ${estimated ? "~" : ""}${compact(value)}`;
+  const text = `${arrow}${estimated ? "~" : ""}${compact(value)}`;
   if (pulse === undefined || pulse >= 1) return paint(text, muted);
   const progress = Math.max(0, Math.min(1, pulse));
   // Hold crisp accent color while the counter rolls, then ease smoothly back to muted.
@@ -385,48 +537,48 @@ function formatTokenStat(
   return paint(text, mixColors(muted, accentColor, strength, "srgb"));
 }
 
-function composeUsageStats(
-  width: number,
-  room: number,
-  identityWidth: number,
-  meterWidth: number,
-  hasMeter: boolean,
-  state: State,
-  painter: StatuslinePainter,
-): { usage: string; free: number } {
-  const { paint, space } = painter;
+function composeUsageStats(budget: number, state: State, painter: StatuslinePainter): string {
+  if (budget <= 0) return "";
+  const { paint, space, dot } = painter;
   const { totals } = state;
   const stats: string[] = [];
+
   const tokenFlow = [
     totals.input > 0 && formatTokenStat("↑", totals.input, state.tokenPulse?.input, cyan, state.tokenEstimated?.input, paint),
     totals.output > 0 && formatTokenStat("↓", totals.output, state.tokenPulse?.output, mint, state.tokenEstimated?.output, paint),
-  ].filter(Boolean).join(space(2));
+  ].filter(Boolean).join(space(1));
   if (tokenFlow) stats.push(tokenFlow);
+
   const hit = totals.latestCacheHit;
-  if (hit === 0) stats.push(paint("◇ Cache miss", amber));
+  if (hit === 0) stats.push(paint(`${ICONS.cache} 0%`, amber));
   else if (hit != null && hit > 0) {
     const pct = hit < 1 ? "<1" : hit > 99 && hit < 100 ? ">99" : Math.round(hit);
-    stats.push(paint(`⚡ ${pct}%`, hit >= 80 ? mint : muted));
+    stats.push(paint(`${ICONS.cache} ${pct}%`, hit >= 80 ? mint : muted));
   }
+
   if (totals.cost > 0) stats.push(paint(dollars(totals.cost), muted));
-  const free = width < 60 ? 0 : room - identityWidth - meterWidth - (hasMeter ? 4 : 2);
-  while (stats.length && visibleWidth(stats.join(space(2))) > free) stats.pop();
-  return { usage: stats.join(space(2)), free };
+
+  while (stats.length && visibleWidth(stats.join(dot())) > budget) stats.pop();
+  return stats.join(dot());
 }
 
-function composeQuotaBar(
-  width: number,
-  room: number,
-  state: State,
-  leadingParts: readonly string[],
-  painter: StatuslinePainter,
-): string {
-  if (!state.quotas?.length || width < 60) return "";
+function composeQuotaBar(budget: number, state: State, painter: StatuslinePainter): string {
+  if (!state.quotas?.length || budget < 6) return "";
   const { paint, space } = painter;
   const now = Date.now();
-  const windows = state.quotas.filter((item) => !item.reset || item.reset > now).sort((a, b) => a.left - b.left);
-  const nonEmptyCount = leadingParts.filter(Boolean).length;
-  const budget = room - visibleWidth(leadingParts.join("")) - 2 * nonEmptyCount;
+  const windows = state.quotas
+    .filter(
+      (item) =>
+        Number.isFinite(item.minutes) &&
+        item.minutes > 0 &&
+        Number.isFinite(item.left) &&
+        item.left >= 0 &&
+        item.left <= 100 &&
+        (!item.reset || item.reset > now),
+    )
+    .sort((a, b) => a.left - b.left);
+  if (!windows.length) return "";
+
   for (let count = windows.length; count > 0; count--) {
     const chosen = windows.slice(0, count).sort((a, b) => a.minutes - b.minutes);
     const hasDetail = chosen.some((item) => Boolean(item.detail));
@@ -442,11 +594,87 @@ function composeQuotaBar(
         const label = `${duration} ${showBar ? bar + " " : ""}${value}${showDetail ? detail : ""}${showReset ? reset : ""}`;
         return paint(label, item.left <= 10 ? coral : item.left <= 25 ? amber : mint);
       });
-      const text = paint("Left ", muted) + labels.join(space(2));
+      const text = paint(`${ICONS.quota} `, muted) + labels.join(space(2));
       if (visibleWidth(text) <= budget) return text;
     }
   }
   return "";
+}
+
+function composeSecondaryRow(room: number, width: number, state: State, painter: StatuslinePainter): [string, string] {
+  const { paint, space, sep } = painter;
+  const path = clean(state.path);
+  const branch = clean(state.branch ?? "");
+
+  // Reserve a comfortable floor for workspace path + git branch before allocating right-hand usage/quotas.
+  const minPathNeed = path ? Math.min(24, visibleWidth(path) + 2) : 0;
+  const minBranchNeed = branch ? Math.min(20, visibleWidth(branch) + (state.dirty ? 4 : 2) + (path ? 2 : 0)) : 0;
+  const leftFloor = Math.min(minPathNeed + minBranchNeed, Math.floor(room * 0.56));
+  const rightBudget = width < 44 ? 0 : Math.max(0, room - leftFloor - (leftFloor ? 2 : 0));
+
+  const usage = composeUsageStats(rightBudget, state, painter);
+  const quotaBudget = rightBudget - (usage ? visibleWidth(usage) + 3 : 0);
+  const quota = composeQuotaBar(quotaBudget, state, painter);
+  const right = usage && quota ? usage + sep() + quota : usage || quota;
+
+  let available = Math.max(0, room - (right ? visibleWidth(right) + 2 : 0));
+  let git = "";
+  const gitGap = path ? 2 : 0;
+  if (branch && available >= (path ? 12 : 6)) {
+    const suffix = state.dirty ? " ●" : "";
+    const minPathShare = path ? Math.min(visibleWidth(path) + 2, 12, Math.floor(available / 2)) : 0;
+    const branchBudget = Math.min(32, available - minPathShare - gitGap - 2 - visibleWidth(suffix));
+    if (branchBudget >= 3) {
+      git = paint(`${ICONS.branch} ${truncateToWidth(branch, branchBudget, "…")}${suffix}`, state.dirty ? amber : mint);
+      available -= gitGap + visibleWidth(git);
+    }
+  }
+
+  let folder = "";
+  if (path && available >= 3) {
+    const useIcon = available >= 6;
+    const prefix = useIcon ? paint(`${ICONS.folder} `, muted) : "";
+    const pathText = tail(path, Math.min(available - (useIcon ? 2 : 0), 64));
+    folder = prefix + paint(pathText, softText);
+    available -= visibleWidth(folder);
+  }
+  if (git && !folder && gitGap) available += gitGap;
+
+  let left = folder && git ? folder + space(2) + git : folder || git;
+
+  if (state.diff) {
+    const { added, removed } = state.diff;
+    const diffBadge = [added ? paint(`+${added}`, mint) : "", removed ? paint(`−${removed}`, coral) : ""]
+      .filter(Boolean)
+      .join(space(1));
+    const diffGap = left ? 2 : 0;
+    if (diffBadge && visibleWidth(diffBadge) + diffGap <= available) {
+      left += (diffGap ? space(diffGap) : "") + diffBadge;
+      available -= visibleWidth(diffBadge) + diffGap;
+    }
+  }
+
+  // Activity counters and extension statuses in a cleanly separated cluster.
+  const activityItems: string[] = [];
+  if (state.agents) activityItems.push(paint(`${ICONS.agents} ${state.agents}`, cyan));
+  if (state.tools) activityItems.push(paint(`${ICONS.tools} ${state.tools}`, muted));
+  for (const status of state.statuses) {
+    const value = clean(status);
+    if (value) activityItems.push(paint(value, muted));
+  }
+
+  let hasActivitySep = false;
+  for (const item of activityItems) {
+    const connector = !left ? "" : hasActivitySep ? space(2) : sep();
+    const needed = visibleWidth(connector) + visibleWidth(item);
+    if (needed <= available) {
+      left += connector + item;
+      available -= needed;
+      hasActivitySep = true;
+    }
+  }
+
+  return [left, right];
 }
 
 export function renderStatusline(width: number, theme: Theme, state: State): string[] {
@@ -454,45 +682,10 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   const pad = width >= 12 ? 1 : 0;
   const room = width - 2 * pad;
   const painter = createStatuslinePainter(theme, state.thinking);
-  const row = createRowComposer(room, pad, painter.space);
-  const [left, right] = composeTopRow(room, state, painter);
-
-  if (!state.model) {
-    const hint = room >= 26 ? "No model · /login or /model" : room >= 17 ? "No model · /login" : "/login";
-    return [row(left, right), row(painter.paint(truncateToWidth(hint, room, ""), amber))];
-  }
-
-  const name = modelName(state.model);
-  const provider = clean(state.provider ?? "");
-  const providerPrefix = provider ? `${truncateToWidth(provider, 24, "…")}/` : "";
-  const level = state.thinking.replace(/^./, (char) => char.toUpperCase());
-  const detail = level ? ` · ${level}` : "";
-
-  const meter = composeContextMeter(room, name, detail, state, painter);
-  const meterWidth = visibleWidth(meter);
-  const identityRoom = Math.max(0, room - (meter ? meterWidth + 2 : 0));
-  const baseName = truncateToWidth(name, Math.min(36, identityRoom), "…");
-  const showDetail = visibleWidth(baseName) + visibleWidth(detail) <= identityRoom;
-  const showProvider =
-    !!providerPrefix &&
-    visibleWidth(baseName) > 0 &&
-    (!detail || showDetail) &&
-    visibleWidth(providerPrefix) + visibleWidth(baseName) + (showDetail ? visibleWidth(detail) : 0) <= identityRoom;
-  let identity =
-    (showProvider ? painter.paint(providerPrefix, muted) : "") +
-    painter.accent(baseName) +
-    (showDetail ? painter.accent(detail) : "");
-
-  // Context and model come first. Add complete statistics, never clipped numbers.
-  const { usage, free } = composeUsageStats(width, room, visibleWidth(identity), meterWidth, Boolean(meter), state, painter);
-  const strength = ["off", "minimal", "low", "medium", "high", "xhigh", "max"].indexOf(state.thinking);
-  const remaining = free - visibleWidth(usage);
-  const fullName = visibleWidth(baseName) === visibleWidth(name);
-  if (strength >= 0 && remaining >= 7 && fullName && showDetail) {
-    identity += painter.accent(` ${"▰".repeat(strength)}${"▱".repeat(6 - strength)}`);
-  }
-
-  // Quotas only use spare columns; preserve token pairs and the effort meter.
-  const quota = composeQuotaBar(width, room, state, [identity, meter, usage], painter);
-  return [row(left, right), row(identity, meter, usage, quota)];
+  const [primaryLeft, primaryRight] = composePrimaryRow(room, state, painter);
+  const [secondaryLeft, secondaryRight] = composeSecondaryRow(room, width, state, painter);
+  return [
+    composeSplitRow(room, pad, painter, primaryLeft, primaryRight),
+    composeSplitRow(room, pad, painter, secondaryLeft, secondaryRight),
+  ];
 }

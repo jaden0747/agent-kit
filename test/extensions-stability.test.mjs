@@ -825,7 +825,7 @@ test("vscode-powerline /glow-demo previews modes, provides completions, and clea
     const fgColors = new Set();
     const original = session.theme.style;
     session.theme.style = (text, opts) => {
-      if ((text === "█" || text === "░") && opts?.fg) {
+      if ((text === "━" || text === "─") && opts?.fg) {
         fgColors.add(`${Math.round(opts.fg.r)},${Math.round(opts.fg.g)},${Math.round(opts.fg.b)}`);
       }
       return original(text, opts);
@@ -978,7 +978,7 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   assert.equal(antigravityRequests, 1);
   let bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 5h .*32%.*7d .*75%/, `expected Antigravity 5h+7d quotas in footer, got: ${bottom}`);
+  assert.match(bottom, /\uf252 5h .*32%.*7d .*75%/, `expected Antigravity 5h+7d quotas in footer, got: ${bottom}`);
 
   // Switching to OpenAI Codex fetches 5h+7d usage immediately via wham/usage (even before a turn or on WebSocket).
   session.ctx.model = { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 272000, maxTokens: 32000 };
@@ -987,7 +987,7 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   assert.equal(codexFetches, 1);
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 5h ▰▰▰▰▰ 100%  7d ▰▰▱▱▱ 36%/, `expected Codex 5h+7d quotas in footer, got: ${bottom}`);
+  assert.match(bottom, /\uf252 5h ▰▰▰▰▰ 100%  7d ▰▰▱▱▱ 36%/, `expected Codex 5h+7d quotas in footer, got: ${bottom}`);
 
   // Switching to GitHub Copilot fetches 30d monthly remaining quota.
   session.ctx.model = { provider: "github-copilot", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 200000, maxTokens: 32000 };
@@ -996,15 +996,15 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   assert.equal(copilotFetches, 1);
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected Copilot 30d quota with remaining count in footer, got: ${bottom}`);
+  assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected Copilot 30d quota with remaining count in footer, got: ${bottom}`);
 
   // Medium width drops the 5-cell bar first so the remaining credit count stays visible.
-  const medium = stripVTControlCharacters(session.footerComponent.render(92)[1]);
-  assert.match(medium, /Left 30d 52% \(982\/1900\)/, `expected medium Copilot footer to retain credit count, got: ${medium}`);
+  const medium = stripVTControlCharacters(session.footerComponent.render(48)[1]);
+  assert.match(medium, /\uf252 30d 52% \(982\/1900\)/, `expected medium Copilot footer to retain credit count, got: ${medium}`);
 
-  // Tight width falls back to compact percentage without clipping stats.
-  const tight = stripVTControlCharacters(session.footerComponent.render(80)[1]);
-  assert.match(tight, /Left 30d 52%/, `expected tight Copilot footer to fall back cleanly, got: ${tight}`);
+  // Tight width drops the credit count and falls back to the bar + percentage without clipping stats.
+  const tight = stripVTControlCharacters(session.footerComponent.render(44)[1]);
+  assert.match(tight, /\uf252 30d ▰▰▰▱▱ 52%/, `expected tight Copilot footer to fall back to bar + percentage, got: ${tight}`);
 
   // /toggle-quota off hides footer quotas, persists across restarts, and suppresses new fetches.
   const toggleCmd = harness.commands.get("toggle-quota");
@@ -1013,7 +1013,7 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   await toggleCmd.handler("off", session.ctx);
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.doesNotMatch(bottom, /Left 30d/);
+  assert.doesNotMatch(bottom, /\uf252 30d/);
 
   // Simulated restart in a fresh extension instance loads persisted showQuota = false.
   await harness.emit("session_shutdown", {}, session.ctx);
@@ -1039,7 +1039,7 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   assert.equal(restartedRequests, 0, "persisted off state should not fetch quotas on restart");
   bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
-  assert.doesNotMatch(bottom, /Left 5h/);
+  assert.doesNotMatch(bottom, /\uf252 5h/);
 
   // Re-enabling via bare /toggle-quota persists ON and fetches immediately.
   const toggleCmd2 = harness2.commands.get("toggle-quota");
@@ -1048,7 +1048,7 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
 
   assert.equal(restartedRequests, 1);
   bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 5h .*84%.*7d .*91%/, `expected re-enabled Antigravity 5h+7d quotas, got: ${bottom}`);
+  assert.match(bottom, /\uf252 5h .*84%.*7d .*91%/, `expected re-enabled Antigravity 5h+7d quotas, got: ${bottom}`);
 
   // Invalid argument reports usage warning without changing state.
   await toggleCmd2.handler("invalid", session2.ctx);
@@ -1168,21 +1168,21 @@ test("vscode-powerline renders quotas synchronously on model switch (prewarm + m
   session.ctx.model = { provider: "antigravity-acp", id: "claude-opus-5-5", name: "Claude Opus 5.5", contextWindow: 450000, maxTokens: 65536 };
   await harness.emit("model_select", {}, session.ctx);
   let bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 5h .*88%.*7d .*94%/, `expected instant Antigravity 3p group without waiting, got: ${bottom}`);
+  assert.match(bottom, /\uf252 5h .*88%.*7d .*94%/, `expected instant Antigravity 3p group without waiting, got: ${bottom}`);
   assert.equal(antigravityRequests, 1);
 
   // Switching to OpenAI Codex renders synchronously (0ms) from prewarm cache with ZERO extra fetches.
   session.ctx.model = { provider: "openai-codex", id: "gpt-5.4", name: "GPT-5.4", contextWindow: 272000, maxTokens: 32000 };
   await harness.emit("model_select", {}, session.ctx);
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 5h .*95%.*7d .*75%/, `expected instant Codex quota from prewarm, got: ${bottom}`);
+  assert.match(bottom, /\uf252 5h .*95%.*7d .*75%/, `expected instant Codex quota from prewarm, got: ${bottom}`);
   assert.equal(codexFetches, 1);
 
   // Switching to GitHub Copilot renders synchronously (0ms) from prewarm cache with ZERO extra fetches.
   session.ctx.model = { provider: "github-copilot", id: "claude-sonnet-4", name: "Claude Sonnet 4", contextWindow: 200000, maxTokens: 32000 };
   await harness.emit("model_select", {}, session.ctx);
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected instant Copilot quota from prewarm, got: ${bottom}`);
+  assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected instant Copilot quota from prewarm, got: ${bottom}`);
   assert.equal(copilotFetches, 1);
 
   // Completing a turn immediately forces a live HTTP refresh so credit count updates in near real time.
@@ -1195,7 +1195,7 @@ test("vscode-powerline renders quotas synchronously on model switch (prewarm + m
 
   assert.equal(copilotFetches, 2, "agent_settled should immediately refresh Copilot quota");
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected updated post-turn credit count, got: ${bottom}`);
+  assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected updated post-turn credit count, got: ${bottom}`);
 
   await harness.emit("session_shutdown", {}, session.ctx);
 
@@ -1212,12 +1212,12 @@ test("vscode-powerline renders quotas synchronously on model switch (prewarm + m
 
   // Immediately after resources_discover (before 40ms fetch finishes), disk cache already paints 981/1900!
   bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected instant disk-cached quota on restart, got: ${bottom}`);
+  assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(981\/1900\)/, `expected instant disk-cached quota on restart, got: ${bottom}`);
 
   // Once live revalidation completes, footer updates to 980/1900.
   await new Promise((resolve) => setTimeout(resolve, 60));
   bottom = stripVTControlCharacters(session2.footerComponent.render(160)[1]);
-  assert.match(bottom, /Left 30d ▰▰▰▱▱ 52% \(980\/1900\)/, `expected live revalidated quota after restart, got: ${bottom}`);
+  assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(980\/1900\)/, `expected live revalidated quota after restart, got: ${bottom}`);
 
   await harness2.emit("session_shutdown", {}, session2.ctx);
 });

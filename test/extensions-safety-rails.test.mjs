@@ -18,6 +18,7 @@ installPiModuleStubs();
 const { TokenCounter, compact, parseVimMode, renderStatusline, renderVimModeBadge } = await import(
   "../resources/extensions/lib/statusline.ts"
 );
+const { quotaLabel } = await import("../resources/extensions/lib/quota.ts");
 const {
   CachepointIdleTracker,
   cachepointWindow,
@@ -109,32 +110,179 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     percent: 22.5,
     autoOff: false,
     totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: 82 },
-    quotas: [{ window: "5h", remaining: 0.72, reset: Date.now() + 3_600_000 }],
+    quotas: [{ minutes: 300, left: 72, reset: Date.now() + 3_600_000 }],
     firstTokenMs: 420,
   };
 
-  for (const width of [20, 48, 80, 120]) {
+  for (const width of [20, 48, 60, 80, 100, 120, 140, 200]) {
     const lines = renderStatusline(width, theme, baseState);
     assert.equal(lines.length, 2);
     for (const line of lines) {
-      assert.ok(
-        stripVTControlCharacters(line).length <= width,
-        `statusline overflowed width ${width}: ${stripVTControlCharacters(line).length}`,
+      assert.equal(
+        stripVTControlCharacters(line).length,
+        width,
+        `statusline width mismatch at ${width}: got ${stripVTControlCharacters(line).length}`,
       );
     }
   }
 
-  const wideText = renderStatusline(120, theme, baseState).map((l) => stripVTControlCharacters(l)).join("\n");
-  assert.match(wideText, /✓ Done/);
-  assert.match(wideText, /anthropic\/claude-sonnet-4/);
+  const [wideRow1, wideRow2] = renderStatusline(140, theme, baseState).map((l) => stripVTControlCharacters(l));
+  assert.match(wideRow1, /anthropic\/claude-sonnet-4/);
+  assert.match(wideRow1, /━+─+\s+45k\/200k \(23%\)/);
+  assert.match(wideRow1, /✓ Done/);
+  assert.match(wideRow2, /\ue5ff.*agent-kit/);
+  assert.match(wideRow2, /\ue725 feature\/clean-code/);
+  assert.match(wideRow2, /\uf2db 1/);
+  assert.match(wideRow2, /\uf0ad 3/);
+  assert.match(wideRow2, /↑30k ↓15k/);
+  assert.match(wideRow2, /\uf0e7 82%/);
+  assert.match(wideRow2, /\uf252 5h .*72%/);
+
+  // Verify autoOff stays visible without flickering across standard widths and 18-char token strings.
+  const autoOffState = {
+    ...baseState,
+    thinking: "medium",
+    tokens: 180_000,
+    maximum: 200_000,
+    percent: 90,
+    autoOff: true,
+    totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: 0 },
+  };
+  for (const width of [60, 65, 70, 72, 76, 78, 80, 82, 120]) {
+    const [row1, row2] = renderStatusline(width, theme, autoOffState).map((l) => stripVTControlCharacters(l));
+    assert.equal(row1.length, width);
+    assert.equal(row2.length, width);
+    assert.match(row1, /\uf05e/, `expected autoOff icon at width ${width}, got: ${row1}`);
+  }
+  const [maxTokensRow1] = renderStatusline(200, theme, {
+    ...autoOffState,
+    tokens: 999_999,
+    maximum: 999_999,
+    percent: 100,
+  }).map((l) => stripVTControlCharacters(l));
+  assert.match(maxTokensRow1, /1000k\/1000k \(100%\) \uf05e/);
+  const [warnRow1, warnRow2] = renderStatusline(120, theme, autoOffState).map((l) => stripVTControlCharacters(l));
+  assert.match(warnRow1, /\uf05e/);
+  assert.match(warnRow2, /\uf0e7 0%/);
+
+  // Verify compacting with null percent never raw-slices "Compacting" mid-word.
+  for (const width of [40, 42, 44, 46, 80]) {
+    const [row1] = renderStatusline(width, theme, {
+      ...baseState,
+      percent: null,
+      tokens: null,
+      compacting: true,
+      outcome: undefined,
+      elapsed: undefined,
+      performance: undefined,
+      idle: undefined,
+    }).map((l) => stripVTControlCharacters(l));
+    assert.equal(row1.length, width);
+    assert.doesNotMatch(row1, /\bCompa(?!ct(ing|…))\w*/);
+    assert.doesNotMatch(row1, /\bCompact(?!ing|…)\b/);
+  }
+
+  // Verify context meter expands before decorative thinking effort pips at tight widths.
+  const [meterPriorityRow1] = renderStatusline(80, theme, {
+    ...baseState,
+    vimMode: "normal",
+    provider: "github-copilot",
+    model: "claude-sonnet-4",
+    thinking: "medium",
+    tokens: 32_000,
+    maximum: 200_000,
+    percent: 16,
+    outcome: "Done",
+    elapsed: "4s",
+    performance: undefined,
+    firstTokenMs: undefined,
+    idle: { text: "◇ Idle 12s", tone: "muted" },
+  }).map((l) => stripVTControlCharacters(l));
+  assert.equal(meterPriorityRow1.length, 80);
+  assert.match(meterPriorityRow1, /32k\/200k \(16%\)/);
+
+  // Verify Stopped/Error outcomes, live sparkline, and estimated token counters.
+  const [stoppedRow1] = renderStatusline(100, theme, { ...baseState, outcome: "Stopped" }).map((l) =>
+    stripVTControlCharacters(l),
+  );
+  assert.match(stoppedRow1, /■ Stopped/);
+  const [errorRow1] = renderStatusline(100, theme, { ...baseState, outcome: "Error" }).map((l) =>
+    stripVTControlCharacters(l),
+  );
+  assert.match(errorRow1, /✕ Error/);
+  const [runningRow1, runningRow2] = renderStatusline(120, theme, {
+    ...baseState,
+    outcome: undefined,
+    elapsed: undefined,
+    performance: "48 tok/s · 2.1s",
+    sparkline: "▁▃▅▇",
+    tokenEstimated: { input: true, output: true },
+  }).map((l) => stripVTControlCharacters(l));
+  assert.match(runningRow1, /48 tok\/s.*▁▃▅▇/);
+  assert.match(runningRow2, /↑~30k ↓~15k/);
+
+  // Verify empty path + git branch has no stray leading gap on Row 2.
+  const [, emptyPathRow2] = renderStatusline(80, theme, { ...baseState, path: "", branch: "main" }).map((l) =>
+    stripVTControlCharacters(l),
+  );
+  assert.equal(emptyPathRow2.length, 80);
+  assert.match(emptyPathRow2, /^ \ue725 main/);
+
+  // Verify out-of-range or malformed quotas do not throw and quotaLabel clamps safely.
+  assert.doesNotThrow(() => {
+    const [, badQuotaRow2] = renderStatusline(120, theme, {
+      ...baseState,
+      quotas: [
+        { minutes: 300, left: -10 },
+        { minutes: 300, left: 150 },
+        { minutes: 300, left: Number.NaN },
+        { minutes: 0, left: 50 },
+        { minutes: 300, left: 64, reset: Date.now() + 3_600_000 },
+      ],
+    }).map((l) => stripVTControlCharacters(l));
+    assert.match(badQuotaRow2, /\uf252 5h .*64%/);
+  });
+  assert.equal(quotaLabel({ minutes: 300, left: -10 }, Date.now()).bar, "▱▱▱▱▱");
+  assert.equal(quotaLabel({ minutes: 300, left: 150 }, Date.now()).bar, "▰▰▰▰▰");
+
+  // Verify compact quota style fallback (no 5-cell bar or reset suffix) when usage stats leave tight quota room.
+  const [, compactQuotaRow2] = renderStatusline(66, theme, {
+    ...baseState,
+    path: "~/agent-kit",
+    branch: "main",
+    totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: 82 },
+    quotas: [{ minutes: 43200, left: 15, detail: "285/1900", reset: Date.now() + 86_400_000 }],
+  }).map((l) => stripVTControlCharacters(l));
+  assert.equal(compactQuotaRow2.length, 66);
+  assert.match(compactQuotaRow2, /\uf252 30d 15%(?!.*↻)/);
 
   const gptSolText = renderStatusline(120, theme, { ...baseState, model: "gpt-6.2-sol", provider: "devmate" })
     .map((l) => stripVTControlCharacters(l))
     .join("\n");
   assert.match(gptSolText, /devmate\/GPT-6\.2 Sol/);
 
+  // Verify no-model hint boundary widths never chop "/model" into "/mode".
+  const noModelState = {
+    ...baseState,
+    model: undefined,
+    outcome: undefined,
+    elapsed: undefined,
+    performance: undefined,
+    firstTokenMs: undefined,
+    idle: undefined,
+  };
+  const [noModel28] = renderStatusline(28, theme, noModelState).map((l) => stripVTControlCharacters(l));
+  assert.equal(noModel28.length, 28);
+  assert.doesNotMatch(noModel28, /\/mode\b/);
+  assert.match(noModel28, /No model · \/login/);
+  const [noModel29] = renderStatusline(29, theme, noModelState).map((l) => stripVTControlCharacters(l));
+  assert.equal(noModel29.length, 29);
+  assert.match(noModel29, /No model · \/login or \/model/);
+
   const noModelLines = renderStatusline(40, theme, { ...baseState, model: undefined });
-  assert.match(stripVTControlCharacters(noModelLines[1]), /No model/);
+  assert.match(stripVTControlCharacters(noModelLines[0]), /No model/);
+  assert.match(stripVTControlCharacters(noModelLines[0]), /✓ Done/);
+  assert.match(stripVTControlCharacters(noModelLines[1]), /agent-kit/);
 
   assert.deepEqual(renderStatusline(0, theme, baseState), ["", ""]);
 });

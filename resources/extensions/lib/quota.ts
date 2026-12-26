@@ -290,13 +290,14 @@ export function parseAntigravityQuota(
 export function quotaLabel(quota: Quota, now: number) {
   const minutes = quota.minutes;
   const duration = minutes % 1440 === 0 ? `${minutes / 1440}d` : minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
-  const pct = quota.left > 0 && quota.left < 1 ? "<1" : quota.left < 100 && quota.left > 99 ? ">99" : Math.round(quota.left);
-  const cells = Math.round(quota.left / 20);
+  const left = Number.isFinite(quota.left) ? Math.max(0, Math.min(100, quota.left)) : 0;
+  const pct = left > 0 && left < 1 ? "<1" : left < 100 && left > 99 ? ">99" : Math.round(left);
+  const cells = Math.max(0, Math.min(5, Math.round(left / 20)));
   const meter = "▰".repeat(cells) + "▱".repeat(5 - cells);
   const remaining = quota.reset && quota.reset > now ? Math.ceil((quota.reset - now) / MINUTE_MS) : 0;
   const time = remaining >= 1440 ? `${Math.floor(remaining / 1440)}d ${Math.floor(remaining % 1440 / 60)}h`
     : remaining >= 60 ? `${Math.floor(remaining / 60)}h ${remaining % 60}m` : `${remaining}m`;
-  const reset = quota.left <= 20 && remaining ? ` ↻${time}` : "";
+  const reset = left <= 20 && remaining ? ` ↻${time}` : "";
   const detail = quota.detail ? ` (${quota.detail})` : "";
   return { duration, bar: meter, value: `${pct}%`, detail, reset };
 }
