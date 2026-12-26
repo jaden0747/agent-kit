@@ -19,6 +19,7 @@ const { TokenCounter, compact, parseVimMode, renderStatusline, renderVimModeBadg
   "../resources/extensions/lib/statusline.ts"
 );
 const { quotaLabel } = await import("../resources/extensions/lib/quota.ts");
+const { collectTotals } = await import("../resources/extensions/lib/powerline/session-context.ts");
 const {
   CachepointIdleTracker,
   cachepointWindow,
@@ -284,7 +285,140 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   assert.match(stripVTControlCharacters(noModelLines[0]), /✓ Done/);
   assert.match(stripVTControlCharacters(noModelLines[1]), /agent-kit/);
 
+  // Verify unsupported cache telemetry (null) shows dimmed n/a while unset (undefined) omits the badge.
+  const [, unsupportedCacheRow2] = renderStatusline(140, theme, {
+    ...baseState,
+    totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: null },
+  }).map((l) => stripVTControlCharacters(l));
+  assert.equal(unsupportedCacheRow2.length, 140);
+  assert.match(unsupportedCacheRow2, /\uf0e7 n\/a/);
+
+  const [, unsetCacheRow2] = renderStatusline(140, theme, {
+    ...baseState,
+    totals: { input: 30_000, output: 15_000, cost: 0.14 },
+  }).map((l) => stripVTControlCharacters(l));
+  assert.equal(unsetCacheRow2.length, 140);
+  assert.doesNotMatch(unsetCacheRow2, /\uf0e7/);
+
   assert.deepEqual(renderStatusline(0, theme, baseState), ["", ""]);
+});
+
+test("collectTotals distinguishes cache hit, 0% miss, unsupported cache metrics, and no-reply states", () => {
+  const makeCtx = (entries, model = { provider: "antigravity-acp", id: "gemini-4-neon", api: "acp" }) => ({
+    model,
+    sessionManager: {
+      getEntries: () => entries,
+      getBranch: () => entries,
+    },
+  });
+
+  // Unsupported / unexposed cache metrics (cacheRead=0, cacheWrite=0 with token usage) -> null.
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "antigravity-acp",
+            model: "gemini-4-neon",
+            usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, totalTokens: 1200 },
+          },
+        },
+      ]),
+    ).latestCacheHit,
+    null,
+  );
+
+  // TotalTokens-only turn without cacheRead/cacheWrite also marks unsupported -> null.
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "antigravity-acp",
+            model: "gemini-4-neon",
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 5000 },
+          },
+        },
+      ]),
+    ).latestCacheHit,
+    null,
+  );
+
+  // Corroborated 0% cache miss (cacheRead=0, cacheWrite>0) -> 0.
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            usage: { input: 200, output: 100, cacheRead: 0, cacheWrite: 800 },
+          },
+        },
+      ], { provider: "anthropic", id: "claude-sonnet-4", api: "anthropic" }),
+    ).latestCacheHit,
+    0,
+  );
+
+  // Cache hit (cacheRead>0) -> percentage.
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "openai-codex",
+            model: "gpt-6-luna",
+            usage: { input: 200, output: 100, cacheRead: 800, cacheWrite: 0 },
+          },
+        },
+      ], { provider: "openai-codex", id: "gpt-6-luna", api: "responses" }),
+    ).latestCacheHit,
+    80,
+  );
+
+  // No reply yet, post-compaction, or switched model -> undefined.
+  assert.equal(collectTotals(makeCtx([])).latestCacheHit, undefined);
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "antigravity-acp",
+            model: "gemini-4-neon",
+            usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+        { type: "compaction", usage: { input: 100, output: 50 } },
+      ]),
+    ).latestCacheHit,
+    undefined,
+  );
+  assert.equal(
+    collectTotals(
+      makeCtx([
+        {
+          type: "message",
+          message: {
+            role: "assistant",
+            provider: "anthropic",
+            model: "claude-sonnet-4",
+            usage: { input: 1000, output: 200, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      ]),
+    ).latestCacheHit,
+    undefined,
+  );
 });
 
 test("vim mode badge parses valid payloads, styles flat solid pills, and fits all widths", () => {

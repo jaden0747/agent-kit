@@ -5,7 +5,7 @@ import { dollars, latency } from "./session-stats.ts";
 import { auroraStops, compressionPhase } from "./prompt-glow.ts";
 import { sanitizeInlineText as clean } from "./terminal-text.ts";
 
-export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number };
+export type Totals = { input: number; output: number; cost: number; latestCacheHit?: number | null };
 export type Outcome = "Done" | "Stopped" | "Error";
 export type VimMode =
   | "normal"
@@ -55,6 +55,7 @@ const sepColor = rgbColor(72, 76, 86);
 const trackColor = rgbColor(68, 72, 82);
 const softText = rgbColor(200, 206, 218);
 const muted = rgbColor(163, 169, 181);
+const dimText = rgbColor(116, 122, 134);
 const mint = rgbColor(113, 220, 181);
 const cyan = rgbColor(126, 214, 235);
 const amber = rgbColor(255, 200, 117);
@@ -551,9 +552,11 @@ function composeUsageStats(budget: number, state: State, painter: StatuslinePain
 
   const hit = totals.latestCacheHit;
   if (hit === 0) stats.push(paint(`${ICONS.cache} 0%`, amber));
-  else if (hit != null && hit > 0) {
+  else if (hit != null && Number.isFinite(hit) && hit > 0) {
     const pct = hit < 1 ? "<1" : hit > 99 && hit < 100 ? ">99" : Math.round(hit);
     stats.push(paint(`${ICONS.cache} ${pct}%`, hit >= 80 ? mint : muted));
+  } else if (hit === null) {
+    stats.push(paint(`${ICONS.cache} n/a`, dimText));
   }
 
   if (totals.cost > 0) stats.push(paint(dollars(totals.cost), muted));

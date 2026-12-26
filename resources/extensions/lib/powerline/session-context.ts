@@ -90,16 +90,20 @@ export function collectTotals(ctx: ExtensionContext) {
     (entry) => entry.type === "compaction" || (entry.type === "message" && entry.message.role === "assistant"),
   );
   if (
+    model &&
     last?.type === "message" &&
     last.message.role === "assistant" &&
-    last.message.provider === ctx.model?.provider &&
-    last.message.model === ctx.model?.id
+    last.message.provider === model.provider &&
+    last.message.model === model.id
   ) {
     const usage = last.message.usage;
     const read = usage?.cacheRead;
     const write = usage?.cacheWrite ?? 0;
     if (read > 0 || (read === 0 && write > 0)) {
-      totals.latestCacheHit = (100 * read) / ((usage.input ?? 0) + read + write);
+      const denom = (usage.input ?? 0) + read + write;
+      if (denom > 0) totals.latestCacheHit = (100 * read) / denom;
+    } else if (usage && ((usage.input ?? 0) > 0 || (usage.output ?? 0) > 0 || (usage.totalTokens ?? 0) > 0)) {
+      totals.latestCacheHit = null;
     }
   }
 
