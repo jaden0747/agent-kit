@@ -1,0 +1,8 @@
+# Installer, Manifest & Resource Sync
+
+- **Non-obvious resource mappings (`roots` in `kit.mjs`)**: `resources/skills` → `~/.agents/skills`, `resources/piSkills` → `~/.pi/agent/skills`; `herdrTemplates` (`~/.config/herdr-core/templates`) and `herdrConfig` (`~/.config/herdr`) map to `%APPDATA%\...` on Windows; `herdrConfig` syncs **only** `config.toml` (directory also holds runtime sockets/logs).
+- **File whitelist (`isSupportedFile` in `kit.mjs`)**: Only `pre-commit` and allowlisted extensions (`.[cm]?[jt]s`, `.json`, `.md`, `.sh`, `.py`, `.txt`, `.toml`, `.ya?ml`, `.css`, `.html?`, `.svg`) sync — adding a resource with another extension fails `install`/`capture` unless added there. Hidden files, `node_modules`, and `__pycache__` are skipped.
+- **Safety & ownership**: Symlinks are rejected inside resource/target trees (`assertNoSymlink`). Only items recorded in `~/.agent-kit-state.json` are pruned/retired; edits/removals back up to `~/.agent-kit-backups/<timestamp>/`. `kit.mjs` refuses to run if `PI_CODING_AGENT_DIR` is set.
+- **Windows shims**: `exec()` in `kit.mjs` enforces `/^[\w@./:+-]+$/` on arguments passed to Windows `pi.cmd`/`npm.cmd` shims — keep `pi`/`npm` CLI args within that charset.
+- **Pinned plugins (`kit.json`)**: All packages must use exact versions (`npm:<name>@<x.y.z>`); retired packages go in `removed.packages`.
+- **Skills**: `resources/extensions/manual-skills.ts` hides the skill catalog from the system prompt (skills load via `/skill:<name>`). `resources/skills/clean-code/` is vendored — don't refactor it unless upgrading. Always inspect `git diff` after `node kit.mjs capture`.
