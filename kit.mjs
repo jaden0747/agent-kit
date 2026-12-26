@@ -286,7 +286,7 @@ function removeEmptyDirs(dir, stopAt) {
   }
 }
 
-const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|toml|ya?ml)$/i.test(name);
+const isSupportedFile = name => name === 'pre-commit' || /\.(?:[cm]?[jt]s|json|md|sh|py|txt|toml|ya?ml|css|html?|svg)$/i.test(name);
 
 function isOrcaSkill(root, name) {
   return (root === roots.skills || root === roots.piSkills) &&

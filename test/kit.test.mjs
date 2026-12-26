@@ -194,6 +194,9 @@ test('collects supported resource extensions and pre-commit hooks while skipping
   writeFileSync(join(root, 'SKILL.md'), '# skill\n');
   writeFileSync(join(root, 'assets', 'hooks', 'pre-commit'), '#!/bin/sh\n');
   writeFileSync(join(root, 'assets', 'hooks', 'config.json'), '{}\n');
+  writeFileSync(join(root, 'assets', 'kit.css'), ':root {}\n');
+  writeFileSync(join(root, 'assets', 'defs.svg'), '<svg></svg>\n');
+  writeFileSync(join(root, 'assets', 'page.html'), '<!doctype html>\n');
   writeFileSync(join(root, '.DS_Store'), 'ignored');
   writeFileSync(join(root, 'node_modules', 'pkg', 'index.js'), '');
   writeFileSync(join(root, 'scripts', '__pycache__', 'mod.cpython-314.pyc'), '');
@@ -201,8 +204,11 @@ test('collects supported resource extensions and pre-commit hooks while skipping
   const found = [...files(root)].map(rel => rel.replaceAll('\\', '/')).sort();
   assert.deepEqual(found, [
     'SKILL.md',
+    'assets/defs.svg',
     'assets/hooks/config.json',
     'assets/hooks/pre-commit',
+    'assets/kit.css',
+    'assets/page.html',
   ]);
 });
 

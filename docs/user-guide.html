@@ -1,0 +1,1648 @@
+<!DOCTYPE html>
+<!-- html-doc:source=user-guide.doc.md — DO NOT EDIT THIS COMPILED FILE; edit user-guide.doc.md (use render.mjs --outline) and recompile -->
+<html lang="en" data-archetype="feature-map" data-register="blueprint">
+<head>
+  <meta charset="UTF-8">
+  <title>Agent Kit — Complete User Guide</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23181a1d'/%3E%3Cpath d='M18 20h28M18 32h22M18 44h16' stroke='%238fa6ff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<style data-hd-kit>
+/* html-doc kit. Inlined by render.mjs at <link rel="stylesheet" data-hd-kit>.
+   Zero-specificity :where() tokens let any page's topic motif win cleanly.
+   Registers: paper | instrument | blueprint | editorial (default chosen by archetype).
+   100% offline: curated local/system font stacks only, zero network requests. */
+
+:where(:root) {
+  color-scheme: light dark;
+  --t-label: .75rem;
+  --t-small: .875rem;
+  --t-body: 1rem;
+  --t-lead: 1.1875rem;
+  --t-h3: 1.125rem;
+  --t-h2: 1.5rem;
+  --t-h1: clamp(2rem, 4.5vw, 3.25rem);
+  --s-1: .25rem;
+  --s-2: .5rem;
+  --s-3: .75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+  --r-1: 4px;
+  --r-2: 8px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --fast: 140ms;
+  --med: 260ms;
+  --measure: 65ch;
+  --page-w: 64rem;
+}
+:where(:root[data-theme="light"]) { color-scheme: light; }
+:where(:root[data-theme="dark"]) { color-scheme: dark; }
+
+/* ── Register 1: Paper (default, light-first: lecture notes, definitions) ── */
+:where(:root),
+:where(:root[data-register="paper"]) {
+  --bg: #f8f7f3;
+  --surface: #ffffff;
+  --surface-alt: #f1efe8;
+  --border: #dfddd4;
+  --border-bright: #8a887f;
+  --text: #181a1d;
+  --text-dim: #545960;
+  --accent: #2546b8;
+  --accent-dim: rgba(37, 70, 184, .11);
+  --ok: #1b6e3f;
+  --ok-dim: rgba(27, 110, 63, .11);
+  --warn: #8a5a00;
+  --warn-dim: rgba(138, 90, 0, .12);
+  --risk: #b02e1d;
+  --risk-dim: rgba(176, 46, 29, .11);
+  --info: #166088;
+  --info-dim: rgba(22, 96, 136, .11);
+  --node-top: var(--surface);
+  --lift: rgb(20 22 26 / .10);
+  --font-display: 'Iowan Old Style', 'Charter', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --font-body: 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible', 'Avenir Next', 'Segoe UI', 'Ubuntu', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', 'Consolas', ui-monospace, monospace;
+  --display-weight: 600;
+  --stage: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 10%, transparent) 1px, transparent 1.5px) 0 0 / 20px 20px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])),
+  :where(:root[data-register="paper"]:not([data-theme="light"])) {
+    --bg: #121417;
+    --surface: #191c21;
+    --surface-alt: #21252c;
+    --border: #2a2f38;
+    --border-bright: #676e7a;
+    --text: #e9e8e2;
+    --text-dim: #9ba1ab;
+    --accent: #8fa6ff;
+    --accent-dim: rgba(143, 166, 255, .15);
+    --ok: #68c691;
+    --ok-dim: rgba(104, 198, 145, .14);
+    --warn: #e5bb4e;
+    --warn-dim: rgba(229, 187, 78, .15);
+    --risk: #f2816e;
+    --risk-dim: rgba(242, 129, 110, .15);
+    --info: #6eb9df;
+    --info-dim: rgba(110, 185, 223, .15);
+    --node-top: color-mix(in srgb, var(--text) 6%, var(--surface));
+    --lift: rgb(0 0 0 / .42);
+  }
+}
+
+:where(:root[data-theme="dark"]),
+:where(:root[data-register="paper"][data-theme="dark"]) {
+  --bg: #121417;
+  --surface: #191c21;
+  --surface-alt: #21252c;
+  --border: #2a2f38;
+  --border-bright: #676e7a;
+  --text: #e9e8e2;
+  --text-dim: #9ba1ab;
+  --accent: #8fa6ff;
+  --accent-dim: rgba(143, 166, 255, .15);
+  --ok: #68c691;
+  --ok-dim: rgba(104, 198, 145, .14);
+  --warn: #e5bb4e;
+  --warn-dim: rgba(229, 187, 78, .15);
+  --risk: #f2816e;
+  --risk-dim: rgba(242, 129, 110, .15);
+  --info: #6eb9df;
+  --info-dim: rgba(110, 185, 223, .15);
+  --node-top: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --lift: rgb(0 0 0 / .42);
+}
+
+/* ── Register 2: Instrument (high-density technical: cheatsheets, cookbooks) ── */
+:where(:root[data-register="instrument"]) {
+  --bg: #f4f5f4;
+  --surface: #ffffff;
+  --surface-alt: #eceeed;
+  --border: #d8ddd9;
+  --border-bright: #7d8580;
+  --text: #121614;
+  --text-dim: #4e5853;
+  --accent: #9a5200;
+  --accent-dim: rgba(154, 82, 0, .11);
+  --ok: #196f40;
+  --ok-dim: rgba(25, 111, 64, .11);
+  --warn: #7e5a00;
+  --warn-dim: rgba(126, 90, 0, .12);
+  --risk: #b0301c;
+  --risk-dim: rgba(176, 48, 28, .11);
+  --info: #17628a;
+  --info-dim: rgba(23, 98, 138, .11);
+  --font-display: 'SF Pro Display', 'Segoe UI Variable Display', 'Avenir Next', 'Helvetica Neue', sans-serif;
+  --font-body: 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', 'Helvetica Neue', 'Liberation Sans', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', 'Consolas', ui-monospace, monospace;
+  --display-weight: 650;
+  --r-2: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="instrument"]:not([data-theme="light"])) {
+    --bg: #0c0e0d;
+    --surface: #131715;
+    --surface-alt: #1a201d;
+    --border: #232a26;
+    --border-bright: #5e6863;
+    --text: #e7ece9;
+    --text-dim: #929e98;
+    --accent: #58a6ff;
+    --accent-dim: rgba(88, 166, 255, .16);
+    --ok: #6dcf96;
+    --ok-dim: rgba(109, 207, 150, .14);
+    --warn: #e8c348;
+    --warn-dim: rgba(232, 195, 72, .14);
+    --risk: #ef715d;
+    --risk-dim: rgba(239, 113, 93, .14);
+    --info: #56c8d8;
+    --info-dim: rgba(86, 200, 216, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="instrument"][data-theme="dark"]) {
+  --bg: #0c0e0d;
+  --surface: #131715;
+  --surface-alt: #1a201d;
+  --border: #232a26;
+  --border-bright: #5e6863;
+  --text: #e7ece9;
+  --text-dim: #929e98;
+  --accent: #58a6ff;
+  --accent-dim: rgba(88, 166, 255, .16);
+  --ok: #6dcf96;
+  --ok-dim: rgba(109, 207, 150, .14);
+  --warn: #e8c348;
+  --warn-dim: rgba(232, 195, 72, .14);
+  --risk: #ef715d;
+  --risk-dim: rgba(239, 113, 93, .14);
+  --info: #56c8d8;
+  --info-dim: rgba(86, 200, 216, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Register 3: Blueprint (schematic technical: feature maps, architecture) ── */
+:where(:root[data-register="blueprint"]) {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --surface-alt: #e8eff6;
+  --border: #d0dce8;
+  --border-bright: #75879b;
+  --text: #0f1b28;
+  --text-dim: #495d73;
+  --accent: #0f5ca8;
+  --accent-dim: rgba(15, 92, 168, .11);
+  --ok: #186f42;
+  --ok-dim: rgba(24, 111, 66, .11);
+  --warn: #855a00;
+  --warn-dim: rgba(133, 90, 0, .12);
+  --risk: #b22e20;
+  --risk-dim: rgba(178, 46, 32, .11);
+  --info: #145d96;
+  --info-dim: rgba(20, 93, 150, .11);
+  --font-display: 'IBM Plex Sans', 'SF Pro Display', 'Avenir Next', 'Segoe UI', sans-serif;
+  --font-body: 'IBM Plex Sans', 'SF Pro Text', 'Avenir Next', 'Segoe UI', 'Liberation Sans', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', 'Consolas', ui-monospace, monospace;
+  --display-weight: 600;
+  --r-2: 4px;
+  --stage: linear-gradient(color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
+           linear-gradient(90deg, color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px) 0 0 / 24px 24px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="blueprint"]:not([data-theme="light"])) {
+    --bg: #0d1520;
+    --surface: #131f30;
+    --surface-alt: #1a293e;
+    --border: #23344c;
+    --border-bright: #5e7390;
+    --text: #e4edf6;
+    --text-dim: #94a8bd;
+    --accent: #5cb3ff;
+    --accent-dim: rgba(92, 179, 255, .16);
+    --ok: #6fd3a0;
+    --ok-dim: rgba(111, 211, 160, .14);
+    --warn: #e8d268;
+    --warn-dim: rgba(232, 210, 104, .14);
+    --risk: #ff7c6c;
+    --risk-dim: rgba(255, 124, 108, .15);
+    --info: #5ad0df;
+    --info-dim: rgba(90, 208, 223, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="blueprint"][data-theme="dark"]) {
+  --bg: #0d1520;
+  --surface: #131f30;
+  --surface-alt: #1a293e;
+  --border: #23344c;
+  --border-bright: #5e7390;
+  --text: #e4edf6;
+  --text-dim: #94a8bd;
+  --accent: #5cb3ff;
+  --accent-dim: rgba(92, 179, 255, .16);
+  --ok: #6fd3a0;
+  --ok-dim: rgba(111, 211, 160, .14);
+  --warn: #e8d268;
+  --warn-dim: rgba(232, 210, 104, .14);
+  --risk: #ff7c6c;
+  --risk-dim: rgba(255, 124, 108, .15);
+  --info: #5ad0df;
+  --info-dim: rgba(90, 208, 223, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Register 4: Editorial (visual-first narrative: explanations, deep dives) ── */
+:where(:root[data-register="editorial"]) {
+  --bg: #fbfbf8;
+  --surface: #ffffff;
+  --surface-alt: #f2f0ea;
+  --border: #e1dfd8;
+  --border-bright: #8a877f;
+  --text: #121211;
+  --text-dim: #585650;
+  --accent: #c43116;
+  --accent-dim: rgba(196, 49, 22, .11);
+  --ok: #1b6f40;
+  --ok-dim: rgba(27, 111, 64, .11);
+  --warn: #865c00;
+  --warn-dim: rgba(134, 92, 0, .12);
+  --risk: #9f1d45;
+  --risk-dim: rgba(159, 29, 69, .11);
+  --info: #18648e;
+  --info-dim: rgba(24, 100, 142, .11);
+  --font-display: 'New York', 'Iowan Old Style', 'Baskerville', 'Palatino Linotype', Georgia, serif;
+  --font-body: 'Avenir Next', 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', 'Menlo', ui-monospace, monospace;
+  --display-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="editorial"]:not([data-theme="light"])) {
+    --bg: #10100f;
+    --surface: #191918;
+    --surface-alt: #232220;
+    --border: #2c2b28;
+    --border-bright: #6b6862;
+    --text: #f1efe9;
+    --text-dim: #a4a098;
+    --accent: #ff7152;
+    --accent-dim: rgba(255, 113, 82, .15);
+    --ok: #6cc492;
+    --ok-dim: rgba(108, 196, 146, .14);
+    --warn: #e3b94d;
+    --warn-dim: rgba(227, 185, 77, .14);
+    --risk: #f57fa2;
+    --risk-dim: rgba(245, 127, 162, .15);
+    --info: #7ab7e6;
+    --info-dim: rgba(122, 183, 230, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="editorial"][data-theme="dark"]) {
+  --bg: #10100f;
+  --surface: #191918;
+  --surface-alt: #232220;
+  --border: #2c2b28;
+  --border-bright: #6b6862;
+  --text: #f1efe9;
+  --text-dim: #a4a098;
+  --accent: #ff7152;
+  --accent-dim: rgba(255, 113, 82, .15);
+  --ok: #6cc492;
+  --ok-dim: rgba(108, 196, 146, .14);
+  --warn: #e3b94d;
+  --warn-dim: rgba(227, 185, 77, .14);
+  --risk: #f57fa2;
+  --risk-dim: rgba(245, 127, 162, .15);
+  --info: #7ab7e6;
+  --info-dim: rgba(122, 183, 230, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Base reset & typography ── */
+html { font-size: 16.5px; scroll-behavior: smooth; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--t-body)/1.65 var(--font-body);
+  text-wrap: pretty;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-dim); }
+mark { background: var(--accent-dim); color: inherit; padding: 0 .2em; border-radius: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:hover { text-decoration-thickness: 2px; }
+
+main {
+  max-width: var(--page-w);
+  margin: 0 auto;
+  padding: var(--s-7) var(--s-5) var(--s-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-7);
+}
+section, figure, header, article, aside { min-width: 0; }
+
+/* Archetype-specific width tuning */
+:where(:root[data-archetype="cheatsheet"]) main { --page-w: 82rem; padding-top: var(--s-5); gap: var(--s-5); }
+:where(:root[data-archetype="feature-map"]) main { --page-w: 78rem; gap: var(--s-6); }
+:where(:root[data-archetype="definition"]) main { --page-w: 54rem; gap: var(--s-6); }
+:where(:root[data-archetype="lecture-notes"]) main { --page-w: 70rem; }
+
+/* ── Utility bar (theme toggle, print, expand) ── */
+.hd-util {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) max(var(--s-5), (100% - var(--page-w)) / 2 + var(--s-5));
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+}
+.hd-util-spacer { flex: 1; }
+.hd-util-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hd-util-brand::before {
+  content: '';
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+button, .hd-btn {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  padding: var(--s-1) var(--s-3);
+  cursor: pointer;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+button:hover, button:focus-visible, .hd-btn:hover { border-color: var(--accent); }
+button[aria-pressed="true"], .hd-btn[aria-pressed="true"] {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* ── Document Header ── */
+.doc-head, main > header {
+  display: grid;
+  gap: var(--s-3);
+  padding-bottom: var(--s-5);
+  border-bottom: 1px solid var(--border);
+}
+.doc-kicker, .eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font: 600 var(--t-label) var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.eyebrow::before { content: ''; width: 1.125rem; height: 2px; background: currentColor; }
+.doc-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--s-2);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  font: 600 var(--t-label) var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: var(--surface);
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-size: var(--t-h1);
+  font-weight: var(--display-weight);
+  line-height: 1.1;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+  max-width: 22ch;
+}
+h1 .num { color: var(--accent); font-variant-numeric: tabular-nums; }
+h2 {
+  font-family: var(--font-display);
+  font-size: var(--t-h2);
+  font-weight: var(--display-weight);
+  line-height: 1.25;
+  letter-spacing: -.015em;
+  text-wrap: balance;
+}
+h3 { font-size: var(--t-h3); line-height: 1.35; font-weight: 600; }
+h4 { font-size: var(--t-body); line-height: 1.4; font-weight: 600; }
+
+.lead { font-size: var(--t-lead); line-height: 1.55; color: var(--text-dim); max-width: 58ch; }
+.lead strong, .lead b { color: var(--text); font-weight: 600; }
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.tldr {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  font-size: var(--t-small);
+  max-width: 68ch;
+}
+.tldr strong { color: var(--text); }
+
+/* ── Section Opener & Prose Defaults (zero specificity) ── */
+.sec-head {
+  display: grid;
+  gap: var(--s-2) var(--s-5);
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-4);
+  margin-bottom: var(--s-4);
+}
+@media (min-width: 52rem) {
+  .sec-head { grid-template-columns: 3fr 9fr; }
+}
+.hd-label { font: 500 var(--t-label) var(--font-mono); color: var(--text-dim); }
+.caps { text-transform: uppercase; letter-spacing: .08em; font-weight: 600; color: var(--text); }
+
+:where(main, section:not(.sources)) > :where(p, ul, ol, blockquote) { max-width: var(--measure); }
+:where(main :is(ul, ol):not([class])) { padding-left: 1.3rem; display: grid; gap: var(--s-2); }
+:where(section:not(.sources) > * + *) { margin-top: var(--s-4); }
+:where(section:not(.sources) > :is(p, ul, ol) + :is(p, ul, ol)) { margin-top: var(--s-3); }
+:where(section:not(.sources) > :is(h2, h3, h4) + *) { margin-top: var(--s-3); }
+:where(section > h2) { padding-top: var(--s-4); border-top: 1px solid var(--border); }
+:where(blockquote) {
+  border-left: 2px solid var(--border-bright);
+  padding-left: var(--s-4);
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* ── Micro-typography: code, dfn, kbd, math, chips ── */
+code {
+  font: .875em var(--font-mono);
+  font-variant-ligatures: none;
+  background: var(--surface-alt);
+  padding: 1px .32em;
+  border-radius: var(--r-1);
+  overflow-wrap: anywhere;
+}
+pre code { background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
+dfn {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 3px;
+}
+kbd {
+  display: inline-block;
+  font: 600 var(--t-label)/1.2 var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-bottom-width: 2px;
+  border-radius: var(--r-1);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+math { font-size: 1.05em; }
+math[display="block"] {
+  display: block;
+  margin: var(--s-4) 0;
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow-x: auto;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  font: 600 var(--t-label)/1.2 var(--font-mono);
+  padding: 2px var(--s-2);
+  border: 1px solid currentColor;
+  border-radius: var(--r-1);
+  white-space: nowrap;
+  justify-self: start;
+}
+.chip::before { content: ''; width: .45rem; height: .45rem; background: currentColor; flex: none; }
+.chip.ok { color: var(--ok); background: var(--ok-dim); }
+.chip.ok::before { border-radius: 50%; }
+.chip.warn { color: var(--warn); background: var(--warn-dim); }
+.chip.warn::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chip.risk { color: var(--risk); background: var(--risk-dim); }
+.chip.info { color: var(--info); background: var(--info-dim); }
+.chip.info::before { transform: rotate(45deg); width: .4rem; height: .4rem; }
+.chip.neutral { color: var(--text-dim); background: var(--surface-alt); border-color: var(--border-bright); }
+.chip.neutral::before { border-radius: 1px; opacity: .7; }
+
+/* ── Sticky / Side TOC ── */
+.hd-toc {
+  position: sticky;
+  top: 2.35rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 max(var(--s-5), (100% - var(--page-w)) / 2 + var(--s-5));
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.hd-toc > div {
+  display: flex;
+  flex: 1;
+  gap: var(--s-1);
+  min-width: 0;
+  padding: var(--s-2) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hd-toc > div::-webkit-scrollbar { display: none; }
+.hd-toc a {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  text-decoration: none;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-1);
+  white-space: nowrap;
+}
+.hd-toc a:hover { color: var(--text); }
+.hd-toc a[aria-current] { color: var(--text); background: var(--accent-dim); }
+.hd-toc .pos {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hd-toc a.sub { display: none; }
+:where(body:has(> .hd-toc) main [id]) { scroll-margin-top: 5.5rem; }
+
+@media screen and (min-width: 82rem) {
+  body:has(> .hd-toc[data-layout="side"]) main {
+    margin-left: max(15.5rem, (100% - var(--page-w)) / 2);
+    max-width: min(var(--page-w), 100% - 16.5rem);
+  }
+  .hd-toc[data-layout="side"] {
+    position: fixed;
+    inset: 2.5rem auto 0 0;
+    width: 14.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-2);
+    padding: var(--s-5) var(--s-4);
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+  }
+  .hd-toc[data-layout="side"] > div { flex: none; flex-direction: column; gap: 2px; padding: 0; overflow: visible; }
+  .hd-toc[data-layout="side"] a { white-space: normal; padding: var(--s-1) var(--s-2); }
+  .hd-toc[data-layout="side"] a.sub { display: block; padding-left: calc(var(--s-2) + 1rem); font-size: .7rem; }
+  .hd-toc[data-layout="side"] .pos { order: -1; padding: 0 var(--s-2); }
+}
+
+/* ── Semantic Callouts (def, theorem, tip, warn, pitfall, note, example) ── */
+.hd-callout {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--measure);
+}
+.hd-callout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.hd-callout-title { font-weight: 600; color: var(--text); }
+.hd-callout[data-kind="def"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.hd-callout[data-kind="theorem"] { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); background: color-mix(in srgb, var(--info-dim) 35%, var(--surface)); }
+.hd-callout[data-kind="tip"] { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.hd-callout[data-kind="warn"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.hd-callout[data-kind="pitfall"] { border-color: color-mix(in srgb, var(--risk) 45%, var(--border)); }
+.hd-callout > :is(p, ul, ol) { max-width: 100%; }
+
+/* ── Tufte Margin Sidenotes (lecture-notes & paper) ── */
+.hd-sidenote-ref {
+  font: 600 .7rem var(--font-mono);
+  color: var(--accent);
+  vertical-align: super;
+  margin-left: 1px;
+  user-select: none;
+}
+.hd-sidenote {
+  display: block;
+  margin: var(--s-2) 0 var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-alt);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-1) var(--r-1) 0;
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.hd-sidenote-lbl {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  margin-right: var(--s-2);
+}
+
+@media screen and (min-width: 68rem) {
+  .has-margin {
+    position: relative;
+    padding-right: 19rem;
+  }
+  .has-margin .hd-sidenote {
+    float: right;
+    clear: right;
+    width: 17rem;
+    margin: 0 -19rem var(--s-4) 0;
+    background: transparent;
+    border-left: 1px solid var(--border-bright);
+    border-radius: 0;
+    padding: 0 0 0 var(--s-3);
+    font-size: .84rem;
+  }
+  .has-margin .hd-callout .hd-sidenote {
+    float: none;
+    width: auto;
+    margin: var(--s-2) 0 0;
+    background: var(--surface-alt);
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r-1) var(--r-1) 0;
+    padding: var(--s-2) var(--s-3);
+  }
+}
+
+/* ── Code Card (<hd-code>) ── */
+.hd-code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  max-width: 100%;
+}
+.hd-code-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+}
+.hd-code-file { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.hd-code-lang {
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  padding: 1px 6px;
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  font-size: .68rem;
+}
+.hd-code-copy { margin-left: auto; padding: 2px var(--s-2); font-size: .7rem; }
+.hd-code pre {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  overflow-x: auto;
+  font: 500 var(--t-small)/1.55 var(--font-mono);
+  font-variant-ligatures: none;
+  border: 0;
+  background: transparent;
+}
+.hd-code .hl {
+  display: inline-block;
+  min-width: calc(100% + 2 * var(--s-4));
+  margin: 0 calc(-1 * var(--s-4));
+  padding: 0 var(--s-4);
+  background: var(--accent-dim);
+  border-left: 2px solid var(--accent);
+}
+:where(pre) {
+  font: 500 var(--t-small)/1.55 var(--font-mono);
+  font-variant-ligatures: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  overflow-x: auto;
+}
+
+/* ── Bento / Cheatsheet / Cards / Recipe Grids ── */
+.bento {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+.bento.dense {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: var(--s-3);
+}
+.bento.cols-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  display: grid;
+  gap: var(--s-3);
+  align-content: start;
+}
+.card.span-2 { grid-column: span 1; }
+@media (min-width: 56rem) {
+  .card.span-2 { grid-column: span 2; }
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Definition contrast split (Example vs Non-Example, Intuition vs Formal) */
+.split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s-4);
+}
+
+/* Recipe cards & numbered step lists (Cookbook) */
+.recipe {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-5);
+  display: grid;
+  gap: var(--s-4);
+}
+.recipe-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--s-3);
+}
+.recipe-n {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  margin-right: var(--s-2);
+}
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s-3);
+}
+.recipe-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--r-1);
+  padding: var(--s-3);
+  display: grid;
+  gap: var(--s-1);
+  align-content: start;
+}
+.steps {
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+  gap: var(--s-3);
+  max-width: var(--measure);
+}
+.steps > li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: start;
+}
+.steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font: 600 var(--t-label) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Tables & Comparison Matrices ── */
+.hd-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  background: var(--surface);
+}
+.hd-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--t-small);
+  font-variant-numeric: tabular-nums;
+}
+.hd-table th, .hd-table td {
+  padding: var(--s-2) var(--s-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.hd-table thead th {
+  background: var(--surface-alt);
+  font: 600 var(--t-label)/1.3 var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  position: sticky;
+  top: 0;
+}
+.hd-table tbody th { font-weight: 600; color: var(--text); }
+.hd-table tbody tr:last-child > * { border-bottom: 0; }
+.hd-table .num { text-align: right; font-family: var(--font-mono); }
+.hd-table td small { display: block; color: var(--text-dim); font-size: .8rem; margin-top: 2px; }
+.hd-table.compact th, .hd-table.compact td { padding: .35rem var(--s-2); font-size: .84rem; }
+
+/* ── KPI Strip & Data Visualizations ── */
+.kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+.kpi {
+  flex: 1 1 13rem;
+  background: var(--surface);
+  padding: var(--s-4);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.kpi .val {
+  font: 600 2.25rem/1.05 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+}
+.kpi .unit { font-size: .5em; font-weight: 500; color: var(--text-dim); }
+.hd-waffle { align-self: end; width: 10.5rem; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-waffle text { fill: var(--text-dim); dominant-baseline: central; }
+.hd-bars { align-self: end; width: 100%; max-width: 17rem; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-bars text { fill: var(--text-dim); dominant-baseline: central; }
+.hd-bars rect { fill: var(--border-bright); }
+.hd-bars .hot { fill: var(--accent); }
+.hd-bars .hot + text { fill: var(--text); font-weight: 600; }
+.hd-stack { width: 100%; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-stack rect { fill: var(--border-bright); stroke: var(--bg); stroke-width: 2; }
+.hd-stack rect.hot { fill: var(--accent); }
+.hd-stack text { fill: var(--text-dim); text-anchor: middle; dominant-baseline: central; }
+.ann { fill: none; stroke: var(--text-dim); stroke-width: 1; }
+
+/* ── Figures, Frames & Inline SVG Diagrams ── */
+figure { display: grid; gap: var(--s-2); }
+figcaption { font-size: var(--t-small); color: var(--text-dim); max-width: 68ch; }
+.fig-n {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  margin-right: var(--s-2);
+}
+.frame {
+  background: var(--stage), var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  overflow-x: auto;
+}
+.hd-svg { display: block; width: 100%; height: auto; min-width: var(--hd-min, 0); }
+.hd-flow { max-width: var(--hd-max, 100%); margin-inline: auto; }
+.hd-n .sh { fill: url(#hd-node); stroke: var(--border-bright); stroke-width: 1.5; }
+.hd-n.is-key .sh { stroke: var(--accent); stroke-width: 2; }
+.hd-n.is-hot .sh { fill: var(--accent-dim); stroke: var(--accent); stroke-width: 2; }
+.hd-n.is-muted .sh { stroke-dasharray: 5 4; opacity: .75; }
+.hd-n text { fill: var(--text); font: 600 14px var(--font-body); text-anchor: middle; dominant-baseline: central; }
+.hd-n text.sub { fill: var(--text-dim); font: 500 12px var(--font-mono); }
+.hd-e { fill: none; stroke: var(--border-bright); stroke-width: 1.75; marker-end: url(#hd-ah); }
+.hd-e.is-hot { stroke: var(--accent); stroke-width: 2.5; }
+.hd-e.is-async, .hd-e.is-dashed { stroke-dasharray: 6 4; }
+.hd-el {
+  fill: var(--text-dim);
+  font: 500 12px var(--font-mono);
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.hd-el.l { text-anchor: end; }
+.hd-el.r { text-anchor: start; }
+
+/* Linked highlighting (data-ref) */
+.hd-ref {
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.is-dimmed { opacity: .28 !important; transition: opacity var(--fast) var(--ease); }
+.is-lit .sh { stroke: var(--accent) !important; stroke-width: 2.5 !important; }
+.is-lit.hd-e { stroke: var(--accent) !important; stroke-width: 2.75 !important; }
+.is-lit.hd-ref { background: var(--accent-dim); border-radius: 2px; }
+
+/* Steppers (.hd-steps) */
+.hd-steps [data-s]:not(.on) { opacity: .18; transition: opacity var(--med) var(--ease); }
+.hd-steps [data-s].on { opacity: 1; transition: opacity var(--med) var(--ease); }
+.hd-steps .hd-n.now .sh { stroke: var(--accent); stroke-width: 2.25; }
+.hd-steps .hd-e.now { stroke: var(--accent); stroke-width: 2.5; }
+.hd-player {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.hd-cap { grid-column: 1 / -1; list-style: none; padding: 0; min-height: 2.6em; font-size: var(--t-small); }
+.hd-cap li::before {
+  content: attr(data-n);
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  margin-right: var(--s-2);
+}
+.hd-player input[type="range"] { accent-color: var(--accent); min-width: 0; }
+
+/* Small Multiples (.cases) */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--s-3); }
+.case {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3);
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+}
+
+/* ── Filter Bar & Depth Toggle (Cookbook, Feature Map, Explanation) ── */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+}
+.filter-bar input[type="search"] {
+  flex: 1 1 14rem;
+  font: 400 var(--t-small) var(--font-body);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  padding: var(--s-1) var(--s-3);
+}
+.filter-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.filter-count { font: 500 var(--t-label) var(--font-mono); color: var(--text-dim); margin-left: auto; }
+.is-hidden { display: none !important; }
+
+/* Depth toggle (ELI5 / Deep Dive) */
+.depth-bar { display: inline-flex; gap: var(--s-1); align-items: center; }
+[data-depth-mode="eli5"] [data-depth="deep"] { display: none; }
+[data-depth-mode="deep"] [data-depth="eli5"] { display: none; }
+
+/* ── Collapsible Folds (Self-check quiz, proofs, details) ── */
+details.fold, details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  max-width: var(--measure);
+}
+details summary {
+  cursor: pointer;
+  font: 600 var(--t-small)/1.5 var(--font-body);
+  color: var(--text);
+  list-style: none;
+  display: block;
+  position: relative;
+  padding-left: 1.25rem;
+}
+details summary::-webkit-details-marker { display: none; }
+details summary::before {
+  content: '▸';
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-mono);
+  color: var(--accent);
+  transition: transform var(--fast) var(--ease);
+}
+details[open] summary::before { transform: rotate(90deg); }
+details[open] > :not(summary) { margin-top: var(--s-3); }
+
+/* ── Visible Sources Footer ── */
+.sources {
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+  font-size: var(--t-small);
+  color: var(--text-dim);
+}
+
+/* ── First-Class Print / PDF Stylesheet ── */
+@media print {
+  @page { margin: 1.4cm; }
+  :where(:root[data-archetype="cheatsheet"]) { font-size: 13px; }
+  :where(:root),
+  :where(:root[data-register="paper"]),
+  :where(:root[data-register="instrument"]),
+  :where(:root[data-register="blueprint"]),
+  :where(:root[data-register="editorial"]) {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-alt: #f5f5f3;
+    --border: #d0d0ca;
+    --border-bright: #70706b;
+    --text: #111111;
+    --text-dim: #444444;
+    --accent: #1d3ea8;
+    --accent-dim: #eef2ff;
+    --ok: #155e34;
+    --warn: #734c00;
+    --risk: #9e2416;
+    --info: #124f72;
+    --node-top: #ffffff;
+  }
+  .hd-util, .hd-toc, .filter-bar, .depth-bar, .hd-code-copy, .hd-player button, .hd-player input { display: none !important; }
+  body:has(> .hd-toc[data-layout="side"]) main { margin-left: 0 !important; max-width: 100% !important; }
+  main { max-width: 100%; padding: 0; gap: var(--s-4); }
+  .frame { background: #ffffff; overflow: visible; padding: var(--s-3); }
+  .hd-svg { min-width: 0 !important; }
+  .card, .recipe, .hd-callout, .hd-code, .kpi, .case, figure, tr { break-inside: avoid; }
+  h1, h2, h3, .sec-head { break-after: avoid; }
+  .has-margin { padding-right: 0; }
+  .has-margin .hd-sidenote {
+    float: none;
+    width: auto;
+    margin: var(--s-2) 0;
+    padding: var(--s-2) var(--s-3);
+    background: #f7f7f5;
+    border-left: 2px solid var(--border-bright);
+  }
+  .hd-steps [data-s]:not(.on) { opacity: 1 !important; }
+  [data-depth="eli5"], [data-depth="deep"] { display: block !important; }
+  details > :not(summary) { display: block !important; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: .75em; color: var(--text-dim); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="hd-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>
+    <linearGradient id="hd-node" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--node-top)"/><stop offset="1" style="stop-color:var(--surface)"/></linearGradient>
+    <pattern id="hd-w-on" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" rx="1.5" style="fill:var(--accent)"/></pattern>
+    <pattern id="hd-w-off" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1.5" y="1.5" width="7" height="7" rx="1.5" style="fill:none;stroke:var(--text-dim)"/></pattern>
+  </defs>
+</svg>
+
+  <nav class="hd-toc" data-layout="side" aria-label="Table of contents"><div><a href="#sec-overview">Overview</a><a href="#sec-setup">Setup</a><a href="#sec-ui">Live UI</a><a href="#sec-coding">Coding Workflow</a><a href="#sec-lazy">Token Economy</a><a href="#sec-subagents">Delegation</a><a href="#sec-skills">Skills</a><a href="#sec-maintenance">Maintenance</a></div><span class="pos"></span></nav>
+  <main>
+    <header class="doc-head">
+      <p class="eyebrow">Pi Harness · Cross-Platform Setup &amp; Feature Walkthrough</p>
+      <h1>Agent Kit — Complete User Guide</h1>
+      <p class="lead">Everything Agent Kit installs for Pi across macOS, Linux/WSL, and Windows—from one-command setup and live quota telemetry to lazy LSP/OpenUI/subagent activation, custom skills, and Herdr orchestration.</p>
+      <p class="meta"><span>Pi 1.10+ · 10 Pinned Plugins · 16 Extensions · 16 Skills · 3 Custom Agents · Offline &amp; Print-Ready</span></p>
+      <p class="tldr"><strong>Summary:</strong> Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, lazy-loaded LSP/web/OpenUI/subagent tools, 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.</p>
+    </header>
+    <section id="sec-overview">
+      <div class="sec-head"><p class="hd-label caps">01 · Overview</p><h2>Architecture &amp; Installed Footprint</h2></div>
+<p>Agent Kit packages a reproducible, cross-platform Pi configuration into one repository. Running the installer syncs extensions, themes, skills, subagents, language-server configs, and Herdr templates into standard user directories while tracking ownership so later updates only touch kit-managed files.</p>
+<div class="kpis">
+<div class="kpi"><span class="hd-label">Pinned npm Plugins</span><span class="val">10<span class="unit">in kit.json</span></span></div>
+<div class="kpi"><span class="hd-label">Local Extensions</span><span class="val">16<span class="unit">~/.pi/agent</span></span></div>
+<div class="kpi"><span class="hd-label">Shared Skills</span><span class="val">16<span class="unit">4 auto · 12 manual</span></span></div>
+<div class="kpi"><span class="hd-label">Custom Subagents</span><span class="val">3<span class="unit">+ 3 Herdr templates</span></span></div>
+</div>
+<p>As shown in <a href="#fig-arch">Fig. 1</a>, <code>setup.sh</code> (macOS, Linux, WSL) and <code>setup.ps1</code> (native Windows PowerShell) bootstrap Node.js and Pi when needed, then delegate syncing to <code>kit.mjs</code>. Every overwritten or removed file is backed up before replacement, and ownership is recorded in <code>~/.agent-kit-state.json</code>.</p>
+<figure id="fig-arch">
+<div class="frame"><svg class="hd-svg hd-flow" style="--hd-max:865px;--hd-min:645px" viewBox="0 0 752 462" role="img" aria-label="Agent Kit installation architecture from setup scripts through kit.mjs into user directories"><path class="hd-e" d="M192 221C244 221 244 221 296 221"/><path class="hd-e" d="M456 221C508 221 508 65 560 65"/><path class="hd-e" d="M456 221C508 221 508 169 560 169"/><path class="hd-e" d="M456 221C508 221 508 273 560 273"/><path class="hd-e is-dashed" d="M456 221C508 221 508 377 560 377"/><g class="hd-n" transform="translate(32 188)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">setup.sh / setup.ps1</text><text class="sub" x="80" y="45">Bootstrap Node &amp; Pi</text></g><g class="hd-n is-hot" transform="translate(296 188)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">kit.mjs</text><text class="sub" x="80" y="45">Sync, verify &amp; backup</text></g><g class="hd-n is-store" transform="translate(560 32)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">~/.pi/agent/</text><text class="sub" x="80" y="50">Extensions, themes, configs</text></g><g class="hd-n is-store" transform="translate(560 136)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">~/.agents/skills/</text><text class="sub" x="80" y="50">16 shared skills</text></g><g class="hd-n is-store" transform="translate(560 240)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">~/.config/herdr*</text><text class="sub" x="80" y="50">Herdr TUI &amp; Core templates</text></g><g class="hd-n is-key" transform="translate(560 344)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">~/.agent-kit-state.json</text><text class="sub" x="80" y="45">Ownership &amp; ~/.agent-kit-backups/</text></g><text class="hd-el" x="244" y="209">Run install</text><text class="hd-el" x="508" y="131">Sync Pi runtime</text><text class="hd-el" x="508" y="183">Sync 16 skills</text><text class="hd-el" x="508" y="235">Sync TUI &amp; templates</text><text class="hd-el" x="508" y="287">Track &amp; backup</text></svg></div>
+<figcaption><span class="fig-n">Fig. 1</span>One entry point (kit.mjs) syncs Pi assets, shared skills, Herdr configs, and ownership backups cleanly into your home directory.</figcaption>
+</figure>
+<p><a href="#fig-footprint">Fig. 2</a> breaks down the full installed footprint by component category so new users can see what lives in the kit at a glance.</p>
+<figure id="fig-footprint">
+<svg class="hd-bars" style="max-width:21.32rem" viewBox="0 0 326 192" role="img" aria-label="Installed component counts across Agent Kit"><text y="12">Local Extensions</text><rect class="hot" x="174" y="5" width="70" height="14" rx="2"/><text x="252" y="12">16  items</text><text y="40">Bundled Skills</text><rect class="hot" x="174" y="33" width="70" height="14" rx="2"/><text x="252" y="40">16  items</text><text y="68">Pinned npm Plugins</text><rect x="174" y="61" width="43.75" height="14" rx="2"/><text x="225.75" y="68">10  items</text><text y="96">Managed LSP Servers</text><rect x="174" y="89" width="17.5" height="14" rx="2"/><text x="199.5" y="96">4  items</text><text y="124">Custom Subagents</text><rect x="174" y="117" width="13.13" height="14" rx="2"/><text x="195.13" y="124">3  items</text><text y="152">Herdr Core Templates</text><rect x="174" y="145" width="13.13" height="14" rx="2"/><text x="195.13" y="152">3  items</text><text y="180">Themes</text><rect x="174" y="173" width="4.38" height="14" rx="2"/><text x="186.38" y="180">1  items</text></svg>
+<figcaption><span class="fig-n">Fig. 2</span>Local extensions and bundled skills make up the largest share of Agent Kit, paired with 10 pinned npm plugins.</figcaption>
+</figure>
+    </section>
+    <section id="sec-setup">
+      <div class="sec-head"><p class="hd-label caps">02 · Setup</p><h2>Installation &amp; First-Run Walkthrough</h2></div>
+<p>On a fresh machine, installation requires only Git. If <code>npm</code> is missing, the setup script auto-bootstraps Node.js LTS via SHA-256 verified <code>nvm</code> (macOS/Linux/WSL) or NVM for Windows, installs or updates Pi via <code>pi update --self</code>, syncs all kit assets, and runs <code>kit.mjs doctor</code> at the end. Pass <code>--no-doctor</code> (or <code>-NoDoctor</code> on PowerShell) to skip the final check.</p>
+<ol class="steps">
+  <li><div><p><strong>Clone and run the installer.</strong> Choose the command matching your platform.</p>
+<ul>
+  <li><p><strong>macOS / Linux / WSL:</strong></p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">bash</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="bash">git clone https://github.com/jaden0747/agent-kit.git &quot;$HOME/agent-kit&quot; &amp;&amp; &quot;$HOME/agent-kit/setup.sh&quot;</code></pre></figure></li>
+  <li><p><strong>Native Windows PowerShell:</strong></p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">powershell</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="powershell">git clone https://github.com/jaden0747/agent-kit.git &quot;$HOME/agent-kit&quot;
+&amp; &quot;$HOME/agent-kit/setup.ps1&quot;</code></pre></figure></li>
+</ul></div></li>
+  <li><div><strong>Sign in and choose a model.</strong> Launch <code>pi</code>, run <code>/login</code> for your provider, then run <code>/model</code> if you want to switch models. Default settings applied from <code>kit.json</code> configure <code>theme: vscode-dark-modern</code>, <code>tuiMode: fullscreen</code>, <code>quietStartup: true</code>, <code>compaction.enabled: true</code>, <code>hideThinkingBlock: true</code>, and <code>showHardwareCursor: true</code>.</div></li>
+  <li><div><p><strong>Verify environment health.</strong> Run the built-in diagnostics anytime to confirm Node, npm, Git, Pi, terminal capabilities, settings, extension/theme/agent files, pinned plugin versions, and <code>pi auth check --no-refresh</code> (without leaking secrets). Use <code>--keys</code> to confirm Enter key reception within 15 seconds.</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">bash</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="bash">node &quot;$HOME/agent-kit/kit.mjs&quot; doctor
+node &quot;$HOME/agent-kit/kit.mjs&quot; doctor --keys</code></pre></figure></div></li>
+</ol>
+<aside class="hd-callout" data-kind="pitfall"><div class="hd-callout-head"><span class="chip risk">Pitfall</span><span class="hd-callout-title">Close Pi Before Installing &amp; Windows Login Fallback</span></div>
+<p>Close any running Pi session before running <code>setup.sh</code> or <code>setup.ps1</code> so settings and extensions update cleanly. On native Windows, if <kbd>Enter</kbd> does not submit before login, exit and run <code>pi.cmd auth login openai-codex</code> followed by <code>pi.cmd</code>. To isolate terminal input issues, test a clean launch with <code>pi.cmd --offline --no-extensions --no-session</code> (add <code>--tui-mode regular</code> if needed).</p>
+</aside>
+    </section>
+    <section id="sec-ui">
+      <div class="sec-head"><p class="hd-label caps">03 · Live UI</p><h2>Statusline, Quotas &amp; Session Dashboard</h2></div>
+<p>Agent Kit pairs <code>vscode-dark-modern</code> with two UI extensions—<code>vscode-powerline.ts</code> and <code>ui-polish.ts</code>—to turn the Pi TUI into a live telemetry surface without cluttering prompts or leaking secrets.</p>
+<div class="bento dense">
+<article class="card">
+<h3>Prompt Glow &amp; Live Tool Border</h3>
+<p><code>vscode-powerline.ts</code> and <code>ui-polish.ts</code> animate the prompt border glow and display concise live tool activity directly on the editor border (<code>Reading settings.json...</code>, <code>Editing app.ts...</code>, and parallel tool counts). Raw shell commands and secrets are never echoed into the border. Tune refresh rate with <code>/glow-fps low</code> (12.5 FPS) or <code>/glow-fps high</code> (20 FPS default), or preview the animation with <code>/glow-demo</code>.</p>
+</article>
+<article class="card">
+<h3>Two-Row Powerline Footer &amp; Quotas</h3>
+<p>Row 2 displays remaining allowance bars (<code>Left 5h ▰▰▰▰▱ 82%  7d ▰▰▰▱▱ 61%</code>, or <code>30d</code> credit count on GitHub Copilot) across four providers: Anthropic (HTTP headers, zero extra requests), OpenAI Codex (headers + <code>codex.rate_limits</code> + <code>/backend-api/wham/usage</code>), GitHub Copilot (<code>30d</code>), and Antigravity (<code>5h</code>/<code>7d</code> per model group). Bars warn at 25% and 10%; reset countdown <code>↻</code> appears at ≤20%. Snapshots cache in <code>~/.pi/agent/powerline-quota-cache.json</code> (30m expiry) with background refresh (45s Codex/Copilot, 65s Antigravity). Toggle via <code>/toggle-quota [on|off]</code>, persisted in <code>~/.pi/agent/powerline-quota.json</code>.</p>
+</article>
+<article class="card">
+<h3>Compaction &amp; Cachepoint Status</h3>
+<p>The footer compress icon reports Cachepoint status in real time. For non-Cachepoint providers such as GitHub Copilot, the TUI schedules a 5-minute idle fallback compaction and skips compaction when token count is ≤20,000 (<code>keepRecentTokens</code>). Toggle this behavior anytime with <code>/auto-compact [on|off]</code>.</p>
+</article>
+<article class="card">
+<h3>Session Dashboard (<code>/dashboard</code>)</h3>
+<p>Available even before login, <code>/dashboard</code> surfaces first-token latency (<code>↯ 1.2s</code>), a turns-remaining forecast (<code>~18 turns</code> before Pi's context threshold, based on the median of recent increases), estimated cache savings (input vs cache read/write price), average speed, session totals across branches, and Git diff vs <code>HEAD</code>. Scroll with <kbd>↑</kbd>/<kbd>↓</kbd> or <kbd>PgUp</kbd>/<kbd>PgDn</kbd>; close with <kbd>Esc</kbd>, <kbd>Enter</kbd>, or <kbd>q</kbd>.</p>
+</article>
+</div>
+<h3>Optional Background Completion Alerts</h3>
+<p>Desktop notifications are off by default. Set <code>PI_KIT_NOTIFY_AFTER</code> (in seconds) when launching Pi to fire native OS alerts (<code>osascript</code> on macOS, <code>notify-send</code> on Linux, PowerShell toast on Windows/WSL) when a settled task finishes while your terminal is unfocused.</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">bash</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="bash"># macOS / Linux / WSL
+PI_KIT_NOTIFY_AFTER=60 pi
+
+# Windows PowerShell
+$env:PI_KIT_NOTIFY_AFTER = '60'; pi.cmd</code></pre><figcaption>Enable 60-second unfocused completion alerts.</figcaption></figure>
+<h3>UI &amp; Utility Slash Commands</h3>
+<div class="hd-table compact"><table><thead><tr><th>Command</th><th>Effect</th><th>Notes</th></tr></thead><tbody><tr><td><code>/dashboard</code></td><td>Opens live session telemetry, forecast, cache savings &amp; Git diff vs <code>HEAD</code></td><td>Works before login; <kbd>Esc</kbd>/<kbd>Enter</kbd>/<kbd>q</kbd> closes</td></tr><tr><td>`/toggle-quota [on\</td><td>off]`</td><td>Shows or hides Row 2 quota bars</td><td>Persists in <code>~/.pi/agent/powerline-quota.json</code></td></tr><tr><td>`/auto-compact [on\</td><td>off]`</td><td>Toggles idle fallback compaction for non-Cachepoint providers</td><td>5-minute idle timer; skips ≤20,000 <code>keepRecentTokens</code></td></tr><tr><td>`/glow-fps low\</td><td>high`</td><td>Switches prompt border glow between 12.5 FPS and 20 FPS</td><td><code>high</code> (20 FPS) is the default</td></tr><tr><td><code>/glow-demo</code></td><td>Previews the animated prompt border glow</td><td>Visual test command</td></tr><tr><td><code>/thinkbox</code></td><td>Toggles live thinking box or inspects full trace</td><td>Pairs with <code>/taskbox</code> on wide terminals</td></tr><tr><td>`/taskbox [on\</td><td>off]`</td><td>Persistent task panel showing open <code>kit_tasks</code> steps</td><td>Displays beside Thinkbox at ≥80 cols</td></tr><tr><td><code>/zen</code></td><td>Switches to compact Zen layout</td><td>Reduces chrome while reading or writing</td></tr><tr><td><code>/header</code></td><td>Displays or customizes the framed TUI header</td><td>Part of <code>ui-polish.ts</code></td></tr><tr><td><code>/bloat</code></td><td>Lists active context items sorted largest-first</td><td>Quick check for prompt weight</td></tr><tr><td><code>/pstash</code></td><td>Browse, save, edit, or insert frequently used prompts</td><td>Reusable prompt library</td></tr><tr><td><code>/fix-tmux-color</code></td><td>Enables 24-bit truecolor + DEC 2026 sync in <code>~/.tmux.conf</code></td><td>Recommended for WSL and tmux users</td></tr></tbody></table></div>
+    </section>
+    <section id="sec-coding">
+      <div class="sec-head"><p class="hd-label caps">04 · Coding Workflow</p><h2>LSP, Navigation, Memory &amp; Checklists</h2></div>
+<p>Agent Kit combines semantic language servers (<code>pi-lsp-adapter@0.2.1</code>) with lightweight workflow rails in <code>workflow.ts</code> and modal prompt editing via <code>pi-vimify@0.10.0</code>.</p>
+<h3>Managed Language Servers (<code>pi-lsp-adapter@0.2.1</code>)</h3>
+<p>Online installs and updates auto-provision four language servers under <code>~/.pi/agent/lsp/</code>. Run <code>node kit.mjs install --no-pi-update</code> to install missing servers without updating Pi, or inspect status inside Pi with <code>/lsp</code>. All servers provide 1-based on-demand diagnostics, hover, definitions, references, and paginated document/workspace symbols (<code>lsp_more</code>).</p>
+<div class="hd-table compact"><table><thead><tr><th>Language</th><th>Server</th><th>Manual Install Command</th><th>Notes</th></tr></thead><tbody><tr><td>Python</td><td>Pyright</td><td><code>/lsp install pyright</code></td><td>Managed under <code>~/.pi/agent/lsp/</code></td></tr><tr><td>C / C++</td><td><code>clangd</code></td><td><code>/lsp install clangd</code></td><td>Uses <code>PATH</code> or managed release; generate <code>compile_commands.json</code></td></tr><tr><td>TypeScript / JavaScript</td><td>VTSLS + TypeScript</td><td><code>/lsp install vtsls</code></td><td>Semantic navigation and diagnostics</td></tr><tr><td>Bash &amp; <code>.sh</code></td><td>Bash Language Server</td><td><code>/lsp install bashls</code></td><td>Excludes PowerShell scripts</td></tr></tbody></table></div>
+<h3>Navigation Modes, Project Memory &amp; Branch Checklists</h3>
+<div class="split">
+<article class="card">
+<h3>Advisory Navigation Modes (<code>workflow.ts</code>)</h3>
+<ul>
+  <li><code>/navigation [auto|text|semantic|off]</code> — Session-local advisory mode. Flags repeated lookups, large reads (&gt;8,000 chars), and LSP failures without blocking calls.</li>
+  <li><code>/navigation stats</code> — Reports <code>grep</code>/<code>find</code>/<code>ls</code> counts, bounded vs unbounded reads, LSP calls, and estimated result tokens.</li>
+  <li><code>/navigation reset</code> — Clears counters for the current session.</li>
+  <li>Benchmark workers can pin a mode by placing <code>[kit-navigation:auto|text|semantic|off]</code> on its own line and inspect active status via <code>kit_worker_status</code>.</li>
+</ul>
+</article>
+<article class="card">
+<h3>Project Memory &amp; Checklists (<code>workflow.ts</code>)</h3>
+<ul>
+  <li><strong>Project Memory:</strong> <code>/project-memory add &lt;note&gt;</code> or <code>remember: &lt;note&gt;</code> stores durable per-directory notes in <code>~/.pi/agent/memory</code> (max 30 notes per directory; up to 1,200 chars ranked by word overlap are injected into prompts). Inspect with <code>/project-memory</code> or wipe with <code>/project-memory clear</code>. Never store secrets.</li>
+  <li><strong>Branch Checklists:</strong> <code>/checklist</code> views and <code>/checklist clear</code> resets the active checklist. Agents maintain up to 10 steps via <code>kit_tasks</code>; open steps survive compaction and appear in <code>/taskbox</code>.</li>
+  <li><strong>Vim Editing:</strong> <code>pi-vimify@0.10.0</code> provides Vim modal editing inside the Pi input prompt.</li>
+</ul>
+</article>
+</div>
+    </section>
+    <section id="sec-lazy">
+      <div class="sec-head"><p class="hd-label caps">05 · Token Economy</p><h2>Lazy Tool Activation &amp; Caching</h2></div>
+<p>Heavy tool suites bloat every prompt if loaded eagerly. Agent Kit keeps five major capabilities dormant behind tiny single-tool stubs until a task actually needs them, as illustrated in <a href="#fig-lazy">Fig. 3</a>. Paired with <code>pi-cachepoint@0.1.1</code> and <code>pi-prefix-cache-compaction@0.6.1</code>, warm prompt prefixes stay intact across long coding sessions.</p>
+<figure id="fig-lazy">
+<div class="frame"><svg class="hd-svg hd-flow" style="--hd-max:865px;--hd-min:645px" viewBox="0 0 752 566" role="img" aria-label="Five lazy-activation stubs deferring heavy tool schemas until called"><path class="hd-e" d="M192 273C244 273 244 65 296 65"/><path class="hd-e" d="M192 273C244 273 244 169 296 169"/><path class="hd-e" d="M192 273C244 273 244 273 296 273"/><path class="hd-e" d="M192 273C244 273 244 377 296 377"/><path class="hd-e" d="M192 273C244 273 244 481 296 481"/><path class="hd-e is-dashed" d="M456 65C508 65 508 65 560 65"/><path class="hd-e is-dashed" d="M456 169C508 169 508 169 560 169"/><path class="hd-e is-dashed" d="M456 273C508 273 508 273 560 273"/><path class="hd-e is-dashed" d="M456 377C508 377 508 377 560 377"/><path class="hd-e is-dashed" d="M456 481C508 481 508 481 560 481"/><g class="hd-n" transform="translate(32 240)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">Every Turn</text><text class="sub" x="80" y="45">Minimal stub schemas</text></g><g class="hd-n is-key" transform="translate(296 32)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">lsp-lazy.ts</text><text class="sub" x="80" y="45">lsp_enable</text></g><g class="hd-n is-key" transform="translate(296 136)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">openui-lazy.ts</text><text class="sub" x="80" y="45">openui_enable</text></g><g class="hd-n is-key" transform="translate(296 240)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">subagents-lazy.ts</text><text class="sub" x="80" y="45">subagents_enable</text></g><g class="hd-n is-key" transform="translate(296 344)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">web-search.json</text><text class="sub" x="80" y="45">web_enable</text></g><g class="hd-n is-key" transform="translate(296 448)"><rect class="sh" width="160" height="66" rx="6"/><text x="80" y="24">manual-skills.ts</text><text class="sub" x="80" y="45">/skill:name only</text></g><g class="hd-n is-store" transform="translate(560 32)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">7 LSP tools</text><text class="sub" x="80" y="50">+ lsp_more</text></g><g class="hd-n is-store" transform="translate(560 136)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">render_widget</text><text class="sub" x="80" y="50">+ OpenUI Lang rules</text></g><g class="hd-n is-store" transform="translate(560 240)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">9 core tools</text><text class="sub" x="80" y="50">pi-subagents suite</text></g><g class="hd-n is-store" transform="translate(560 344)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">Web search &amp; fetch</text><text class="sub" x="80" y="50">pi-web-access</text></g><g class="hd-n is-store" transform="translate(560 448)"><path class="sh" d="M0 10V56A80 10 0 0 0 160 56V10"/><ellipse class="sh" cx="80" cy="10" rx="80" ry="10"/><text x="80" y="29">Full skill body</text><text class="sub" x="80" y="50">Loaded on invoke</text></g><text class="hd-el" x="508" y="53">On demand</text><text class="hd-el" x="508" y="157">On demand</text><text class="hd-el" x="508" y="261">On demand</text><text class="hd-el" x="508" y="365">On demand</text><text class="hd-el" x="508" y="469">On /skill:*</text></svg></div>
+<figcaption><span class="fig-n">Fig. 3</span>Tiny single-tool stubs keep startup prompts lean while letting Pi load LSP, OpenUI, subagent, web, and manual skill suites on demand.</figcaption>
+</figure>
+<ul>
+  <li><strong><code>lsp-lazy.ts</code> → <code>lsp_enable</code>:</strong> Loads the 7 LSP tools on demand only when semantic code navigation or diagnostics are needed.</li>
+  <li><strong><code>openui-lazy.ts</code> → <code>openui_enable</code>:</strong> Loads <code>render_widget</code> plus OpenUI Lang formatting rules on demand. Preview built-in widgets anytime at zero LLM cost with <code>/openui-gallery</code>.</li>
+  <li><strong><code>subagents-lazy.ts</code> → <code>subagents_enable</code>:</strong> Defers the 9 core <code>pi-subagents</code> tools until delegation is requested.</li>
+  <li><strong><code>web-search.json</code> (<code>toolActivation: &quot;dynamic&quot;</code>) → <code>web_enable</code>:</strong> Loads <code>pi-web-access</code> search and page-fetch tools only when web access is invoked.</li>
+  <li><strong><code>manual-skills.ts</code>:</strong> Keeps all 12 manual <code>/skill:name</code> commands callable without injecting their descriptions into every turn.</li>
+  <li><strong>Additional savings:</strong> <code>pi-cachepoint@0.1.1</code> manages prompt cachepoints, <code>pi-prefix-cache-compaction@0.6.1</code> keeps compaction prefix-cache friendly, and <code>~/.pi/agent/openai-codex-compat.json</code> defaults <code>imageGeneration: false</code>.</li>
+</ul>
+    </section>
+    <section id="sec-subagents">
+      <div class="sec-head"><p class="hd-label caps">06 · Delegation</p><h2>Subagents, Custom Agents &amp; Herdr</h2></div>
+<p>Agent Kit supports three complementary delegation layers: built-in <code>pi-subagents</code> roles with tuned tool permissions, three custom user-level agent definitions, and live multi-session orchestration via Herdr TUI or Herdr Core (<code>hc</code>).</p>
+<h3>Built-In Subagent Tool Permissions (<code>pi-subagents@0.91.0</code>)</h3>
+<p>When no custom override already exists, the installer seeds least-privilege tool sets for built-in roles while preserving your existing model and thinking selections.</p>
+<div class="hd-table compact"><table><thead><tr><th>Built-In Role</th><th>Tool Scope</th></tr></thead><tbody><tr><td><code>worker</code></td><td>Shell (bash / PowerShell), edit/write, LSP (<code>lsp_enable</code>), <code>kit_tasks</code>, Codex <code>apply_patch</code>, <code>kit_worker_status</code></td></tr><tr><td><code>scout</code></td><td>Read-only recon + shell + LSP</td></tr><tr><td><code>reviewer</code></td><td>Read-only + LSP (no shell, no edits)</td></tr><tr><td><code>researcher</code> &amp; <code>evidence-auditor</code></td><td>Explicitly load the web provider for foreground runs</td></tr></tbody></table></div>
+<h3>Custom Installed Agents (<code>resources/agents/</code> → <code>~/.pi/agent/agents/</code>)</h3>
+<div class="hd-table compact"><table><thead><tr><th>Agent</th><th>Mode &amp; Isolation</th><th>Purpose &amp; Requirements</th></tr></thead><tbody><tr><td><code>html-doc-writer</code></td><td><code>defaultContext: fresh</code>, <code>inheritSkills: false</code></td><td>Low-cost offline HTML doc writer/updater (<code>.doc.md</code>/<code>.src.html</code> → standalone <code>.html</code>)</td></tr><tr><td><code>antigravity-agent</code></td><td>Read-only via <code>external-cli</code></td><td>Runs <code>agy --mode plan --model gemini-4-neon-high</code>; requires authenticated local <code>agy</code> CLI</td></tr><tr><td><code>antigravity-agent-writer</code></td><td>Explicit edits via <code>external-cli</code></td><td>Runs <code>agy --mode accept-edits --model gemini-4-hydrogen-high</code>; requires authenticated local <code>agy</code> CLI</td></tr></tbody></table></div>
+<h3>Herdr TUI vs Herdr Core (<code>hc</code>)</h3>
+<div class="split">
+<article class="card">
+<h3>Herdr TUI (<code>herdr</code>)</h3>
+<p>Auto-installed when <code>herdr.tui: true</code> (skip with <code>--no-herdr</code>). Installs <code>~/.pi/agent/extensions/herdr-agent-state.ts</code> and syncs <code>~/.config/herdr/config.toml</code> only.</p>
+<p>On macOS, Linux, and WSL, run <code>AGENT_KIT_HERDR_TABS=1 ./setup.sh</code> (or run <code>node update.mjs</code> from inside <code>herdr</code>) to write <code>machine: &quot;local&quot;</code> overrides so subagents open in live Herdr tabs. Manage them with:</p>
+<ul>
+  <li><code>herdr tab list</code> — verify active tabs</li>
+  <li><code>subagent_steer</code> / <code>subagent_resume</code> — guide or resume a worker</li>
+  <li><code>herdr tab close &lt;tab_id&gt;</code> — close a finished tab</li>
+  <li><code>node ~/agent-kit/kit.mjs repair-herdr</code> — repair existing Herdr tab wiring</li>
+</ul>
+<p>Native Windows installs Herdr TUI + Pi state integration only (no <code>machine: local</code> tabs).</p>
+</article>
+<article class="card">
+<h3>Herdr Core (<code>hc</code>) &amp; <code>subagent-routing.ts</code></h3>
+<p>When running inside Herdr Desktop App (<code>HC_TERMINAL_ID</code> is set), <code>subagent-routing.ts</code> routes delegation through <code>hc</code> (<code>hc run --bg</code>, <code>hc templates</code>, <code>hc wait --children</code>) using the 3 templates installed from <code>resources/herdrTemplates/</code> (<code>worker.md</code>, <code>scout.md</code>, <code>reviewer.md</code>). Child sessions appear directly in the Herdr side panel. Outside Herdr Core, routing falls back automatically to <code>pi-subagents</code>.</p>
+</article>
+</div>
+<aside class="hd-callout" data-kind="note"><div class="hd-callout-head"><span class="chip neutral">Note</span><span class="hd-callout-title">Optional Orca &amp; Devmate Integrations</span></div>
+<p><code>orca-agent-status.ts</code> (<code>/orca-model</code>), <code>orca-prefill.ts</code>, and <code>orca-titlebar-spinner.ts</code> integrate with the separately installed Orca app. Agent Kit never overwrites or prunes <code>orca-*</code> or <code>orchestration</code> skills. <code>devmate-setup.ts</code> wires Devmate custom provider configs when used.</p>
+</aside>
+    </section>
+    <section id="sec-skills">
+      <div class="sec-head"><p class="hd-label caps">07 · Skills</p><h2>Bundled Skills Catalog (16 Skills)</h2></div>
+<p>All 16 skills are installed into <code>~/.agents/skills/</code>. Four core skills auto-invoke when relevant; the remaining 12 are manual (<code>manual-skills.ts</code>) so they consume zero per-turn prompt tokens until called with <code>/skill:&lt;name&gt;</code>.</p>
+<div class="hd-table compact"><table><thead><tr><th>Skill</th><th>Invocation</th><th>Group</th><th>When to Use</th></tr></thead><tbody><tr><td><code>clean-code</code></td><td><span class="chip ok">Auto</span></td><td>Core</td><td>SOLID, design patterns, module boundaries, refactoring, and compressing instruction files</td></tr><tr><td><code>html-doc</code></td><td><span class="chip ok">Auto</span></td><td>Core</td><td>100% offline single-file HTML docs across 6 archetypes (<code>lecture-notes</code>, <code>cheatsheet</code>, <code>definition</code>, <code>explanation</code>, <code>cookbook</code>, <code>feature-map</code>) via <code>.doc.md</code> + <code>render.mjs</code> or <code>html-doc-writer</code></td></tr><tr><td><code>gemini-delegate</code></td><td><span class="chip ok">Auto</span></td><td>Core</td><td>Delegate coding, review, or planning to Antigravity CLI (<code>agy</code>) with model/effort selection and quota checks</td></tr><tr><td><code>herdr-subagents</code></td><td><span class="chip ok">Auto</span></td><td>Core</td><td>Orchestrate live child Pi sessions inside Herdr Desktop App / Herdr Core (<code>hc</code>)</td></tr><tr><td><code>/skill:how</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Architecture, runtime flow, ownership, and layering walkthroughs</td></tr><tr><td><code>/skill:why</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Cited design rationale, tradeoffs, regressions, and postmortems</td></tr><tr><td><code>/skill:teach</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Runs <code>how</code> + <code>why</code> and weaves a plain-English mental model</td></tr><tr><td><code>/skill:call-graph</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Traces upstream callers &amp; downstream callees (LSP &gt; Graphify &gt; Search) into a deterministic Mermaid diagram (<code>tmp/callgraph/&lt;slug&gt;.md</code>)</td></tr><tr><td><code>/skill:blast-radius</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Finds what a change could break beyond the diff and proves safety by running real code</td></tr><tr><td><code>/skill:interrogate</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Multi-model adversarial review where only run-proven findings survive</td></tr><tr><td><code>/skill:tdd</code></td><td><span class="chip info">Manual</span></td><td>Explore &amp; Verify</td><td>Targeted red/green regression or failing-test workflow when requested</td></tr><tr><td><code>/skill:in-your-own-words</code></td><td><span class="chip info">Manual</span></td><td>Writing &amp; Meta</td><td>Restate user goals and problem framing to verify alignment</td></tr><tr><td><code>/skill:sharpen</code></td><td><span class="chip info">Manual</span></td><td>Writing &amp; Meta</td><td>Deepen a task without expanding scope, then rewrite the prompt</td></tr><tr><td><code>/skill:unslop</code></td><td><span class="chip info">Manual</span></td><td>Writing &amp; Meta</td><td>Strip AI writing tells from prose</td></tr><tr><td><code>/skill:reflect</code></td><td><span class="chip info">Manual</span></td><td>Writing &amp; Meta</td><td>Mine the active transcript for durable learnings and turn them into skill edits</td></tr><tr><td><code>/skill:ponytail</code></td><td><span class="chip info">Manual</span></td><td>Writing &amp; Meta</td><td>Standalone Ponytail workflow (<code>full</code> default, or `/skill:ponytail lite\</td><td>ultra`)</td></tr></tbody></table></div>
+    </section>
+    <section id="sec-maintenance">
+      <div class="sec-head"><p class="hd-label caps">08 · Maintenance</p><h2>Pinned Plugins, Updates &amp; Troubleshooting</h2></div>
+<p>Every npm plugin in <code>kit.json</code> is pinned to an exact version so machines stay consistent until you intentionally update the kit.</p>
+<div class="hd-table compact"><table><thead><tr><th class="num">#</th><th>Plugin</th><th>Pinned Version</th><th>Role</th></tr></thead><tbody><tr><td class="num">1</td><td><code>pi-context-usage</code></td><td><code>2.1.1</code></td><td>Context window usage tracking</td></tr><tr><td class="num">2</td><td><code>pi-subagents</code></td><td><code>0.91.0</code></td><td>Multi-agent orchestration &amp; tool search integration</td></tr><tr><td class="num">3</td><td><code>pi-cachepoint</code></td><td><code>0.1.1</code></td><td>Prompt cachepoint management</td></tr><tr><td class="num">4</td><td><code>pi-prefix-cache-compaction</code></td><td><code>0.6.1</code></td><td>Prefix-cache-friendly compaction</td></tr><tr><td class="num">5</td><td><code>pi-openai-codex-compat</code></td><td><code>0.0.44</code></td><td>OpenAI Codex compatibility &amp; <code>imageGeneration</code> toggle</td></tr><tr><td class="num">6</td><td><code>pi-antigravity-acp-provider</code></td><td><code>0.1.26</code></td><td>Antigravity ACP provider &amp; quota bus</td></tr><tr><td class="num">7</td><td><code>pi-web-access</code></td><td><code>0.48.0</code></td><td>Dynamic web search &amp; page fetching (<code>web_enable</code>)</td></tr><tr><td class="num">8</td><td><code>pi-lsp-adapter</code></td><td><code>0.2.1</code></td><td>Multi-language LSP bridge (<code>lsp_enable</code>, <code>lsp_more</code>)</td></tr><tr><td class="num">9</td><td><code>pi-vimify</code></td><td><code>0.10.0</code></td><td>Vim modal editing in the Pi TUI</td></tr><tr><td class="num">10</td><td><code>pi-openui</code></td><td><code>0.5.0</code></td><td>Interactive terminal widgets, charts, diagrams &amp; choices (<code>openui_enable</code>, <code>/openui-gallery</code>)</td></tr></tbody></table></div>
+<h3>Day-2 Update &amp; Capture Workflow</h3>
+<p>Updates only prune or retire items recorded in <code>~/.agent-kit-state.json</code>. Every overwritten or removed file is automatically copied to <code>~/.agent-kit-backups/&lt;timestamp&gt;/</code>. Capture is manual and skips hidden files, symlinks, <code>node_modules</code>, auth/session files, and Orca skills.</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">bash</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="bash"># Pull &amp; sync latest kit (available flags: --no-pull, --no-pi-update, --no-herdr, --offline)
+node ~/agent-kit/update.mjs
+
+# Save local changes back to the repository (review diff for secrets before committing)
+cd ~/agent-kit &amp;&amp; git pull --ff-only &amp;&amp; node update.mjs --capture &amp;&amp; git add -A kit.json resources &amp;&amp; git diff --cached</code></pre><figcaption>Pull updates or capture local edits back into agent-kit.</figcaption></figure>
+<h3>Troubleshooting FAQ</h3>
+<details class="fold"><summary>How do I undo an update or restore a customized file?</summary>
+<p>Copy the previous version back from <code>~/.agent-kit-backups/&lt;timestamp&gt;/</code> to its matching home-relative path. Note that npm package installs are not rolled back automatically—only synced files are restored from backups.</p>
+</details>
+<details class="fold"><summary>How do I fix missing or broken LSP servers?</summary>
+<p>Run <code>node kit.mjs install --no-pi-update</code> to install missing managed servers without updating Pi, or install one manually inside Pi with <code>/lsp install pyright</code>, <code>/lsp install clangd</code>, <code>/lsp install vtsls</code>, or <code>/lsp install bashls</code>. For C/C++ projects, generate <code>compile_commands.json</code> so <code>clangd</code> resolves project headers accurately.</p>
+</details>
+<details class="fold"><summary>How do I repair or revert Herdr TUI tab placement?</summary>
+<p>Run <code>node ~/agent-kit/kit.mjs repair-herdr</code> to repair existing Herdr tab wiring. To revert, restore your <code>subagents</code> configuration from <code>~/.agent-kit-backups/</code> or set each role's <code>machine</code> field to <code>false</code>, then restart Pi.</p>
+</details>
+<details class="fold"><summary>Why doesn't Enter submit on Windows, or why do I see "No model"?</summary>
+<p>Run <code>/login</code> and <code>/model</code> inside Pi, or authenticate directly with <code>pi.cmd auth login openai-codex</code>. Verify Enter key reception with <code>node kit.mjs doctor --keys</code>, and isolate terminal/extension issues with <code>pi.cmd --offline --no-extensions --no-session --tui-mode regular</code>.</p>
+</details>
+    </section>
+    <section class="sources" aria-label="Sources">
+      <p class="hd-label caps">Sources</p>
+<ul>
+  <li>Repository guide &amp; workflows: <code>README.md</code></li>
+  <li>Pinned plugin versions &amp; default Pi settings: <code>kit.json</code></li>
+  <li>Installer, sync, ownership tracking, backup &amp; Herdr repair logic: <code>kit.mjs</code>, <code>setup.sh</code>, <code>setup.ps1</code></li>
+  <li>Environment, plugin &amp; key-input diagnostics: <code>doctor.mjs</code></li>
+  <li>Update &amp; manual capture CLI: <code>update.mjs</code></li>
+  <li>Local Pi extensions (<code>vscode-powerline.ts</code>, <code>ui-polish.ts</code>, <code>workflow.ts</code>, <code>lsp-lazy.ts</code>, <code>openui-lazy.ts</code>, <code>subagents-lazy.ts</code>, <code>manual-skills.ts</code>, <code>subagent-routing.ts</code>, <code>context-bloat.ts</code>, <code>pstash.ts</code>, <code>tmux-truecolor.ts</code>, <code>orca-*.ts</code>, <code>devmate-setup.ts</code>): <code>resources/extensions/</code></li>
+  <li>Bundled shared skills (16 skills): <code>resources/skills/</code></li>
+  <li>Custom subagent definitions (<code>html-doc-writer</code>, <code>antigravity-agent</code>, <code>antigravity-agent-writer</code>): <code>resources/agents/</code></li>
+  <li>Herdr Core templates (<code>worker.md</code>, <code>scout.md</code>, <code>reviewer.md</code>): <code>resources/herdrTemplates/</code></li>
+</ul>
+    </section>
+  </main>
+
+<script data-hd-kit>
+(() => {
+  "use strict";
+  const docEl = document.documentElement;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // 1. Utility bar (theme toggle + print) — auto-mounted if not already in DOM
+  function initUtilBar() {
+    if ($(".hd-util")) return;
+    const arch = docEl.dataset.archetype || "document";
+    const title = ($("h1")?.textContent || document.title || arch).trim();
+    const bar = document.createElement("div");
+    bar.className = "hd-util";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", "Document tools");
+
+    const brand = document.createElement("span");
+    brand.className = "hd-util-brand";
+    brand.textContent = `${arch} · ${title}`;
+
+    const spacer = document.createElement("span");
+    spacer.className = "hd-util-spacer";
+
+    const themeBtn = document.createElement("button");
+    themeBtn.type = "button";
+    const storageKey = "hd-theme";
+    const preferredDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    const currentTheme = () => docEl.dataset.theme || (preferredDark() ? "dark" : "light");
+    const syncThemeBtn = () => {
+      const dark = currentTheme() === "dark";
+      themeBtn.textContent = dark ? "Light" : "Dark";
+      themeBtn.setAttribute("aria-pressed", String(dark));
+      themeBtn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    };
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === "light" || saved === "dark") docEl.dataset.theme = saved;
+    } catch {}
+    syncThemeBtn();
+    themeBtn.addEventListener("click", () => {
+      const next = currentTheme() === "dark" ? "light" : "dark";
+      docEl.dataset.theme = next;
+      try { localStorage.setItem(storageKey, next); } catch {}
+      syncThemeBtn();
+    });
+
+    const printBtn = document.createElement("button");
+    printBtn.type = "button";
+    printBtn.textContent = "Print";
+    printBtn.addEventListener("click", () => {
+      const closed = $$("details:not([open])");
+      closed.forEach((d) => { d.open = true; });
+      window.print();
+      closed.forEach((d) => { d.open = false; });
+    });
+
+    bar.append(brand, spacer);
+    if ($$("details").length >= 2) {
+      const foldBtn = document.createElement("button");
+      foldBtn.type = "button";
+      foldBtn.textContent = "Expand all";
+      foldBtn.addEventListener("click", () => {
+        const list = $$("details");
+        const openAll = list.some((d) => !d.open);
+        list.forEach((d) => { d.open = openAll; });
+        foldBtn.textContent = openAll ? "Collapse all" : "Expand all";
+      });
+      bar.append(foldBtn);
+    }
+    bar.append(themeBtn, printBtn);
+    document.body.prepend(bar);
+  }
+
+  // 2. Copy code buttons
+  function initCodeCopy() {
+    for (const btn of $$(".hd-code-copy")) {
+      btn.addEventListener("click", async () => {
+        const code = btn.closest(".hd-code")?.querySelector("pre code")?.textContent ?? "";
+        let ok = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(code);
+            ok = true;
+          }
+        } catch {}
+        if (!ok) {
+          const ta = document.createElement("textarea");
+          ta.value = code;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.append(ta);
+          ta.select();
+          try { ok = document.execCommand("copy"); } catch {}
+          ta.remove();
+        }
+        const prev = btn.textContent;
+        btn.textContent = ok ? "Copied" : "Copy failed";
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    }
+  }
+
+  // 3. TOC scrollspy
+  function initToc() {
+    const toc = $(".hd-toc");
+    if (!toc) return;
+    const links = $$("a[href^='#']", toc);
+    const targets = links.map((a) => [a, document.getElementById(a.getAttribute("href").slice(1))]).filter(([, el]) => el);
+    const pos = $(".pos", toc);
+    const topLinks = targets.filter(([a]) => !a.classList.contains("sub"));
+    const update = () => {
+      const y = window.scrollY + 120;
+      let active = targets[0];
+      for (const pair of targets) if (pair[1].offsetTop <= y) active = pair;
+      links.forEach((a) => a.removeAttribute("aria-current"));
+      if (active) active[0].setAttribute("aria-current", "location");
+      if (pos && topLinks.length) {
+        let idx = 1;
+        topLinks.forEach(([, el], i) => { if (el.offsetTop <= y) idx = i + 1; });
+        pos.textContent = `${idx} / ${topLinks.length}`;
+      }
+    };
+    window.addEventListener("scroll", update, { passive: true });
+    update();
+  }
+
+  // 4. Live search & tag filter groups
+  function initFilters() {
+    for (const bar of $$(".filter-bar[data-filter-group]")) {
+      const group = bar.dataset.filterGroup;
+      const items = $$(`[data-filter-item="${group}"]`);
+      const input = $("input[type='search']", bar);
+      const tagBtns = $$("[data-filter-tag]", bar);
+      const countEl = $(".filter-count", bar);
+      let activeTag = "all";
+
+      const apply = () => {
+        const q = (input?.value || "").trim().toLowerCase();
+        let shown = 0;
+        for (const item of items) {
+          const tags = (item.dataset.tags || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+          const tagOk = activeTag === "all" || tags.includes(activeTag);
+          const textOk = !q || item.textContent.toLowerCase().includes(q) || tags.some((t) => t.includes(q));
+          const visible = tagOk && textOk;
+          item.classList.toggle("is-hidden", !visible);
+          if (visible) shown++;
+        }
+        if (countEl) countEl.textContent = `${shown} / ${items.length}`;
+      };
+
+      input?.addEventListener("input", apply);
+      for (const btn of tagBtns) {
+        btn.addEventListener("click", () => {
+          activeTag = (btn.dataset.filterTag || "all").toLowerCase();
+          tagBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          apply();
+        });
+      }
+      apply();
+    }
+  }
+
+  // 5. Depth toggle (ELI5 / Deep Dive)
+  function initDepth() {
+    for (const bar of $$(".depth-bar")) {
+      const scope = bar.closest("section") || $("main") || document.body;
+      const btns = $$("[data-set-depth]", bar);
+      const set = (mode) => {
+        scope.dataset.depthMode = mode;
+        btns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.setDepth === mode)));
+      };
+      btns.forEach((b) => b.addEventListener("click", () => set(b.dataset.setDepth)));
+      const initial = btns.find((b) => b.getAttribute("aria-pressed") === "true")?.dataset.setDepth || btns[0]?.dataset.setDepth;
+      if (initial) set(initial);
+    }
+  }
+
+  // 6. Steppers (.hd-steps)
+  function initSteppers() {
+    for (const fig of $$(".hd-steps")) {
+      const caps = $$(".hd-cap li", fig);
+      if (!caps.length) continue;
+      const parts = $$("[data-s]", fig);
+      const range = $(".hd-player input[type='range']", fig);
+      const playBtn = $("[data-play]", fig);
+      const prevBtn = $("[data-go='-1']", fig);
+      const nextBtn = $("[data-go='1']", fig);
+      let idx = 0;
+      let timer = null;
+
+      if (range) {
+        range.min = "0";
+        range.max = String(caps.length - 1);
+      }
+
+      const show = (n) => {
+        idx = Math.max(0, Math.min(caps.length - 1, n));
+        const stepNum = idx + 1;
+        caps.forEach((li, i) => { li.hidden = i !== idx; });
+        for (const p of parts) {
+          const steps = (p.dataset.s || "").trim().split(/\s+/).map(Number);
+          const on = steps.includes(0) || steps.some((s) => s <= stepNum);
+          const now = steps.includes(stepNum);
+          p.classList.toggle("on", on);
+          p.classList.toggle("now", now);
+        }
+        if (range) range.value = String(idx);
+      };
+
+      const stop = () => {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (playBtn) playBtn.textContent = "Play";
+      };
+
+      prevBtn?.addEventListener("click", () => { stop(); show(idx - 1); });
+      nextBtn?.addEventListener("click", () => { stop(); show(idx + 1); });
+      range?.addEventListener("input", () => { stop(); show(Number(range.value)); });
+      playBtn?.addEventListener("click", () => {
+        if (timer) { stop(); return; }
+        if (idx >= caps.length - 1) show(0);
+        playBtn.textContent = "Pause";
+        timer = setInterval(() => {
+          if (idx >= caps.length - 1) { stop(); return; }
+          show(idx + 1);
+        }, 1600);
+      });
+
+      fig.__hdGoStep = (k) => { stop(); show(k); };
+      show(0);
+    }
+  }
+
+  // 7. Linked highlighting (data-ref)
+  function initLinkedRefs() {
+    const refs = $$("[data-ref]");
+    if (!refs.length) return;
+    const clear = () => refs.forEach((el) => el.classList.remove("is-lit", "is-dimmed"));
+    const highlight = (tokens) => {
+      for (const el of refs) {
+        const own = (el.dataset.ref || "").split(/\s+/);
+        const match = tokens.some((t) => own.includes(t));
+        el.classList.toggle("is-lit", match);
+        el.classList.toggle("is-dimmed", !match);
+      }
+    };
+    for (const el of refs) {
+      const tokens = (el.dataset.ref || "").split(/\s+/).filter(Boolean);
+      el.addEventListener("mouseenter", () => highlight(tokens));
+      el.addEventListener("focus", () => highlight(tokens));
+      el.addEventListener("mouseleave", clear);
+      el.addEventListener("blur", clear);
+    }
+  }
+
+  initUtilBar();
+  initCodeCopy();
+  initToc();
+  initFilters();
+  initDepth();
+  initSteppers();
+  initLinkedRefs();
+  docEl.dataset.hdKit = "ready";
+})();
+
+</script>
+</body>
+</html>
