@@ -608,8 +608,11 @@ export function configureHerdrTabs(settings, platform = process.platform) {
   ]);
   const workflow = join(agent, 'extensions/workflow.ts');
   const lazy = join(agent, 'extensions/lsp-lazy.ts');
-  for (const role of ['delegate', 'worker', 'scout', 'reviewer', 'researcher', 'evidence-auditor']) {
-    if (existsSync(join(agent, 'agents', `${role}.md`))) continue;
+  const builtins = new Set(['delegate', 'worker', 'scout', 'reviewer', 'researcher', 'evidence-auditor']);
+  // Kit-managed native Pi agents under ~/.pi/agent/agents/ (exclude external-cli agents).
+  const bundled = ['html-doc-writer'];
+  for (const role of [...builtins, ...bundled]) {
+    if (builtins.has(role) && existsSync(join(agent, 'agents', `${role}.md`))) continue;
     const profile = roles[role] ??= {};
     if (profile.machine !== undefined && profile.machine !== 'local') continue;
     // A placed Pi resolves package sources itself and rejects local extension paths.

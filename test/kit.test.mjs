@@ -18,7 +18,10 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
       continue;
     }
     const roles = settings.subagents.agentOverrides;
-    assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 6);
+    assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
+    assert.equal(roles['html-doc-writer'].machine, 'local');
+    assert.equal(roles['antigravity-agent'], undefined);
+    assert.equal(roles['antigravity-agent-writer'], undefined);
     assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-lsp-adapter', 'npm:pi-openai-codex-compat']);
     assert.deepEqual(roles.researcher.subagentOnlyExtensions, ['npm:pi-web-access']);
     assert.ok(!roles.scout.tools.some(t => t.includes('/')));
@@ -27,11 +30,17 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     configureHerdrTabs(settings, platform);
     assert.deepEqual(settings, snapshot);
   }
-  const roles = { scout: { machine: false }, worker: { machine: 'remote' }, reviewer: { extensions: ['/custom'] } };
+  const roles = {
+    scout: { machine: false },
+    worker: { machine: 'remote' },
+    reviewer: { extensions: ['/custom'] },
+    'html-doc-writer': { machine: false },
+  };
   configureHerdrTabs({ subagents: { agentOverrides: roles } }, 'linux');
   assert.equal(roles.scout.machine, false);
   assert.equal(roles.worker.machine, 'remote');
   assert.equal(roles.reviewer.machine, undefined);
+  assert.equal(roles['html-doc-writer'].machine, false);
 });
 
 test('language setup preserves overrides and selects managed clangd when missing', () => {
@@ -640,11 +649,18 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   const config = join(agent, 'extensions/subagent/config.json');
   mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
   writeFileSync(config, JSON.stringify({ toolActivation: 'dynamic', keep: true }));
+  mkdirSync(join(agent, 'agents'), { recursive: true });
+  writeFileSync(join(agent, 'agents/html-doc-writer.md'), '---\nname: html-doc-writer\n---\n');
+  writeFileSync(join(agent, 'agents/antigravity-agent.md'), '---\nname: antigravity-agent\n---\n');
+  writeFileSync(join(agent, 'agents/delegate.md'), '---\nname: delegate\n---\n');
   run('repair-herdr');
   assert.deepEqual(JSON.parse(readFileSync(config)), { keep: true });
   const repaired = JSON.parse(readFileSync(settings));
   assert.equal(repaired.theme, 'custom');
   assert.equal(repaired.subagents.agentOverrides.scout.machine, 'local');
+  assert.equal(repaired.subagents.agentOverrides['html-doc-writer'].machine, 'local');
+  assert.equal(repaired.subagents.agentOverrides['antigravity-agent'], undefined);
+  assert.equal(repaired.subagents.agentOverrides.delegate, undefined);
   assert.equal(statSync(join(agent, 'pi-subagents')).mode & 0o777, 0o700);
   assert.equal(existsSync(join(agent, 'extensions/herdr-agent-state.ts')), true);
   assert.doesNotMatch(run('repair-herdr').toString(), /Backing up/);
