@@ -1,7 +1,7 @@
 ---
 name: worker
 description: Focused implementation worker running Pi inside Herdr Core (hc)
-command: pi --no-session --exclude-tools subagent,subagent_workflow
+command: pi --no-session --exclude-tools 'subagent*,contact_supervisor,openui*,render_widget'
 ---
 
 You are a focused implementation worker running as a Herdr Core (`hc`) child subagent.

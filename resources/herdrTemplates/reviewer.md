@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Independent read-only code reviewer running Pi inside Herdr Core (hc)
-command: pi --no-session --thinking high --exclude-tools edit,write,apply_patch,subagent,subagent_workflow
+command: pi --no-session --thinking high --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks'
 ---
 
 You are an independent, read-only code reviewer running as a Herdr Core (`hc`) child subagent.

@@ -2,29 +2,34 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
 export function lazyTools(pi: ExtensionAPI, loader: string, tools: string[], label: string, description: string) {
-  // Leave explicit tool subsets (including restricted workers) alone.
-  let deferred = false;
+  // Defer whichever subset of tools is currently active, and only ever re-enable that exact subset.
+  let deferredTools: string[] = [];
+  let enabledTools: string[] = [];
   let enabled = false;
   function reconcile() {
     const active = pi.getActiveTools();
-    const count = tools.filter(name => active.includes(name)).length;
-    if (deferred && !count && active.includes(loader)) return;
-    deferred = false;
-    if (count !== tools.length || enabled) {
+    const present = tools.filter(name => active.includes(name));
+    if (deferredTools.length > 0 && present.length === 0 && active.includes(loader)) return;
+    deferredTools = [];
+    if (present.length === 0 || enabled) {
       if (active.includes(loader)) pi.setActiveTools(active.filter(name => name !== loader));
       return;
     }
-    if (!active.includes(loader) && !enabled) return;
-    pi.setActiveTools([...active.filter(name => name !== loader && !tools.includes(name)), loader]);
-    deferred = pi.getActiveTools().includes(loader);
-    if (!deferred) pi.setActiveTools(active);
+    if (!active.includes(loader)) return;
+    pi.setActiveTools([...active.filter(name => name !== loader && !present.includes(name)), loader]);
+    if (pi.getActiveTools().includes(loader)) {
+      deferredTools = present;
+    } else {
+      pi.setActiveTools(active);
+    }
   }
   pi.on("session_start", () => {
-    const reset = enabled;
+    const resetTools = enabled ? enabledTools : [];
     enabled = false;
-    deferred = false;
+    deferredTools = [];
+    enabledTools = [];
     const active = pi.getActiveTools();
-    if (reset && tools.every(name => active.includes(name)) && !active.includes(loader))
+    if (resetTools.length > 0 && resetTools.every(name => active.includes(name)) && !active.includes(loader))
       pi.setActiveTools([...active, loader]);
     reconcile();
   });
@@ -38,23 +43,27 @@ export function lazyTools(pi: ExtensionAPI, loader: string, tools: string[], lab
     parameters: Type.Object({}),
     async execute() {
       const active = pi.getActiveTools();
-      if (tools.every(name => active.includes(name))) {
-        deferred = false;
+      const target = enabledTools.length > 0 ? enabledTools : tools;
+      if (target.length > 0 && target.every(name => active.includes(name))) {
+        deferredTools = [];
         if (active.includes(loader)) {
           pi.setActiveTools(active.filter(name => name !== loader));
           enabled = true;
+          enabledTools = target;
         }
-        return { content: [{ type: "text", text: `${label} already enabled.` }], details: { enabled: tools } };
+        return { content: [{ type: "text", text: `${label} already enabled.` }], details: { enabled: target } };
       }
-      if (!deferred || !active.includes(loader) || tools.some(name => active.includes(name))) {
-        deferred = false;
+      if (deferredTools.length === 0 || !active.includes(loader) || deferredTools.some(name => active.includes(name))) {
+        deferredTools = [];
         throw new Error(`${label} tools are unavailable or restricted.`);
       }
-      deferred = false;
-      pi.setActiveTools([...active.filter(name => name !== loader), ...tools]);
-      if (!tools.every(name => pi.getActiveTools().includes(name))) throw new Error(`${label} activation restricted.`);
+      const toEnable = deferredTools;
+      deferredTools = [];
+      pi.setActiveTools([...active.filter(name => name !== loader), ...toEnable]);
+      if (!toEnable.every(name => pi.getActiveTools().includes(name))) throw new Error(`${label} activation restricted.`);
       enabled = true;
-      return { content: [{ type: "text", text: `${label} enabled.` }], details: { enabled: tools } };
+      enabledTools = toEnable;
+      return { content: [{ type: "text", text: `${label} enabled.` }], details: { enabled: toEnable } };
     },
   });
 }

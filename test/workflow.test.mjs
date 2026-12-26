@@ -18,7 +18,7 @@ const { default: lazyOpenUI } = await import("../resources/extensions/openui-laz
 const { default: lazySubagents } = await import("../resources/extensions/subagents-lazy.ts");
 stub.deregister();
 
-test("pi-subagents defers only the complete parent tool set and preserves child restrictions", async () => {
+test("pi-subagents defers active tool subsets without escalating child restrictions", async () => {
   const core = ["subagent", "subagent_agents", "subagent_status", "subagent_steer",
     "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
   const keep = ["read", "contact_supervisor", "tool_search"];
@@ -39,10 +39,20 @@ test("pi-subagents defers only the complete parent tool set and preserves child 
   assert.deepEqual(active, [...keep, "subagent_schedule", ...core]);
   hooks.session_start();
   assert.deepEqual(active, [...keep, "subagent_schedule", "subagents_enable"]);
+  // Partial subset: defers only the present tool and never enables excluded tools.
   active = [...keep, "subagents_enable", "subagent_wait"];
   hooks.before_agent_start();
-  await assert.rejects(loader.execute(), /restricted/);
+  assert.deepEqual(active, [...keep, "subagents_enable"]);
+  const partialRes = await loader.execute();
+  assert.deepEqual(partialRes.details.enabled, ["subagent_wait"]);
   assert.deepEqual(active, [...keep, "subagent_wait"]);
+  // All tools excluded: drops the loader and rejects activation.
+  active = [...keep, "subagents_enable"];
+  hooks.session_start();
+  hooks.before_agent_start();
+  assert.deepEqual(active, keep);
+  await assert.rejects(loader.execute(), /restricted/);
+  assert.deepEqual(active, keep);
 });
 
 test("OpenUI defers widget prompts until enabled and respects tool restrictions", async () => {
@@ -68,7 +78,7 @@ test("OpenUI defers widget prompts until enabled and respects tool restrictions"
   assert.deepEqual(active, ["read"]);
 });
 
-test("LSP loader defers all seven tools, resets and respects restricted selections", async () => {
+test("LSP loader defers active tools, resets and respects restricted subsets", async () => {
   const names = ["lsp_diagnostics", "lsp_hover", "lsp_definition", "lsp_references",
     "lsp_document_symbols", "lsp_workspace_symbols", "lsp_more"];
   function init(selection) {
@@ -94,17 +104,31 @@ test("LSP loader defers all seven tools, resets and respects restricted selectio
   assert.deepEqual(session.active(), ["read", ...names]);
   session.start();
   assert.deepEqual(session.active(), ["read", "lsp_enable"]);
+  // Restricted subset: deferred behind loader, only re-enables that exact subset, resets cleanly.
   const restricted = init(["read", "lsp_enable", "lsp_hover"]);
+  assert.deepEqual(restricted.active(), ["read", "lsp_enable"]);
+  const restrictedRes = await restricted.loader.execute();
+  assert.deepEqual(restrictedRes.details.enabled, ["lsp_hover"]);
   assert.deepEqual(restricted.active(), ["read", "lsp_hover"]);
-  await assert.rejects(restricted.loader.execute(), /restricted/);
+  const restrictedRepeat = await restricted.loader.execute();
+  assert.equal(restrictedRepeat.content[0].text, "LSP already enabled.");
+  assert.deepEqual(restrictedRepeat.details.enabled, ["lsp_hover"]);
+  restricted.start();
+  assert.deepEqual(restricted.active(), ["read", "lsp_enable"]);
   for (const hook of ["before", "start"]) {
     const child = init(["read", "lsp_enable", ...names]);
     assert.deepEqual(child.active(), ["read", "lsp_enable"]);
     child.select(["read", "lsp_enable", "lsp_hover"]);
     child[hook]();
+    assert.deepEqual(child.active(), ["read", "lsp_enable"]);
+    const res = await child.loader.execute();
+    assert.deepEqual(res.details.enabled, ["lsp_hover"]);
     assert.deepEqual(child.active(), ["read", "lsp_hover"]);
-    await assert.rejects(child.loader.execute(), /restricted/);
   }
+  // Zero LSP tools available: loader is dropped and activation rejects.
+  const none = init(["read", "lsp_enable"]);
+  assert.deepEqual(none.active(), ["read"]);
+  await assert.rejects(none.loader.execute(), /restricted/);
   const alreadyActive = init(names);
   assert.deepEqual(alreadyActive.active(), names);
   const alreadyRes = await alreadyActive.loader.execute();

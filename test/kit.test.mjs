@@ -460,9 +460,12 @@ test('installs, captures, and prunes Herdr Core templates and bundles scout/revi
     const content = readFileSync(new URL(`../resources/herdrTemplates/${name}.md`, import.meta.url), 'utf8');
     assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
     assert.match(content, /^command: pi --no-session /m);
-    assert.match(content, /subagent,subagent_workflow/);
+    assert.match(content, /--exclude-tools '[^']*subagent\*,contact_supervisor,openui\*,render_widget[^']*'/);
     assert.doesNotMatch(content, /subagents_enable/);
-    if (name !== 'worker') assert.match(content, /edit,write,apply_patch/);
+    if (name !== 'worker') {
+      assert.match(content, /edit,write,apply_patch/);
+      assert.match(content, /web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks/);
+    }
   }
 
   const home = makeTempDir(t);
