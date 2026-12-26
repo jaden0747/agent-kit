@@ -562,7 +562,7 @@ function composeUsageStats(budget: number, state: State, painter: StatuslinePain
 
 function composeQuotaBar(budget: number, state: State, painter: StatuslinePainter): string {
   if (!state.quotas?.length || budget < 6) return "";
-  const { paint, space } = painter;
+  const { paint, space, accent } = painter;
   const now = Date.now();
   const windows = state.quotas
     .filter(
@@ -590,7 +590,7 @@ function composeQuotaBar(budget: number, state: State, painter: StatuslinePainte
         const showDetail = style === "bar-detail" || style === "detail";
         const showReset = style !== "compact";
         const label = `${duration} ${showBar ? bar + " " : ""}${value}${showDetail ? detail : ""}${showReset ? reset : ""}`;
-        return paint(label, item.left <= 10 ? coral : item.left <= 25 ? amber : mint);
+        return item.left <= 10 ? paint(label, coral) : item.left <= 25 ? paint(label, amber) : accent(label);
       });
       const text = paint(`${ICONS.quota} `, muted) + labels.join(space(2));
       if (visibleWidth(text) <= budget) return text;

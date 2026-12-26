@@ -257,6 +257,44 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   assert.equal(compactQuotaRow2.length, 66);
   assert.match(compactQuotaRow2, /\uf252 30d 15%(?!.*↻)/);
 
+  // Verify healthy usage quota windows sync with the active effort color while keeping the hourglass icon muted and amber/coral low-quota overrides.
+  const effortTagged = [];
+  const styledQuota = [];
+  const effortTheme = {
+    ...theme,
+    style: (text, opts) => {
+      styledQuota.push({ text, opts });
+      return text;
+    },
+    getThinkingBorderColor: (level) => (text) => {
+      effortTagged.push({ level, text });
+      return text;
+    },
+  };
+  for (const level of ["high", "low"]) {
+    effortTagged.length = 0;
+    styledQuota.length = 0;
+    renderStatusline(200, effortTheme, {
+      ...baseState,
+      thinking: level,
+      quotas: [
+        { minutes: 60, left: 8, reset: Date.now() + 3_600_000 },
+        { minutes: 300, left: 20, reset: Date.now() + 3_600_000 },
+        { minutes: 10080, left: 72, reset: Date.now() + 86_400_000 },
+      ],
+    });
+    const iconEntry = styledQuota.find((entry) => entry.text === "\uf252 ");
+    assert.deepEqual(iconEntry?.opts?.fg, { r: 163, g: 169, b: 181 }, `expected quota icon to stay muted for thinking=${level}`);
+    assert.ok(
+      effortTagged.some((entry) => entry.level === level && /7d .*72%/.test(entry.text)),
+      `expected healthy 7d quota label to use effort color for thinking=${level}`,
+    );
+    const amberEntry = styledQuota.find((entry) => /5h .*20%/.test(entry.text));
+    assert.deepEqual(amberEntry?.opts?.fg, { r: 255, g: 200, b: 117 }, `expected <=25% quota to stay amber for thinking=${level}`);
+    const coralEntry = styledQuota.find((entry) => /1h .*8%/.test(entry.text));
+    assert.deepEqual(coralEntry?.opts?.fg, { r: 255, g: 119, b: 106 }, `expected <=10% quota to stay coral for thinking=${level}`);
+  }
+
   const gptSolText = renderStatusline(120, theme, { ...baseState, model: "gpt-6.2-sol", provider: "devmate" })
     .map((l) => stripVTControlCharacters(l))
     .join("\n");
