@@ -4,6 +4,20 @@ import { registerHooks } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { configureAgents, configureHerdrTabs } from "../kit.mjs";
+import parentCompaction from "../resources/extensions/parent-compaction.ts";
+
+test("child sessions skip prefix compaction before importing the installed plugin", async t => {
+  const flags = ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"];
+  const original = process.env;
+  t.after(() => { process.env = original; });
+  for (const flag of flags) {
+    process.env = { ...original };
+    for (const key of flags) delete process.env[key];
+    process.env[flag] = "1";
+    await parentCompaction({});
+  }
+});
 
 const stub = registerHooks({
   resolve(name, ctx, next) {
@@ -14,9 +28,38 @@ const stub = registerHooks({
 });
 const { default: workflow } = await import("../resources/extensions/workflow.ts");
 const { default: lazyLsp } = await import("../resources/extensions/lsp-lazy.ts");
+const { default: lazyCrg } = await import("../resources/extensions/crg-lazy.ts");
 const { default: lazyOpenUI } = await import("../resources/extensions/openui-lazy.ts");
 const { default: lazySubagents } = await import("../resources/extensions/subagents-lazy.ts");
 stub.deregister();
+
+test("placed code agents can activate both navigation providers after Herdr reapplies tools", async () => {
+  const settings = {};
+  configureAgents(settings, new Set(["pi-subagents", "pi-lsp-adapter"]), "linux");
+  configureHerdrTabs(settings, "linux");
+  for (const role of ["scout", "reviewer", "worker", "delegate"]) {
+    const profile = settings.subagents.agentOverrides[role];
+    let active = [];
+    const hooks = {}, tools = {};
+    const pi = {
+      on(event, fn) { (hooks[event] ??= []).push(fn); },
+      registerTool(tool) { tools[tool.name] = tool; },
+      getActiveTools: () => active,
+      setActiveTools(next) { active = next; },
+    };
+    lazyLsp(pi);
+    lazyCrg(pi);
+    for (const hook of hooks.session_start) hook();
+    active = [...profile.tools];
+    for (const hook of hooks.before_agent_start) hook();
+    for (const loader of ["crg_enable", "lsp_enable"]) {
+      assert.ok(active.includes(loader));
+      await tools[loader].execute();
+    }
+    assert.ok(active.includes("crg_callers") && active.includes("lsp_references"));
+    assert.equal(active.includes("bash"), role !== "reviewer");
+  }
+});
 
 test("pi-subagents defers active tool subsets without escalating child restrictions", async () => {
   const core = ["subagent", "subagent_agents", "subagent_status", "subagent_steer",
@@ -216,7 +259,8 @@ test("navigation suggests only available graph routes for impact and dependency 
   pi.getActiveTools = () => ["read"];
   assert.doesNotMatch(start(), /crg/i);
   pi.getActiveTools = () => ["read", "crg_enable"];
-  assert.match(start(), /consider crg_enable.*source\/tests.*missing or stale/);
+  assert.match(start(), /Prefer crg_enable.*source\/tests.*missing or stale/);
+  assert.match(start("Trace callers of configureAgents"), /Prefer crg_enable/);
   assert.doesNotMatch(start(), /lsp/i);
   assert.doesNotMatch(start("Find a literal"), /crg/i);
   pi.getActiveTools = () => ["crg_callers", "crg_enable", "lsp_definition"];

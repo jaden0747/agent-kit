@@ -68,7 +68,7 @@ export default function workflow(pi: ExtensionAPI) {
     const route = graph
       ? `${graph}${precision} Verify against source/tests; fall back to search if missing or stale.`
       : !semantic && navigation !== "text" && tools.includes("lsp_enable")
-      ? "Call lsp_enable before semantic lookups or diagnostics."
+      ? "Call lsp_enable before semantic lookups or diagnostics. Prefer symbols and references over grep; search for literals, paths or missing context."
       : !semantic ? "Prefer text search for navigation."
       : navigation === "semantic" ? "Prefer available LSP navigation. Search only for missing context or on failure."
       : /\b(rename|usages?|references?|callers?|impact)\b/i.test(prompt) ? "Find references before inspecting affected callers."

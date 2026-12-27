@@ -26,6 +26,13 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     assert.deepEqual(roles.researcher.subagentOnlyExtensions, ['npm:pi-web-access']);
     assert.ok(!roles.scout.tools.some(t => t.includes('/')));
     const snapshot = structuredClone(settings);
+    for (const name of ['worker', 'scout', 'reviewer', 'delegate', 'oracle']) {
+      assert.ok(roles[name].tools.includes('crg_enable'));
+      assert.ok(roles[name].tools.includes('crg_callers'));
+      assert.ok(roles[name].tools.includes('lsp_enable'));
+    }
+    for (const name of ['worker', 'scout', 'reviewer'])
+      roles[name].tools = roles[name].tools.filter(tool => !tool.startsWith('crg_'));
     configureAgents(settings, managed, platform);
     configureHerdrTabs(settings, platform);
     assert.deepEqual(settings, snapshot);
@@ -99,6 +106,8 @@ test('restores missing Windows kit providers without modifying custom or restric
   custom.scout.excludeTools = ['lsp_hover'];
   custom.worker.tools.splice(0, 1);
   custom.reviewer.subagentOnlyExtensions = [];
+  custom.delegate.excludeTools = ['crg_enable'];
+  custom.oracle.extensions = [];
   const before = structuredClone(broken);
   configureAgents(broken, managed, 'win32');
   assert.deepEqual(broken, before);
@@ -130,7 +139,7 @@ test('lazy LSP follows custom profile capabilities without granting access', () 
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
-  const tools = roles.worker.tools.slice(0, -2);
+  const tools = roles.worker.tools.slice(0, -2).filter(name => !name.startsWith('crg_'));
   const adapter = roles.worker.subagentOnlyExtensions.find(path => path.includes('pi-lsp-adapter'));
   roles.architect = { tools: [...tools], extensions: [adapter], excludeTools: false };
   roles.mapper = { tools: [...tools], subagentOnlyExtensions: [adapter] };
@@ -479,7 +488,7 @@ test('installs, captures, and prunes Herdr Core templates and bundles scout/revi
   for (const name of ['scout', 'reviewer', 'worker']) {
     const content = readFileSync(new URL(`../resources/herdrTemplates/${name}.md`, import.meta.url), 'utf8');
     assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
-    assert.match(content, /^command: pi --no-session /m);
+    assert.match(content, /^command: env KIT_HC_CHILD=1 pi --no-session /m);
     assert.match(content, /--exclude-tools '[^']*subagent\*,contact_supervisor,openui\*,render_widget[^']*'/);
     assert.doesNotMatch(content, /subagents_enable/);
     if (name !== 'worker') {
