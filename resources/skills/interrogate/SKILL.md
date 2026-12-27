@@ -10,17 +10,21 @@ Adversaries try to break a change or a design. A finding survives only when a ru
 
 ## Frame
 
-The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree. State the intent with the *in-your-own-words* skill, from the user's message, the commits, and the PR description. Ask the user when the intent is unclear.
+The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree. Restate the intent in plain words (read `~/.agents/skills/in-your-own-words/SKILL.md` if needed) from the user's message, the commits, and the PR description. Ask the user when the intent is unclear.
 
 ## Fan out
 
-Run Phase A steps 3 and 4 and Phase B of the *arena* skill, with four changes. Read the interrogate reviewers line in place of arena runners . Copy the scope's uncommitted changes into each worktree. Spawn each adversary as generalPurpose . In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
-Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+Spawn 2+ independent adversarial reviewers in parallel following the session's delegation routing:
+- Inside Herdr Core (`HC_TERMINAL_ID` set): launch `hc run --bg` with the `reviewer` template (or direct `pi --no-session --thinking high` on Windows).
+- Otherwise: use `pi-subagents` (`subagents_enable` first if needed) with `reviewer`, and include `antigravity-agent` if the user asks for multi-model review.
+
+If adversaries need to run repro scripts without touching the main working tree, give each its own scratch worktree (with the scope's uncommitted changes copied in) or an isolated temp directory, and clean them up afterward. Give each adversary the scope, the intent, and this brief:
+
+> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own scratch worktree or temp directory — never modify the main working tree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
 
 ## Verify
 
-Verify each finding per arena Phase F by rerunning its command. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.
-Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.
+Independently rerun each reported finding's command against the real tree. Keep a finding only when the output reproduces the failure and the failure breaks the stated intent. Drop the rest (unreproducible, speculative, or outside the intent). Merge findings that share a root cause, keeping every verified finding across all adversaries.
 
 ## Output
 

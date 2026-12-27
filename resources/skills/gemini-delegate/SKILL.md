@@ -44,6 +44,8 @@ PROMPT
 )"
 ```
 
+On native Windows PowerShell, use a single-quoted here-string (`$prompt = @' ... '@`) and pass `--print $prompt` instead of a bash heredoc.
+
 Useful optional flags:
 - `--effort <none|low|medium|high|xhigh|max>` when overriding reasoning effort.
 - `--sandbox` to restrict terminal execution in `auto` mode.

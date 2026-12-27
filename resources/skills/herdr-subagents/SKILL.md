@@ -35,12 +35,12 @@ Check `first_message.sent` in JSON output. If `false`, inspect with `hc read <na
 **Windows (PowerShell) — read-only scout:**
 ```powershell
 hc run --bg --name scout-auth --cwd "$PWD" pi --no-session --thinking medium `
-  --exclude-tools edit,write,apply_patch,subagent,subagent_workflow `
+  --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks' `
   "Inspect src/auth/ for token refresh flow. Read-only; no nested subagents. Report findings with exact paths and line numbers using: hc send $env:HC_TERMINAL_ID '<summary>' when done or stuck."
 ```
 
 - **Reviewer:** change `--thinking medium` to `--thinking high`.
-- **Worker (edits allowed):** use `--exclude-tools subagent,subagent_workflow`.
+- **Worker (edits allowed):** use `--exclude-tools 'subagent*,contact_supervisor,openui*,render_widget'`.
 - On direct launches without a template, an immediate `hc wait` can return startup `idle` (`turn: 0`) before `pi` begins the turn; check `hc ls --table` or call `hc wait --children all` once more. If you instead start `pi` without a positional prompt and follow with `hc send`, retry `hc send` if `hc` reports `its output has not settled`.
 
 ## 3. Wait, inspect, and steer

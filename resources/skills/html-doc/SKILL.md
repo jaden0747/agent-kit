@@ -21,7 +21,7 @@ HTML typesetting is mechanical formatting. If the `html-doc-writer` subagent is 
 ## Direct Authoring Workflow (When Authoring Inline)
 
 1. **Choose the source format:**
-   - **Default (token-efficient): `<name>.doc.md`** — Markdown + fenced `hd-flow`/`hd-bars`/code + `:::callout`/`:::fold` blocks. Read `references/markdown.md` (55 lines) and, only if unsure of structure, the one matching file under `references/archetypes/`.
+   - **Default (token-efficient): `<name>.doc.md`** — Markdown + fenced `hd-flow`/`hd-bars`/code + `:::callout`/`:::fold` blocks. Read `references/markdown.md` (60 lines) and, only if unsure of structure, the one matching file under `references/archetypes/`.
    - **Advanced HTML: `<name>.src.html`** — Use when you need custom interactive `.hd-steps` animations, custom `.filter-bar` grids, or custom topic-motif `<style>`. Read `references/kit.md` (and `references/style-guide.md` only for custom CSS/SVG).
 2. **Never read `kit/kit.css`, `kit/kit.js`, or `kit/*.mjs`** to author a document.
 3. **Compile and validate:**

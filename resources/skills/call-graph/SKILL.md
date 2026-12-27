@@ -7,7 +7,7 @@ argument-hint: "<symbol | Class::method | file | module | overview> [--up N] [--
 
 # Call Graph
 
-Trace a function, method, class, file, script, module, or full codebase overview upstream & downstream and render a validated Mermaid Markdown report to `<repo>/tmp/callgraph/<slug>.md`. Resolve `<skill_dir>/scripts/...` from this skill's directory.
+Trace a function, method, class, file, script, module, or full codebase overview upstream & downstream and render a validated Mermaid Markdown report to `<repo>/tmp/callgraph/<slug>.md`. Resolve `<skill_dir>/scripts/...` from this skill's directory. (On Windows PowerShell, substitute `python` for `python3` if needed and `$env:TEMP\callgraph-work` for `/tmp/callgraph-work`.)
 
 ## Hard Contract (MUST follow even when the user asks to "explain" or "show diagrams")
 
@@ -36,7 +36,7 @@ Trace a function, method, class, file, script, module, or full codebase overview
 3. **Trace:**
    - **Graphify (Priority 2 — whenever `exists: true`, including revisions):**
      - Overviews: run `python3 <skill_dir>/scripts/query_graphify.py --graph <graph_path> --overview`, then query 1–3 core runtime anchors with `--target` (`file:Class::method`) → `/tmp/callgraph-work/<slug>-*.graphify.json`.
-     - Targeted: `python3 <skill_dir>/scripts/query_graphify.py --graph <graph_path> --target "<target>" --kind auto --up-depth N --down-depth N --out /tmp/callgraph-work/<slug>.graphify.json` (on exit `4`/ambiguity, run `--list-candidates` and retry with `file:symbol`).
+     - Targeted: `python3 <skill_dir>/scripts/query_graphify.py --graph <graph_path> --target "<target>" --kind auto --strict --up-depth N --down-depth N --out /tmp/callgraph-work/<slug>.graphify.json` (on exit `3` ambiguity, run `--list-candidates` and retry with `file:symbol`; exit `4` means graph or target not found).
    - **LSP (Priority 1 — lean 4-tool core only):** get candidate file paths from Graphify (or `rg`), then call `lsp_document_symbols` on the source file (also warms up cold-start servers) to get 1-based `line:col`, followed by `lsp_references` (cap ~8–12/hop), `lsp_definition` (callees), and selective `lsp_hover` (target + key types/ownership only). **Do not call** `lsp_workspace_symbols` (bloat/duplicates), `lsp_more` (over-pagination), or `lsp_diagnostics` (irrelevant). Read `<skill_dir>/references/schema.md`, then write `/tmp/callgraph-work/<slug>.lsp.json` with verified `nodes`, `edges`, `sequences`, `states`, and `classes` (plus `internal` nodes for classes/modules/overviews).
    - **Search (Priority 3 — fallback only):** `rg` + minimal reads only for symbols/macros missed by LSP & Graphify → `/tmp/callgraph-work/<slug>.search.json` (`source: "search"`, `confidence: "inferred"`).
 4. **Render, Verify & Clean Up:**
