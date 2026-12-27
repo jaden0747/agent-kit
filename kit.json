@@ -1,4 +1,5 @@
 {
+  "$schema": "./kit.schema.json",
   "pi": "1.10.0",
   "imageGeneration": false,
   "herdr": {

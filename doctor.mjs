@@ -4,6 +4,7 @@ import { agent as defaultAgent, home as defaultHome, repo as defaultRepo, roots 
 import { exec as defaultExec } from './lib/exec.mjs';
 import { json as defaultJson } from './lib/fsutil.mjs';
 import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
+import { validateManifest } from './lib/manifest.mjs';
 import { pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
 import { resolveRootDir as defaultResolveRoot } from './lib/paths.mjs';
 import { files as defaultFiles } from './lib/resources.mjs';
@@ -52,7 +53,6 @@ export async function doctor({
 } = {}) {
   const managedRoots = roots;
   const rootDir = resolveRoot;
-  const kit = json(join(repo, 'kit.json'));
   const win = process.platform === 'win32';
   const pi = win ? 'pi.cmd' : 'pi';
   let failures = 0, warnings = 0;
@@ -67,15 +67,27 @@ export async function doctor({
     env: { ...process.env, PI_OFFLINE: '1' },
   }).trim();
   console.log(`Agent Kit Doctor | ${win ? 'Windows' : process.env.WSL_DISTRO_NAME ? 'WSL' : process.platform} ${process.arch}`);
+  let kit = null;
+  let manifestValid = false;
+  try {
+    kit = json(join(repo, 'kit.json'));
+    const result = validateManifest(kit);
+    for (const warning of result.warnings) report('WARN', warning);
+    for (const err of result.errors) report('FAIL', err);
+    manifestValid = result.errors.length === 0;
+  } catch (error) {
+    report('FAIL', `kit.json: failed to read or parse JSON (${error.message})`);
+  }
   const [major, minor] = process.versions.node.split('.').map(Number);
   check(major > 22 || (major === 22 && minor >= 19), `Node ${process.version}`, 'install Node 22.19+');
   let piReady = false;
+  const kitPi = typeof kit?.pi === 'string' ? kit.pi : undefined;
   for (const cmd of ['git', 'npm', 'pi']) {
     try {
       const version = run(cmd, ['--version']).match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
       if (!version) throw Error();
-      const mismatch = cmd === 'pi' && version !== kit.pi;
-      report(mismatch ? 'WARN' : 'OK', `${cmd} ${version}${mismatch ? ` (kit tested with ${kit.pi})` : ''}`);
+      const mismatch = cmd === 'pi' && Boolean(kitPi) && version !== kitPi;
+      report(mismatch ? 'WARN' : 'OK', `${cmd} ${version}${mismatch ? ` (kit tested with ${kitPi})` : ''}`);
       if (cmd === 'pi') piReady = true;
     } catch { report('FAIL', `${cmd} --version failed. Check installation and PATH.`); }
   }
@@ -104,14 +116,16 @@ export async function doctor({
     });
     check(!changed.length, `${key}: ${expected.length - changed.length}/${expected.length} files match`, `missing or different: ${changed.join(', ')}`);
   }
-  if (settings.theme !== kit.settings.theme) report('WARN', `Kit theme ${kit.settings.theme} is not selected`);
+  if (kit?.settings?.theme !== undefined && settings.theme !== kit.settings.theme) report('WARN', `Kit theme ${kit.settings.theme} is not selected`);
   const configured = (settings.packages ?? []).map(p => p?.source ?? p);
-  const missing = kit.settings.packages.filter(spec => {
-    const name = pkgName(spec);
-    const matches = configured.filter(source => pkgName(source) === name);
-    try { return matches.length !== 1 || matches[0] !== spec || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
-  });
-  check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
+  if (manifestValid && Array.isArray(kit?.settings?.packages)) {
+    const missing = kit.settings.packages.filter(spec => {
+      const name = pkgName(spec);
+      const matches = configured.filter(source => pkgName(source) === name);
+      try { return matches.length !== 1 || matches[0] !== spec || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
+    });
+    check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
+  }
   const subagents = settings.subagents;
   for (const [role, profile] of Object.entries(subagents?.agentOverrides ?? {})) {
     if (!Array.isArray(profile?.tools)) continue;
@@ -129,7 +143,7 @@ export async function doctor({
         report('WARN', `${role}: could not confirm foreground tool provider ${rel}; check tools and subagentOnlyExtensions`);
     }
   }
-  const provider = settings.defaultProvider ?? kit.settings.defaultProvider;
+  const provider = settings.defaultProvider ?? kit?.settings?.defaultProvider;
   if (piReady && typeof provider === 'string' && /^[a-z0-9][\w.-]*$/i.test(provider)) {
     try {
       const result = run('pi', ['auth', 'check', '--provider', provider, '--no-refresh']);
@@ -138,7 +152,7 @@ export async function doctor({
       report('WARN', e.status === 1 ? `${provider}: credentials not ready. Try ${pi} auth login ${provider}` : `${provider}: auth check failed. Try /login in Pi.`);
     }
   }
-  if (kit.herdr?.tui) {
+  if (kit?.herdr?.tui) {
     const herdrBin = findHerdr?.(home, process.platform, process.env);
     if (!herdrBin) {
       report('WARN', 'herdr not found (run kit.mjs install or see https://herdr.dev/tui/docs/install/)');

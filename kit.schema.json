@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Kit Manifest",
+  "description": "Manifest schema for kit.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pi", "settings"],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1,
+      "description": "JSON Schema path for editor validation and autocompletion."
+    },
+    "pi": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$",
+      "description": "Exact Pi CLI semver tested with this kit."
+    },
+    "imageGeneration": {
+      "type": "boolean",
+      "description": "Optional setting synced to ~/.pi/agent/openai-codex-compat.json."
+    },
+    "herdr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tui", "integrations"],
+      "properties": {
+        "tui": {
+          "type": "boolean"
+        },
+        "integrations": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["pi"]
+          }
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": ["packages"],
+      "properties": {
+        "theme": { "type": "string" },
+        "defaultProvider": { "type": "string" },
+        "defaultModel": { "type": "string" },
+        "defaultThinkingLevel": { "type": "string" },
+        "tuiMode": { "type": "string" },
+        "quietStartup": { "type": "boolean" },
+        "compaction": { "type": "object" },
+        "hideThinkingBlock": { "type": "boolean" },
+        "showHardwareCursor": { "type": "boolean" },
+        "packages": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^npm:(?:@[\\w.-]+/)?[\\w-][\\w.-]*@\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?$"
+          }
+        }
+      }
+    },
+    "removed": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "packages": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^npm:(?:@[\\w.-]+/)?[\\w-][\\w.-]*(?:@[^/]+)?$"
+          }
+        },
+        "files": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  }
+}
