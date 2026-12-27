@@ -9,7 +9,7 @@ export { languageConfig } from './lib/languages.mjs';
 export { resolveRootDir } from './lib/paths.mjs';
 export { files } from './lib/resources.mjs';
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--capture]|repair-herdr|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--dry-run|--diff|--capture]|repair-herdr|capture|doctor [--keys]';
 const COMMAND_HELP = {
   update: `Usage:
   node kit.mjs update                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
@@ -17,6 +17,9 @@ const COMMAND_HELP = {
   node kit.mjs update --no-pi-update  Skip running pi update --self
   node kit.mjs update --no-herdr      Skip installing Herdr TUI and its integrations
   node kit.mjs update --offline       Skip git pull, pi update --self, and Herdr TUI setup
+  node kit.mjs update --dry-run       Preview planned changes without modifying anything
+  node kit.mjs update --dry-run --diff
+                                      Preview planned changes with unified diffs for modified text files
   node kit.mjs update --capture       Capture newly installed extensions and prune removed ones into this repo
 (Alias: node update.mjs [flags])`,
 };
@@ -44,7 +47,11 @@ if (isMain) {
       else { assertAllowedFlags(cmd, args, []); capture(); }
     } else if (cmd === 'install') {
       if (wantsHelp) console.log(USAGE);
-      else { assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline']); await install(args); }
+      else {
+        assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline', '--dry-run', '--diff']);
+        if (args.includes('--diff') && !args.includes('--dry-run')) throw Error('--diff can only be used with --dry-run');
+        await install(args);
+      }
     } else if (cmd === 'update') {
       if (wantsHelp) {
         console.log(COMMAND_HELP.update);
@@ -53,7 +60,8 @@ if (isMain) {
         if (extra.length) throw Error(`Unexpected arguments with --capture: ${extra.join(' ')}`);
         capture();
       } else {
-        assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline']);
+        assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline', '--dry-run', '--diff']);
+        if (args.includes('--diff') && !args.includes('--dry-run')) throw Error('--diff can only be used with --dry-run');
         update(args);
       }
     } else if (cmd === 'doctor') {
