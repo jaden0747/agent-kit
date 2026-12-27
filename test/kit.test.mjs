@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
@@ -157,12 +157,18 @@ function makeTempDir(t) {
   return dir;
 }
 
+function copyKit(dest) {
+  const kit = join(dest, 'kit.mjs');
+  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  cpSync(new URL('../lib', import.meta.url), join(dest, 'lib'), { recursive: true });
+  return kit;
+}
+
 test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy subagent toolActivation without capturing private settings', t => {
   const home = makeTempDir(t);
-  const kit = join(home, 'kit.mjs');
+  const kit = copyKit(home);
   const manifest = join(home, 'kit.json');
   const codex = join(home, '.pi/agent/openai-codex-compat.json');
-  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
   const win = process.platform === 'win32';
   writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
@@ -262,9 +268,8 @@ test('returns empty for missing directories and rejects non-directory roots', t 
 
 test('installs, captures, and prunes subagent profiles under ~/.pi/agent/agents', t => {
   const home = makeTempDir(t);
-  const kit = join(home, 'kit.mjs');
+  const kit = copyKit(home);
   const manifest = join(home, 'kit.json');
-  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
   const win = process.platform === 'win32';
   writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
@@ -325,6 +330,7 @@ test('rejects unknown CLI flags across kit.mjs, update.mjs, and setup.sh', t => 
   for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs', 'setup.sh']) {
     copyFileSync(new URL(`../${file}`, import.meta.url), join(home, file));
   }
+  cpSync(new URL('../lib', import.meta.url), join(home, 'lib'), { recursive: true });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '' };
 
   for (const args of [
@@ -483,9 +489,8 @@ test('installs, captures, and prunes Herdr Core templates and bundles scout/revi
   }
 
   const home = makeTempDir(t);
-  const kit = join(home, 'kit.mjs');
+  const kit = copyKit(home);
   const manifest = join(home, 'kit.json');
-  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
   const win = process.platform === 'win32';
   writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
@@ -517,8 +522,7 @@ test('installs, captures, and prunes Herdr Core templates and bundles scout/revi
 
 test('capture keeps uninstalled upstream additions; retirements cannot claim personal files or plugins', t => {
   const home = makeTempDir(t);
-  const kit = join(home, 'kit.mjs');
-  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
+  const kit = copyKit(home);
   const win = process.platform === 'win32';
   writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
   const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
@@ -621,10 +625,9 @@ test('findHerdrBin detects herdr across Unix and Windows default locations', t =
 
 test('install runs herdr integration install pi, respects --no-herdr, and capture preserves herdr config and config.toml', { skip: process.platform === 'win32' }, t => {
   const home = makeTempDir(t);
-  const kit = join(home, 'kit.mjs');
+  const kit = copyKit(home);
   const manifest = join(home, 'kit.json');
   const logFile = join(home, 'herdr.log');
-  copyFileSync(new URL('../kit.mjs', import.meta.url), kit);
   writeFileSync(join(home, 'pi'), '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
   writeFileSync(
     join(home, 'herdr'),

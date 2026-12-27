@@ -1,12 +1,12 @@
 # Agent Kit
 
-Personal Pi config kit (`kit.mjs`, `kit.json`, `resources/`, `test/`). Runs on Node native TS + `node:test` with no install; root `package.json` is dev-only (typecheck), no runtime `dependencies`.
+Personal Pi config kit (`kit.mjs`, `lib/*.mjs`, `kit.json`, `resources/`, `test/`). Runs on Node native TS + `node:test` with no install; root `package.json` is dev-only (typecheck), no runtime `dependencies`.
 
 ## References (read before editing that area)
 
 - `references/subagents-and-herdr.md` — `resources/agents/*.md`, Herdr TUI tabs (`configureHerdrTabs`), `resources/herdrTemplates/`, subagent routing/lazy-loading.
 - `references/extensions-and-ui.md` — `resources/extensions/*.ts`, `lib/` helpers, TS constraints, TUI/cursor safety, lazy tools, extension tests.
-- `references/installer-and-resources.md` — `kit.mjs`, `doctor.mjs`, `kit.json`, resource roots/whitelist, pinned plugins, skills rules.
+- `references/installer-and-resources.md` — `kit.mjs`, `lib/*.mjs`, `doctor.mjs`, `kit.json`, resource roots/whitelist, pinned plugins, skills rules.
 
 ## Always
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -16,14 +16,22 @@ test('package.json is dev-only: no runtime dependencies or module type', () => {
   }
 });
 
-test('runtime scripts import only node:* builtins or relative paths', () => {
-  const specifier = /\bimport(?:\s+|(?=[{*]))(?:[^'"();]*?\bfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)|\brequire\(\s*['"]([^'"]+)['"]\s*\)/g;
-  for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs']) {
+test('runtime scripts and lib/*.mjs import only node:* builtins or relative paths (and lib never imports kit.mjs)', () => {
+  const specifier = /\b(?:import|export)(?:\s+|(?=[{*]))(?:[^'"();]*?\bfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)|\brequire\(\s*['"]([^'"]+)['"]\s*\)/g;
+  const libFiles = readdirSync(join(root, 'lib'))
+    .filter(name => name.endsWith('.mjs'))
+    .sort()
+    .map(name => `lib/${name}`);
+  assert.ok(libFiles.length > 0, 'expected lib/*.mjs modules');
+  for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs', ...libFiles]) {
     const source = read(file);
     const specs = [...source.matchAll(specifier)].map(m => m[1] ?? m[2] ?? m[3]);
     assert.ok(specs.length > 0, `${file}: expected to find imports`);
     for (const spec of specs) {
       assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../'), `${file} imports non-builtin module: ${spec}`);
+      if (file.startsWith('lib/')) {
+        assert.ok(!/(?:^|\/)kit\.mjs$/.test(spec), `${file} must not import kit.mjs (${spec})`);
+      }
     }
   }
 });

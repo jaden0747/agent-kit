@@ -1,5 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
+import { agent as defaultAgent, home as defaultHome, repo as defaultRepo, roots as defaultRoots } from './lib/context.mjs';
+import { exec as defaultExec } from './lib/exec.mjs';
+import { json as defaultJson } from './lib/fsutil.mjs';
+import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
+import { pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
+import { resolveRootDir as defaultResolveRoot } from './lib/paths.mjs';
+import { files as defaultFiles } from './lib/resources.mjs';
 
 // One sample only. Never echo or persist unknown input (including pasted text).
 async function testEnter() {
@@ -29,17 +36,22 @@ async function testEnter() {
   }
 }
 
-export async function doctor({ args, repo, home, agent, roots, resolveRoot, findHerdr, exec, json, files, pkgName, pluginVersion }) {
-  const managedRoots = roots ?? {
-    extensions: '.pi/agent/extensions',
-    themes: '.pi/agent/themes',
-    agents: '.pi/agent/agents',
-    skills: '.agents/skills',
-    piSkills: '.pi/agent/skills',
-    herdrTemplates: '.config/herdr-core/templates',
-    herdrConfig: '.config/herdr',
-  };
-  const rootDir = resolveRoot ?? (relRoot => join(home, relRoot));
+export async function doctor({
+  args = [],
+  repo = defaultRepo,
+  home = defaultHome,
+  agent = defaultAgent,
+  roots = defaultRoots,
+  resolveRoot = relRoot => defaultResolveRoot(relRoot, home),
+  findHerdr = defaultFindHerdr,
+  exec = defaultExec,
+  json = defaultJson,
+  files = defaultFiles,
+  pkgName = defaultPkgName,
+  pluginVersion = defaultPluginVersion,
+} = {}) {
+  const managedRoots = roots;
+  const rootDir = resolveRoot;
   const kit = json(join(repo, 'kit.json'));
   const win = process.platform === 'win32';
   const pi = win ? 'pi.cmd' : 'pi';
