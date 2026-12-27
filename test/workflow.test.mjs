@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -229,6 +229,44 @@ test("navigation suggests only available graph routes for impact and dependency 
   assert.doesNotMatch(start(), /crg|lsp/i);
   await navigation.handler("off", ctx);
   assert.equal(start(), undefined);
+});
+
+test("navigation separates Graphify context from CRG changes and leaves call-graph alone", async t => {
+  const { hooks, pi, ctx, commands: { navigation } } = setup(t);
+  const cwd = mkdtempSync(join(tmpdir(), "graph-route-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, { cwd })?.systemPrompt;
+  pi.getActiveTools = () => ["read", "crg_enable", "lsp_definition"];
+  assert.doesNotMatch(start("Explain the architecture"), /Graphify|crg/i);
+  mkdirSync(join(cwd, "graphify-out"));
+  const file = join(cwd, "graphify-out", "graph.json");
+  writeFileSync(file, "");
+  assert.doesNotMatch(start("Onboarding"), /Graphify/);
+  writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
+  for (const prompt of ["Explain this codebase", "Architecture", "Onboarding", "Update docs"]) {
+    assert.match(start(prompt), /Graphify.*only if usable.*LSP.*source\/tests/);
+    assert.doesNotMatch(start(prompt), /crg/i);
+  }
+  for (const prompt of ["Review the diff", "Plan a refactor"]) {
+    assert.match(start(prompt), /crg_enable/);
+    assert.doesNotMatch(start(prompt), /Graphify/);
+  }
+  const mixed = "Explain the architecture and assess impact";
+  assert.match(start(mixed), /crg_enable.*Graphify.*both only/);
+  assert.doesNotMatch(start("Explain foo"), /Graphify|crg/i);
+  assert.doesNotMatch(start("Architecture --no-graphify"), /Graphify/);
+  assert.equal(start(`/skill:call-graph ${mixed}`), undefined);
+  assert.equal(start(`<skill name="call-graph" location="x">\n${mixed}\n</skill>`), undefined);
+  pi.getActiveTools = () => ["lsp_definition"];
+  assert.doesNotMatch(start(mixed), /Graphify|crg/i);
+  pi.getActiveTools = () => ["read"];
+  await navigation.handler("semantic", ctx);
+  assert.match(start(mixed), /Graphify/);
+  assert.doesNotMatch(start(mixed), /crg|lsp|both only/i);
+  await navigation.handler("text", ctx);
+  assert.doesNotMatch(start(mixed), /Graphify/);
+  await navigation.handler("off", ctx);
+  assert.equal(start(mixed), undefined);
 });
 
 test("navigation distinguishes deferred from active LSP and CRG", async t => {

@@ -1,9 +1,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { withFileLock, writeTextAtomic } from "./lib/atomic-json.ts";
-import { graphIntentCue } from "./lib/graph-intent.ts";
+import { graphRoute } from "./lib/graph-intent.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -47,7 +47,7 @@ export default function workflow(pi: ExtensionAPI) {
   const hasLsp = () => pi.getActiveTools().some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics" && t !== "lsp_enable");
   const crgStatus = (tools: string[]) => tools.some(t => t.startsWith("crg_") && t !== "crg_enable")
     ? "available" : tools.includes("crg_enable") ? "deferred" : "unavailable";
-  function guidance(prompt: string) {
+  function guidance(prompt: string, cwd?: string) {
     const tools = pi.getActiveTools();
     const role = isWorker() ? "Scope edits to relevant ranges; check available diagnostics afterward."
       : tools.includes("watchdog_diff") ? "Review the diff first, then affected callers."
@@ -55,10 +55,18 @@ export default function workflow(pi: ExtensionAPI) {
         ? "Map files and symbols before reading bodies." : "";
     const semantic = navigation !== "text" && hasLsp();
     const crg = crgStatus(tools);
-    const graphIntent = graphIntentCue.test(prompt);
-    const precision = semantic ? " LSP for precise semantics." : tools.includes("lsp_enable") ? " lsp_enable for precise semantics." : "";
-    const route = navigation !== "text" && graphIntent && crg !== "unavailable"
-      ? `For cross-module impact or dependencies, consider ${crg === "available" ? "active CRG tools" : "crg_enable"}.${precision} Verify against source/tests; fall back to search if missing or stale.`
+    const graph = navigation !== "text" && graphRoute(prompt,
+      crg === "available" ? "active CRG tools" : crg === "deferred" ? "crg_enable" : "",
+      () => {
+        if (!cwd || !tools.includes("read")) return false;
+        try {
+          const file = statSync(join(cwd, "graphify-out", "graph.json"));
+          return file.isFile() && file.size > 0;
+        } catch { return false; }
+      });
+    const precision = semantic ? " LSP for precise semantics and symbols." : tools.includes("lsp_enable") ? " lsp_enable for precise symbols." : "";
+    const route = graph
+      ? `${graph}${precision} Verify against source/tests; fall back to search if missing or stale.`
       : !semantic && navigation !== "text" && tools.includes("lsp_enable")
       ? "Call lsp_enable before semantic lookups or diagnostics."
       : !semantic ? "Prefer text search for navigation."
@@ -232,7 +240,7 @@ export default function workflow(pi: ExtensionAPI) {
     },
   });
   let context = "";
-  pi.on("before_agent_start", e => {
+  pi.on("before_agent_start", (e, ctx) => {
     context = "";
     if (e.messageType !== "user") return;
     seen.clear();
@@ -248,7 +256,8 @@ export default function workflow(pi: ExtensionAPI) {
     const score = (n: string) => (n.toLowerCase().match(/\w{4,}/g) ?? []).filter(w => words.has(w)).length;
     try { context = readNotes(memoryFile).reverse().sort((a, b) => score(b) - score(a)).join("\n").slice(0, 1200); }
     catch { /* Omit unreadable notes rather than sending an old copy. */ }
-    if (navigation !== "off") return { systemPrompt: `${e.systemPrompt}\n\n${guidance(prompt)}` };
+    if (navigation !== "off" && !/^(?:\/skill:call-graph\b|<skill name="call-graph")/.test(prompt))
+      return { systemPrompt: `${e.systemPrompt}\n\n${guidance(prompt, ctx?.cwd)}` };
   });
   pi.on("context", e => {
     const open = tasks.filter(isOpenTask);

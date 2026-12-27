@@ -72,6 +72,12 @@ Run `code-review-graph build` manually from the repository root to create or ref
 From that root, Pi's `crg_enable` lazily exposes read-only search, callers, callees, impact, tests and architecture tools.
 They can query an existing index offline. The kit never indexes automatically or starts a background watcher.
 
+In `/navigation auto` or `semantic`, use an existing, usable Graphify `graphify-out/graph.json`
+for architecture, onboarding, broad explanations and docs. Prefer CRG for impact, dependencies,
+refactors and reviews. Use both only for distinct questions. Use LSP for precise symbols,
+verify against source/tests and fall back to search for missing or stale data.
+`/skill:call-graph` keeps its own first-turn probe and lookup order.
+
 ## Safety model
 
 - **State-file ownership:** Only files and plugins recorded in `~/.agent-kit-state.json` by a prior
@@ -104,3 +110,4 @@ dependencies and run without `npm install`. See [`AGENTS.md`](AGENTS.md) and
 - [Herdr TUI & Herdr Core](docs/herdr.md) — `repair-herdr`, tab placement, `config.toml` sync, and
   `hc` vs `pi-subagents` routing.
 - [Offline HTML user guide](docs/user-guide.html) — standalone visual overview.
+- [CRG and Graphify guide](docs/code-review-graph.html) — setup, tool selection, examples, and benchmark results.

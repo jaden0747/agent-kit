@@ -1,0 +1,1758 @@
+<!DOCTYPE html>
+<!-- html-doc:source=code-review-graph.doc.md — DO NOT EDIT THIS COMPILED FILE; edit code-review-graph.doc.md (use render.mjs --outline) and recompile -->
+<html lang="en" data-archetype="feature-map" data-register="blueprint">
+<head>
+  <meta charset="UTF-8">
+  <title>CRG &amp; Graphify — Local Graph Navigation Guide</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23181a1d'/%3E%3Cpath d='M18 20h28M18 32h22M18 44h16' stroke='%238fa6ff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<style data-hd-kit>
+/* html-doc kit. Inlined by render.mjs at <link rel="stylesheet" data-hd-kit>.
+   Zero-specificity :where() tokens let any page's topic motif win cleanly.
+   Registers: paper | instrument | blueprint | editorial (default chosen by archetype).
+   100% offline: curated local/system font stacks only, zero network requests. */
+
+:where(:root) {
+  color-scheme: light dark;
+  --t-label: .75rem;
+  --t-small: .875rem;
+  --t-body: 1rem;
+  --t-lead: 1.1875rem;
+  --t-h3: 1.125rem;
+  --t-h2: 1.5rem;
+  --t-h1: clamp(2rem, 4.5vw, 3.25rem);
+  --s-1: .25rem;
+  --s-2: .5rem;
+  --s-3: .75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+  --s-8: 4rem;
+  --r-1: 4px;
+  --r-2: 8px;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+  --fast: 140ms;
+  --med: 260ms;
+  --measure: 65ch;
+  --page-w: 64rem;
+}
+:where(:root[data-theme="light"]) { color-scheme: light; }
+:where(:root[data-theme="dark"]) { color-scheme: dark; }
+
+/* ── Register 1: Paper (default, light-first: lecture notes, definitions) ── */
+:where(:root),
+:where(:root[data-register="paper"]) {
+  --bg: #f8f7f3;
+  --surface: #ffffff;
+  --surface-alt: #f1efe8;
+  --border: #dfddd4;
+  --border-bright: #8a887f;
+  --text: #181a1d;
+  --text-dim: #545960;
+  --accent: #2546b8;
+  --accent-dim: rgba(37, 70, 184, .11);
+  --ok: #1b6e3f;
+  --ok-dim: rgba(27, 110, 63, .11);
+  --warn: #8a5a00;
+  --warn-dim: rgba(138, 90, 0, .12);
+  --risk: #b02e1d;
+  --risk-dim: rgba(176, 46, 29, .11);
+  --info: #166088;
+  --info-dim: rgba(22, 96, 136, .11);
+  --node-top: var(--surface);
+  --lift: rgb(20 22 26 / .10);
+  --font-display: 'Iowan Old Style', 'Charter', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
+  --font-body: 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible', 'Avenir Next', 'Segoe UI', 'Ubuntu', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', 'Consolas', ui-monospace, monospace;
+  --display-weight: 600;
+  --stage: radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--text) 10%, transparent) 1px, transparent 1.5px) 0 0 / 20px 20px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])),
+  :where(:root[data-register="paper"]:not([data-theme="light"])) {
+    --bg: #121417;
+    --surface: #191c21;
+    --surface-alt: #21252c;
+    --border: #2a2f38;
+    --border-bright: #676e7a;
+    --text: #e9e8e2;
+    --text-dim: #9ba1ab;
+    --accent: #8fa6ff;
+    --accent-dim: rgba(143, 166, 255, .15);
+    --ok: #68c691;
+    --ok-dim: rgba(104, 198, 145, .14);
+    --warn: #e5bb4e;
+    --warn-dim: rgba(229, 187, 78, .15);
+    --risk: #f2816e;
+    --risk-dim: rgba(242, 129, 110, .15);
+    --info: #6eb9df;
+    --info-dim: rgba(110, 185, 223, .15);
+    --node-top: color-mix(in srgb, var(--text) 6%, var(--surface));
+    --lift: rgb(0 0 0 / .42);
+  }
+}
+
+:where(:root[data-theme="dark"]),
+:where(:root[data-register="paper"][data-theme="dark"]) {
+  --bg: #121417;
+  --surface: #191c21;
+  --surface-alt: #21252c;
+  --border: #2a2f38;
+  --border-bright: #676e7a;
+  --text: #e9e8e2;
+  --text-dim: #9ba1ab;
+  --accent: #8fa6ff;
+  --accent-dim: rgba(143, 166, 255, .15);
+  --ok: #68c691;
+  --ok-dim: rgba(104, 198, 145, .14);
+  --warn: #e5bb4e;
+  --warn-dim: rgba(229, 187, 78, .15);
+  --risk: #f2816e;
+  --risk-dim: rgba(242, 129, 110, .15);
+  --info: #6eb9df;
+  --info-dim: rgba(110, 185, 223, .15);
+  --node-top: color-mix(in srgb, var(--text) 6%, var(--surface));
+  --lift: rgb(0 0 0 / .42);
+}
+
+/* ── Register 2: Instrument (high-density technical: cheatsheets, cookbooks) ── */
+:where(:root[data-register="instrument"]) {
+  --bg: #f4f5f4;
+  --surface: #ffffff;
+  --surface-alt: #eceeed;
+  --border: #d8ddd9;
+  --border-bright: #7d8580;
+  --text: #121614;
+  --text-dim: #4e5853;
+  --accent: #9a5200;
+  --accent-dim: rgba(154, 82, 0, .11);
+  --ok: #196f40;
+  --ok-dim: rgba(25, 111, 64, .11);
+  --warn: #7e5a00;
+  --warn-dim: rgba(126, 90, 0, .12);
+  --risk: #b0301c;
+  --risk-dim: rgba(176, 48, 28, .11);
+  --info: #17628a;
+  --info-dim: rgba(23, 98, 138, .11);
+  --font-display: 'SF Pro Display', 'Segoe UI Variable Display', 'Avenir Next', 'Helvetica Neue', sans-serif;
+  --font-body: 'SF Pro Text', 'Segoe UI Variable', 'Segoe UI', 'Helvetica Neue', 'Liberation Sans', sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', 'Cascadia Mono', 'Menlo', 'Consolas', ui-monospace, monospace;
+  --display-weight: 650;
+  --r-2: 6px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="instrument"]:not([data-theme="light"])) {
+    --bg: #0c0e0d;
+    --surface: #131715;
+    --surface-alt: #1a201d;
+    --border: #232a26;
+    --border-bright: #5e6863;
+    --text: #e7ece9;
+    --text-dim: #929e98;
+    --accent: #58a6ff;
+    --accent-dim: rgba(88, 166, 255, .16);
+    --ok: #6dcf96;
+    --ok-dim: rgba(109, 207, 150, .14);
+    --warn: #e8c348;
+    --warn-dim: rgba(232, 195, 72, .14);
+    --risk: #ef715d;
+    --risk-dim: rgba(239, 113, 93, .14);
+    --info: #56c8d8;
+    --info-dim: rgba(86, 200, 216, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="instrument"][data-theme="dark"]) {
+  --bg: #0c0e0d;
+  --surface: #131715;
+  --surface-alt: #1a201d;
+  --border: #232a26;
+  --border-bright: #5e6863;
+  --text: #e7ece9;
+  --text-dim: #929e98;
+  --accent: #58a6ff;
+  --accent-dim: rgba(88, 166, 255, .16);
+  --ok: #6dcf96;
+  --ok-dim: rgba(109, 207, 150, .14);
+  --warn: #e8c348;
+  --warn-dim: rgba(232, 195, 72, .14);
+  --risk: #ef715d;
+  --risk-dim: rgba(239, 113, 93, .14);
+  --info: #56c8d8;
+  --info-dim: rgba(86, 200, 216, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Register 3: Blueprint (schematic technical: feature maps, architecture) ── */
+:where(:root[data-register="blueprint"]) {
+  --bg: #f1f5f9;
+  --surface: #ffffff;
+  --surface-alt: #e8eff6;
+  --border: #d0dce8;
+  --border-bright: #75879b;
+  --text: #0f1b28;
+  --text-dim: #495d73;
+  --accent: #0f5ca8;
+  --accent-dim: rgba(15, 92, 168, .11);
+  --ok: #186f42;
+  --ok-dim: rgba(24, 111, 66, .11);
+  --warn: #855a00;
+  --warn-dim: rgba(133, 90, 0, .12);
+  --risk: #b22e20;
+  --risk-dim: rgba(178, 46, 32, .11);
+  --info: #145d96;
+  --info-dim: rgba(20, 93, 150, .11);
+  --font-display: 'IBM Plex Sans', 'SF Pro Display', 'Avenir Next', 'Segoe UI', sans-serif;
+  --font-body: 'IBM Plex Sans', 'SF Pro Text', 'Avenir Next', 'Segoe UI', 'Liberation Sans', sans-serif;
+  --font-mono: 'IBM Plex Mono', 'SF Mono', 'JetBrains Mono', 'Consolas', ui-monospace, monospace;
+  --display-weight: 600;
+  --r-2: 4px;
+  --stage: linear-gradient(color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px) 0 0 / 24px 24px,
+           linear-gradient(90deg, color-mix(in srgb, var(--border) 60%, transparent) 1px, transparent 1px) 0 0 / 24px 24px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="blueprint"]:not([data-theme="light"])) {
+    --bg: #0d1520;
+    --surface: #131f30;
+    --surface-alt: #1a293e;
+    --border: #23344c;
+    --border-bright: #5e7390;
+    --text: #e4edf6;
+    --text-dim: #94a8bd;
+    --accent: #5cb3ff;
+    --accent-dim: rgba(92, 179, 255, .16);
+    --ok: #6fd3a0;
+    --ok-dim: rgba(111, 211, 160, .14);
+    --warn: #e8d268;
+    --warn-dim: rgba(232, 210, 104, .14);
+    --risk: #ff7c6c;
+    --risk-dim: rgba(255, 124, 108, .15);
+    --info: #5ad0df;
+    --info-dim: rgba(90, 208, 223, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="blueprint"][data-theme="dark"]) {
+  --bg: #0d1520;
+  --surface: #131f30;
+  --surface-alt: #1a293e;
+  --border: #23344c;
+  --border-bright: #5e7390;
+  --text: #e4edf6;
+  --text-dim: #94a8bd;
+  --accent: #5cb3ff;
+  --accent-dim: rgba(92, 179, 255, .16);
+  --ok: #6fd3a0;
+  --ok-dim: rgba(111, 211, 160, .14);
+  --warn: #e8d268;
+  --warn-dim: rgba(232, 210, 104, .14);
+  --risk: #ff7c6c;
+  --risk-dim: rgba(255, 124, 108, .15);
+  --info: #5ad0df;
+  --info-dim: rgba(90, 208, 223, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Register 4: Editorial (visual-first narrative: explanations, deep dives) ── */
+:where(:root[data-register="editorial"]) {
+  --bg: #fbfbf8;
+  --surface: #ffffff;
+  --surface-alt: #f2f0ea;
+  --border: #e1dfd8;
+  --border-bright: #8a877f;
+  --text: #121211;
+  --text-dim: #585650;
+  --accent: #c43116;
+  --accent-dim: rgba(196, 49, 22, .11);
+  --ok: #1b6f40;
+  --ok-dim: rgba(27, 111, 64, .11);
+  --warn: #865c00;
+  --warn-dim: rgba(134, 92, 0, .12);
+  --risk: #9f1d45;
+  --risk-dim: rgba(159, 29, 69, .11);
+  --info: #18648e;
+  --info-dim: rgba(24, 100, 142, .11);
+  --font-display: 'New York', 'Iowan Old Style', 'Baskerville', 'Palatino Linotype', Georgia, serif;
+  --font-body: 'Avenir Next', 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Code', 'Menlo', ui-monospace, monospace;
+  --display-weight: 500;
+}
+
+@media (prefers-color-scheme: dark) {
+  :where(:root[data-register="editorial"]:not([data-theme="light"])) {
+    --bg: #10100f;
+    --surface: #191918;
+    --surface-alt: #232220;
+    --border: #2c2b28;
+    --border-bright: #6b6862;
+    --text: #f1efe9;
+    --text-dim: #a4a098;
+    --accent: #ff7152;
+    --accent-dim: rgba(255, 113, 82, .15);
+    --ok: #6cc492;
+    --ok-dim: rgba(108, 196, 146, .14);
+    --warn: #e3b94d;
+    --warn-dim: rgba(227, 185, 77, .14);
+    --risk: #f57fa2;
+    --risk-dim: rgba(245, 127, 162, .15);
+    --info: #7ab7e6;
+    --info-dim: rgba(122, 183, 230, .14);
+    --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+    --lift: rgb(0 0 0 / .45);
+  }
+}
+
+:where(:root[data-register="editorial"][data-theme="dark"]) {
+  --bg: #10100f;
+  --surface: #191918;
+  --surface-alt: #232220;
+  --border: #2c2b28;
+  --border-bright: #6b6862;
+  --text: #f1efe9;
+  --text-dim: #a4a098;
+  --accent: #ff7152;
+  --accent-dim: rgba(255, 113, 82, .15);
+  --ok: #6cc492;
+  --ok-dim: rgba(108, 196, 146, .14);
+  --warn: #e3b94d;
+  --warn-dim: rgba(227, 185, 77, .14);
+  --risk: #f57fa2;
+  --risk-dim: rgba(245, 127, 162, .15);
+  --info: #7ab7e6;
+  --info-dim: rgba(122, 183, 230, .14);
+  --node-top: color-mix(in srgb, var(--text) 7%, var(--surface));
+  --lift: rgb(0 0 0 / .45);
+}
+
+/* ── Base reset & typography ── */
+html { font-size: 16.5px; scroll-behavior: smooth; }
+*, *::before, *::after { box-sizing: border-box; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--t-body)/1.65 var(--font-body);
+  text-wrap: pretty;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--accent-dim); }
+mark { background: var(--accent-dim); color: inherit; padding: 0 .2em; border-radius: 2px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:hover { text-decoration-thickness: 2px; }
+
+main {
+  max-width: var(--page-w);
+  margin: 0 auto;
+  padding: var(--s-7) var(--s-5) var(--s-8);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-7);
+}
+section, figure, header, article, aside { min-width: 0; }
+
+/* Archetype-specific width tuning */
+:where(:root[data-archetype="cheatsheet"]) main { --page-w: 82rem; padding-top: var(--s-5); gap: var(--s-5); }
+:where(:root[data-archetype="feature-map"]) main { --page-w: 78rem; gap: var(--s-6); }
+:where(:root[data-archetype="definition"]) main { --page-w: 54rem; gap: var(--s-6); }
+:where(:root[data-archetype="lecture-notes"]) main { --page-w: 70rem; }
+
+/* ── Utility bar (theme toggle, print, expand) ── */
+.hd-util {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-2) max(var(--s-5), (100% - var(--page-w)) / 2 + var(--s-5));
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+}
+.hd-util-spacer { flex: 1; }
+.hd-util-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hd-util-brand::before {
+  content: '';
+  width: .5rem;
+  height: .5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+button, .hd-btn {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  padding: var(--s-1) var(--s-3);
+  cursor: pointer;
+  line-height: 1.4;
+  white-space: nowrap;
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+button:hover, button:focus-visible, .hd-btn:hover { border-color: var(--accent); }
+button[aria-pressed="true"], .hd-btn[aria-pressed="true"] {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* ── Document Header ── */
+.doc-head, main > header {
+  display: grid;
+  gap: var(--s-3);
+  padding-bottom: var(--s-5);
+  border-bottom: 1px solid var(--border);
+}
+.doc-kicker, .eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  font: 600 var(--t-label) var(--font-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+.eyebrow::before { content: ''; width: 1.125rem; height: 2px; background: currentColor; }
+.doc-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--s-2);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  font: 600 var(--t-label) var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  background: var(--surface);
+}
+
+h1 {
+  font-family: var(--font-display);
+  font-size: var(--t-h1);
+  font-weight: var(--display-weight);
+  line-height: 1.1;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+  max-width: 22ch;
+}
+h1 .num { color: var(--accent); font-variant-numeric: tabular-nums; }
+h2 {
+  font-family: var(--font-display);
+  font-size: var(--t-h2);
+  font-weight: var(--display-weight);
+  line-height: 1.25;
+  letter-spacing: -.015em;
+  text-wrap: balance;
+}
+h3 { font-size: var(--t-h3); line-height: 1.35; font-weight: 600; }
+h4 { font-size: var(--t-body); line-height: 1.4; font-weight: 600; }
+
+.lead { font-size: var(--t-lead); line-height: 1.55; color: var(--text-dim); max-width: 58ch; }
+.lead strong, .lead b { color: var(--text); font-weight: 600; }
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-4);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.tldr {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  font-size: var(--t-small);
+  max-width: 68ch;
+}
+.tldr strong { color: var(--text); }
+
+/* ── Section Opener & Prose Defaults (zero specificity) ── */
+.sec-head {
+  display: grid;
+  gap: var(--s-2) var(--s-5);
+  align-items: baseline;
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-4);
+  margin-bottom: var(--s-4);
+}
+@media (min-width: 52rem) {
+  .sec-head { grid-template-columns: 3fr 9fr; }
+}
+.hd-label { font: 500 var(--t-label) var(--font-mono); color: var(--text-dim); }
+.caps { text-transform: uppercase; letter-spacing: .08em; font-weight: 600; color: var(--text); }
+
+:where(main, section:not(.sources)) > :where(p, ul, ol, blockquote) { max-width: var(--measure); }
+:where(main :is(ul, ol):not([class])) { padding-left: 1.3rem; display: grid; gap: var(--s-2); }
+:where(section:not(.sources) > * + *) { margin-top: var(--s-4); }
+:where(section:not(.sources) > :is(p, ul, ol) + :is(p, ul, ol)) { margin-top: var(--s-3); }
+:where(section:not(.sources) > :is(h2, h3, h4) + *) { margin-top: var(--s-3); }
+:where(section > h2) { padding-top: var(--s-4); border-top: 1px solid var(--border); }
+:where(blockquote) {
+  border-left: 2px solid var(--border-bright);
+  padding-left: var(--s-4);
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+/* ── Micro-typography: code, dfn, kbd, math, chips ── */
+code {
+  font: .875em var(--font-mono);
+  font-variant-ligatures: none;
+  background: var(--surface-alt);
+  padding: 1px .32em;
+  border-radius: var(--r-1);
+  overflow-wrap: anywhere;
+}
+pre code { background: none; padding: 0; border-radius: 0; overflow-wrap: normal; }
+dfn {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--text);
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 3px;
+}
+kbd {
+  display: inline-block;
+  font: 600 var(--t-label)/1.2 var(--font-mono);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-bottom-width: 2px;
+  border-radius: var(--r-1);
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+math { font-size: 1.05em; }
+math[display="block"] {
+  display: block;
+  margin: var(--s-4) 0;
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow-x: auto;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .375rem;
+  font: 600 var(--t-label)/1.2 var(--font-mono);
+  padding: 2px var(--s-2);
+  border: 1px solid currentColor;
+  border-radius: var(--r-1);
+  white-space: nowrap;
+  justify-self: start;
+}
+.chip::before { content: ''; width: .45rem; height: .45rem; background: currentColor; flex: none; }
+.chip.ok { color: var(--ok); background: var(--ok-dim); }
+.chip.ok::before { border-radius: 50%; }
+.chip.warn { color: var(--warn); background: var(--warn-dim); }
+.chip.warn::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.chip.risk { color: var(--risk); background: var(--risk-dim); }
+.chip.info { color: var(--info); background: var(--info-dim); }
+.chip.info::before { transform: rotate(45deg); width: .4rem; height: .4rem; }
+.chip.neutral { color: var(--text-dim); background: var(--surface-alt); border-color: var(--border-bright); }
+.chip.neutral::before { border-radius: 1px; opacity: .7; }
+
+/* ── Sticky / Side TOC ── */
+.hd-toc {
+  position: sticky;
+  top: 2.35rem;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 0 max(var(--s-5), (100% - var(--page-w)) / 2 + var(--s-5));
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.hd-toc > div {
+  display: flex;
+  flex: 1;
+  gap: var(--s-1);
+  min-width: 0;
+  padding: var(--s-2) 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hd-toc > div::-webkit-scrollbar { display: none; }
+.hd-toc a {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  text-decoration: none;
+  padding: var(--s-1) var(--s-2);
+  border-radius: var(--r-1);
+  white-space: nowrap;
+}
+.hd-toc a:hover { color: var(--text); }
+.hd-toc a[aria-current] { color: var(--text); background: var(--accent-dim); }
+.hd-toc .pos {
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.hd-toc a.sub { display: none; }
+:where(body:has(> .hd-toc) main [id]) { scroll-margin-top: 5.5rem; }
+
+@media screen and (min-width: 82rem) {
+  body:has(> .hd-toc[data-layout="side"]) main {
+    margin-left: max(15.5rem, (100% - var(--page-w)) / 2);
+    max-width: min(var(--page-w), 100% - 16.5rem);
+  }
+  .hd-toc[data-layout="side"] {
+    position: fixed;
+    inset: 2.5rem auto 0 0;
+    width: 14.5rem;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-2);
+    padding: var(--s-5) var(--s-4);
+    border-bottom: 0;
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+  }
+  .hd-toc[data-layout="side"] > div { flex: none; flex-direction: column; gap: 2px; padding: 0; overflow: visible; }
+  .hd-toc[data-layout="side"] a { white-space: normal; padding: var(--s-1) var(--s-2); }
+  .hd-toc[data-layout="side"] a.sub { display: block; padding-left: calc(var(--s-2) + 1rem); font-size: .7rem; }
+  .hd-toc[data-layout="side"] .pos { order: -1; padding: 0 var(--s-2); }
+}
+
+/* ── Semantic Callouts (def, theorem, tip, warn, pitfall, note, example) ── */
+.hd-callout {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+  max-width: var(--measure);
+}
+.hd-callout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.hd-callout-title { font-weight: 600; color: var(--text); }
+.hd-callout[data-kind="def"] { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.hd-callout[data-kind="theorem"] { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); background: color-mix(in srgb, var(--info-dim) 35%, var(--surface)); }
+.hd-callout[data-kind="tip"] { border-color: color-mix(in srgb, var(--ok) 40%, var(--border)); }
+.hd-callout[data-kind="warn"] { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.hd-callout[data-kind="pitfall"] { border-color: color-mix(in srgb, var(--risk) 45%, var(--border)); }
+.hd-callout > :is(p, ul, ol) { max-width: 100%; }
+
+/* ── Tufte Margin Sidenotes (lecture-notes & paper) ── */
+.hd-sidenote-ref {
+  font: 600 .7rem var(--font-mono);
+  color: var(--accent);
+  vertical-align: super;
+  margin-left: 1px;
+  user-select: none;
+}
+.hd-sidenote {
+  display: block;
+  margin: var(--s-2) 0 var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-alt);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 var(--r-1) var(--r-1) 0;
+  font-size: var(--t-small);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.hd-sidenote-lbl {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  margin-right: var(--s-2);
+}
+
+@media screen and (min-width: 68rem) {
+  .has-margin {
+    position: relative;
+    max-width: calc(var(--measure) + 19rem);
+    padding-right: 19rem;
+  }
+  .has-margin :is(ul, ol):not([class]) { display: block; }
+  .has-margin :is(ul, ol):not([class]) > li + li { margin-top: var(--s-2); }
+  .has-margin .hd-sidenote {
+    float: right;
+    clear: right;
+    width: 17rem;
+    margin: 0 -19rem var(--s-4) 0;
+    background: transparent;
+    border-left: 1px solid var(--border-bright);
+    border-radius: 0;
+    padding: 0 0 0 var(--s-3);
+    font-size: .84rem;
+  }
+  .has-margin .hd-callout .hd-sidenote {
+    float: none;
+    width: auto;
+    margin: var(--s-2) 0 0;
+    background: var(--surface-alt);
+    border-left: 2px solid var(--accent);
+    border-radius: 0 var(--r-1) var(--r-1) 0;
+    padding: var(--s-2) var(--s-3);
+  }
+}
+
+/* ── Code Card (<hd-code>) ── */
+.hd-code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  max-width: 100%;
+}
+.hd-code-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--border);
+  font: 500 var(--t-label) var(--font-mono);
+  color: var(--text-dim);
+}
+.hd-code-file { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.hd-code-lang {
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  padding: 1px 6px;
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  font-size: .68rem;
+}
+.hd-code-copy { margin-left: auto; padding: 2px var(--s-2); font-size: .7rem; }
+.hd-code pre {
+  margin: 0;
+  padding: var(--s-3) var(--s-4);
+  overflow-x: auto;
+  font: 500 var(--t-small)/1.55 var(--font-mono);
+  font-variant-ligatures: none;
+  border: 0;
+  background: transparent;
+}
+.hd-code .hl {
+  display: inline-block;
+  min-width: calc(100% + 2 * var(--s-4));
+  margin: 0 calc(-1 * var(--s-4));
+  padding: 0 var(--s-4);
+  background: var(--accent-dim);
+  border-left: 2px solid var(--accent);
+}
+:where(pre) {
+  font: 500 var(--t-small)/1.55 var(--font-mono);
+  font-variant-ligatures: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  overflow-x: auto;
+}
+
+/* ── Bento / Cheatsheet / Cards / Recipe Grids ── */
+.bento {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: var(--s-4);
+  align-items: start;
+}
+.bento.dense {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: var(--s-3);
+}
+.bento.cols-2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  display: grid;
+  gap: var(--s-3);
+  align-content: start;
+}
+.card.span-2 { grid-column: span 1; }
+@media (min-width: 56rem) {
+  .card.span-2 { grid-column: span 2; }
+}
+.card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  padding-bottom: var(--s-2);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Definition contrast split (Example vs Non-Example, Intuition vs Formal) */
+.split {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s-4);
+}
+
+/* Recipe cards & numbered step lists (Cookbook) */
+.recipe {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-5);
+  display: grid;
+  gap: var(--s-4);
+}
+.recipe-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-2);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--s-3);
+}
+.recipe-n {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  margin-right: var(--s-2);
+}
+.recipe-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: var(--s-3);
+}
+.recipe-box {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: var(--r-1);
+  padding: var(--s-3);
+  display: grid;
+  gap: var(--s-1);
+  align-content: start;
+}
+.steps {
+  list-style: none;
+  padding: 0;
+  counter-reset: step;
+  display: grid;
+  gap: var(--s-3);
+  max-width: var(--measure);
+}
+.steps > li {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr);
+  gap: var(--s-3);
+  align-items: start;
+}
+.steps > li::before {
+  content: counter(step);
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  font: 600 var(--t-label) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Tables & Comparison Matrices ── */
+.hd-table {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  background: var(--surface);
+}
+.hd-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--t-small);
+  font-variant-numeric: tabular-nums;
+}
+.hd-table th, .hd-table td {
+  padding: var(--s-2) var(--s-3);
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.hd-table thead th {
+  background: var(--surface-alt);
+  font: 600 var(--t-label)/1.3 var(--font-mono);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  position: sticky;
+  top: 0;
+}
+.hd-table tbody th { font-weight: 600; color: var(--text); }
+.hd-table tbody tr:last-child > * { border-bottom: 0; }
+.hd-table .num { text-align: right; font-family: var(--font-mono); }
+.hd-table td small { display: block; color: var(--text-dim); font-size: .8rem; margin-top: 2px; }
+.hd-table td code, .hd-table th code { overflow-wrap: anywhere; }
+.hd-table.compact th, .hd-table.compact td { padding: .35rem var(--s-2); font-size: .84rem; }
+
+/* ── KPI Strip & Data Visualizations ── */
+.kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+.kpi {
+  flex: 1 1 13rem;
+  background: var(--surface);
+  padding: var(--s-4);
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: var(--s-2);
+  min-width: 0;
+}
+.kpi .val {
+  font: 600 2.25rem/1.05 var(--font-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.03em;
+}
+.kpi .unit { font-size: .5em; font-weight: 500; color: var(--text-dim); }
+.hd-waffle { align-self: end; width: 10.5rem; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-waffle text { fill: var(--text-dim); dominant-baseline: central; }
+.hd-bars { align-self: end; width: 100%; max-width: 17rem; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-bars text { fill: var(--text-dim); dominant-baseline: central; }
+.hd-bars rect { fill: var(--border-bright); }
+.hd-bars .hot { fill: var(--accent); }
+.hd-bars .hot + text { fill: var(--text); font-weight: 600; }
+.hd-stack { width: 100%; height: auto; font: 500 13px var(--font-mono); overflow: visible; }
+.hd-stack rect { fill: var(--border-bright); stroke: var(--bg); stroke-width: 2; }
+.hd-stack rect.hot { fill: var(--accent); }
+.hd-stack text { fill: var(--text-dim); text-anchor: middle; dominant-baseline: central; }
+.ann { fill: none; stroke: var(--text-dim); stroke-width: 1; }
+
+/* ── Figures, Frames & Inline SVG Diagrams ── */
+figure { display: grid; gap: var(--s-2); }
+figcaption { font-size: var(--t-small); color: var(--text-dim); max-width: 68ch; }
+.fig-n {
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  margin-right: var(--s-2);
+}
+.frame {
+  background: var(--stage), var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-4);
+  overflow-x: auto;
+}
+.hd-svg { display: block; width: 100%; height: auto; min-width: var(--hd-min, 0); }
+.hd-flow { max-width: var(--hd-max, 100%); margin-inline: auto; }
+.hd-n .sh { fill: url(#hd-node); stroke: var(--border-bright); stroke-width: 1.5; }
+.hd-n.is-key .sh { stroke: var(--accent); stroke-width: 2; }
+.hd-n.is-hot .sh { fill: var(--accent-dim); stroke: var(--accent); stroke-width: 2; }
+.hd-n.is-muted .sh { stroke-dasharray: 5 4; opacity: .75; }
+.hd-n text { fill: var(--text); font: 600 14px var(--font-body); text-anchor: middle; dominant-baseline: central; }
+.hd-n text.sub { fill: var(--text-dim); font: 500 12px var(--font-mono); }
+.hd-e { fill: none; stroke: var(--border-bright); stroke-width: 1.75; marker-end: url(#hd-ah); }
+.hd-e.is-hot { stroke: var(--accent); stroke-width: 2.5; }
+.hd-e.is-async, .hd-e.is-dashed { stroke-dasharray: 6 4; }
+.hd-el {
+  fill: var(--text-dim);
+  font: 500 12px var(--font-mono);
+  text-anchor: middle;
+  dominant-baseline: central;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 5px;
+  stroke-linejoin: round;
+}
+.hd-el.l { text-anchor: end; }
+.hd-el.r { text-anchor: start; }
+
+/* Linked highlighting (data-ref) */
+.hd-ref {
+  text-decoration: underline dotted var(--accent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.is-dimmed { opacity: .28 !important; transition: opacity var(--fast) var(--ease); }
+.is-lit .sh { stroke: var(--accent) !important; stroke-width: 2.5 !important; }
+.is-lit.hd-e { stroke: var(--accent) !important; stroke-width: 2.75 !important; }
+.is-lit.hd-ref { background: var(--accent-dim); border-radius: 2px; }
+
+/* Steppers (.hd-steps) */
+.hd-steps [data-s]:not(.on) { opacity: .18; transition: opacity var(--med) var(--ease); }
+.hd-steps [data-s].on { opacity: 1; transition: opacity var(--med) var(--ease); }
+.hd-steps .hd-n.now .sh { stroke: var(--accent); stroke-width: 2.25; }
+.hd-steps .hd-e.now { stroke: var(--accent); stroke-width: 2.5; }
+.hd-player {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.hd-cap { grid-column: 1 / -1; list-style: none; padding: 0; min-height: 2.6em; font-size: var(--t-small); }
+.hd-cap li::before {
+  content: attr(data-n);
+  font: 600 var(--t-label) var(--font-mono);
+  color: var(--accent);
+  margin-right: var(--s-2);
+}
+.hd-player input[type="range"] { accent-color: var(--accent); min-width: 0; }
+
+/* Small Multiples (.cases) */
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: var(--s-3); }
+.case {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3);
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+}
+
+/* ── Filter Bar & Depth Toggle (Cookbook, Feature Map, Explanation) ── */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+}
+.filter-bar input[type="search"] {
+  flex: 1 1 14rem;
+  font: 400 var(--t-small) var(--font-body);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-bright);
+  border-radius: var(--r-1);
+  padding: var(--s-1) var(--s-3);
+}
+.filter-tags { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.filter-count { font: 500 var(--t-label) var(--font-mono); color: var(--text-dim); margin-left: auto; }
+.is-hidden { display: none !important; }
+
+/* Depth toggle (ELI5 / Deep Dive) */
+.depth-bar { display: inline-flex; gap: var(--s-1); align-items: center; }
+[data-depth-mode="eli5"] [data-depth="deep"] { display: none; }
+[data-depth-mode="deep"] [data-depth="eli5"] { display: none; }
+
+/* ── Collapsible Folds (Self-check quiz, proofs, details) ── */
+details.fold, details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-2);
+  padding: var(--s-3) var(--s-4);
+  max-width: var(--measure);
+}
+details summary {
+  cursor: pointer;
+  font: 600 var(--t-small)/1.5 var(--font-body);
+  color: var(--text);
+  list-style: none;
+  display: block;
+  position: relative;
+  padding-left: 1.25rem;
+}
+details summary::-webkit-details-marker { display: none; }
+details summary::before {
+  content: '▸';
+  position: absolute;
+  left: 0;
+  top: 0;
+  font-family: var(--font-mono);
+  color: var(--accent);
+  transition: transform var(--fast) var(--ease);
+}
+details[open] summary::before { transform: rotate(90deg); }
+details[open] > :not(summary) { margin-top: var(--s-3); }
+
+/* ── Visible Sources Footer ── */
+.sources {
+  border-top: 1px solid var(--border);
+  padding-top: var(--s-4);
+  display: grid;
+  gap: var(--s-2);
+  font-size: var(--t-small);
+  color: var(--text-dim);
+}
+
+/* ── First-Class Print / PDF Stylesheet ── */
+@media print {
+  @page { margin: 1.4cm; }
+  :where(:root[data-archetype="cheatsheet"]) { font-size: 13px; }
+  :where(:root),
+  :where(:root[data-register="paper"]),
+  :where(:root[data-register="instrument"]),
+  :where(:root[data-register="blueprint"]),
+  :where(:root[data-register="editorial"]) {
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-alt: #f5f5f3;
+    --border: #d0d0ca;
+    --border-bright: #70706b;
+    --text: #111111;
+    --text-dim: #444444;
+    --accent: #1d3ea8;
+    --accent-dim: #eef2ff;
+    --ok: #155e34;
+    --warn: #734c00;
+    --risk: #9e2416;
+    --info: #124f72;
+    --node-top: #ffffff;
+  }
+  .hd-util, .hd-toc, .filter-bar, .depth-bar, .hd-code-copy, .hd-player button, .hd-player input { display: none !important; }
+  body:has(> .hd-toc[data-layout="side"]) main { margin-left: 0 !important; max-width: 100% !important; }
+  main { max-width: 100%; padding: 0; gap: var(--s-4); }
+  .frame { background: #ffffff; overflow: visible; padding: var(--s-3); }
+  .hd-svg { min-width: 0 !important; }
+  .card, .recipe, .hd-callout, .hd-code, .kpi, .case, figure, tr { break-inside: avoid; }
+  h1, h2, h3, .sec-head { break-after: avoid; }
+  .has-margin { padding-right: 0; max-width: none; }
+  .has-margin .hd-sidenote {
+    float: none;
+    width: auto;
+    margin: var(--s-2) 0;
+    padding: var(--s-2) var(--s-3);
+    background: #f7f7f5;
+    border-left: 2px solid var(--border-bright);
+  }
+  .hd-steps [data-s]:not(.on) { opacity: 1 !important; }
+  [data-depth="eli5"], [data-depth="deep"] { display: block !important; }
+  details > :not(summary) { display: block !important; }
+  a[href^="http"]::after { content: " (" attr(href) ")"; font-size: .75em; color: var(--text-dim); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <marker id="hd-ah" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M0 0L10 5L0 10z" fill="context-stroke"/></marker>
+    <linearGradient id="hd-node" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--node-top)"/><stop offset="1" style="stop-color:var(--surface)"/></linearGradient>
+    <pattern id="hd-w-on" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="8" height="8" rx="1.5" style="fill:var(--accent)"/></pattern>
+    <pattern id="hd-w-off" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1.5" y="1.5" width="7" height="7" rx="1.5" style="fill:none;stroke:var(--text-dim)"/></pattern>
+  </defs>
+</svg>
+
+  <nav class="hd-toc" data-layout="side" aria-label="Table of contents"><div><a href="#sec-overview">Overview</a><a href="#sec-setup">Setup</a><a href="#sec-lazy-nav">Lazy Activation &amp; Navigation</a><a href="#sec-tools">Tool Reference &amp; Budgets</a><a href="#sec-workflows">Natural-Language Workflows</a><a href="#sec-compare">Tool Comparison</a><a href="#sec-skills-subagents">Skills &amp; Subagents</a><a href="#sec-limits">Limits, Freshness &amp; Privacy</a><a href="#sec-benchmark">Exploratory Benchmark</a><a href="#sec-troubleshooting">Troubleshooting</a></div><span class="pos"></span></nav>
+  <main>
+    <header class="doc-head">
+      <p class="eyebrow">Agent Kit · Optional Local Graph Navigation</p>
+      <h1>CRG &amp; Graphify — Local Graph Navigation Guide</h1>
+      <p class="lead">How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with lazy tool activation, strict output budgets, preserved /skill:call-graph behavior, zero auto-indexing, and an exploratory single-snapshot benchmark.</p>
+      <p class="meta"><span>CRG 2.4.0.1 · Graphify Routing · 6 Read-Only Tools · Zero Auto-Indexing · Offline &amp; Print-Ready</span></p>
+      <p class="tldr"><strong>Summary:</strong> Install CRG optionally with node kit.mjs install-crg (requires uv), build indexes manually, and rely on /navigation routing to suggest an existing usable Graphify graph for context or crg_enable for change analysis—never auto-indexing and always verifying against LSP, source, and tests.</p>
+    </header>
+    <section id="sec-overview">
+      <div class="sec-head"><p class="hd-label caps">01 · Overview</p><h2>Architecture &amp; Safety Contract</h2></div>
+<p>Agent Kit ships an optional integration for <strong>code-review-graph (CRG)</strong>—a local code-knowledge graph CLI pinned at <code>2.4.0.1</code>. Rather than running a background indexer or inflating every prompt with extra tool schemas, the kit keeps CRG strictly <strong>opt-in, read-only, lazy-loaded, and bounded</strong>.</p>
+<div class="kpis">
+<div class="kpi"><span class="hd-label">Pinned CLI Version</span><span class="val">2.4.0.1<span class="unit">via uv tool</span></span></div>
+<div class="kpi"><span class="hd-label">Read-Only Tools</span><span class="val">6<span class="unit">behind crg_enable</span></span></div>
+<div class="kpi"><span class="hd-label">Default Char Budget</span><span class="val">4,000<span class="unit">max 20,000</span></span></div>
+<div class="kpi"><span class="hd-label">Default Item Limit</span><span class="val">10<span class="unit">max 50</span></span></div>
+</div>
+<p>As shown in <a href="#fig-crg-arch">Fig. 1</a>, indexing and querying are strictly separated. You build or refresh <code>.code-review-graph/graph.db</code> manually at the repository root. Inside Pi, <code>crg-lazy.ts</code> checks that the index exists, invokes the CLI via <code>execFile</code> without a shell, strips <code>CRG_DATA_DIR</code>, pins <code>--repo &lt;cwd&gt;</code>, queries <code>status --json</code> for commit freshness, and clips the output to your character budget.</p>
+<figure id="fig-crg-arch">
+<div class="frame"><svg class="hd-svg hd-flow" style="--hd-max:1441px;--hd-min:1074px" viewBox="0 0 1253 150" role="img" aria-label="Code Review Graph architecture from manual CLI indexing to bounded read-only Pi responses"><path class="hd-e" d="M225 65C294.5 65 294.5 65 364 65"/><path class="hd-e is-dashed" d="M557 65C626.5 65 626.5 65 696 65"/><path class="hd-e" d="M889 65C958.5 65 958.5 65 1028 65"/><g class="hd-n" transform="translate(32 32)"><rect class="sh" width="193" height="66" rx="6"/><text x="96.5" y="24">Manual CLI</text><text class="sub" x="96.5" y="45">build / update</text></g><g class="hd-n is-store" transform="translate(364 32)"><path class="sh" d="M0 10V56A96.5 10 0 0 0 193 56V10"/><ellipse class="sh" cx="96.5" cy="10" rx="96.5" ry="10"/><text x="96.5" y="29">.code-review-graph/</text><text class="sub" x="96.5" y="50">graph.db (SQLite)</text></g><g class="hd-n is-hot" transform="translate(696 32)"><rect class="sh" width="193" height="66" rx="6"/><text x="96.5" y="24">crg-lazy.ts</text><text class="sub" x="96.5" y="45">execFile · no shell</text></g><g class="hd-n is-key" transform="translate(1028 32)"><rect class="sh" width="193" height="66" rx="6"/><text x="96.5" y="24">Bounded Text</text><text class="sub" x="96.5" y="45">freshness + ≤ maxChars</text></g><text class="hd-el" x="295" y="53">Write index</text><text class="hd-el" x="627" y="53">Read-only query</text><text class="hd-el" x="959" y="53">Dedupe &amp; clip</text></svg></div>
+<figcaption><span class="fig-n">Fig. 1</span>Agent Kit never indexes automatically: Pi only queries a pre-built .code-review-graph/graph.db in the active working directory and returns bounded text.</figcaption>
+</figure>
+<h3>What Agent Kit Guarantees</h3>
+<ul>
+  <li><strong>Opt-in install only:</strong> Normal <code>node kit.mjs install</code> and <code>update</code> never install CRG, even when online.</li>
+  <li><strong>Zero auto-indexing:</strong> Loading <code>crg-lazy.ts</code> never runs the CLI, never creates <code>.code-review-graph/</code>, and never starts a file watcher. No tool call can pass <code>build</code>, <code>index</code>, <code>update</code>, <code>watch</code>, or <code>init</code> (<code>test/crg.test.mjs</code>). Graphify routing in <code>workflow.ts</code> likewise never runs Graphify or creates <code>graphify-out/</code>—it only checks that <code>graphify-out/graph.json</code> is a non-empty file via <code>statSync()</code>.</li>
+  <li><strong>Hard execution bounds:</strong> Each CLI call uses <code>execFile(&quot;code-review-graph&quot;, args, ...)</code> with no shell, a <code>15 s</code> timeout, a <code>2 MB</code> stdout buffer limit, and <code>windowsHide: true</code> to avoid console pop-ups on Windows.</li>
+  <li><strong>Repo-pinned reads:</strong> <code>crg-lazy.ts</code> deletes <code>CRG_DATA_DIR</code> from the subprocess environment and passes <code>--repo &lt;cwd&gt;</code> on every call so the CLI cannot silently query a different repository's index.</li>
+  <li><strong>Advisory guidance only:</strong> Workflow hints and subagent routing never auto-enable <code>crg_enable</code>, block searches, or fail a session when CRG is missing.</li>
+</ul>
+    </section>
+    <section id="sec-setup">
+      <div class="sec-head"><p class="hd-label caps">02 · Setup</p><h2>Install with uv, Build, Update &amp; Reload</h2></div>
+<p>CRG runs as an isolated Python tool managed by <code>uv</code>. Follow these steps once per machine and once per repository you want to query.</p>
+<ol class="steps">
+  <li><div><p><strong>Confirm <code>uv</code> is on <code>PATH</code>.</strong></p>
+<p>Verify Astral's <code>uv</code> tool manager is installed before running the kit installer.</p>
+<ul>
+  <li><strong>macOS / Linux / WSL:</strong> <code>uv --version</code> (install from Astral if missing).</li>
+  <li><strong>Windows PowerShell:</strong> <code>uv --version</code> (reopen Windows Terminal after installation so <code>PATH</code> updates).</li>
+</ul></div></li>
+  <li><div><p><strong>Install the pinned CRG CLI.</strong></p>
+<p>Run this from the <code>agent-kit</code> repository root:</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">sh</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="sh">node kit.mjs install-crg</code></pre></figure>
+<p>Under the hood (<code>lib/crg.mjs</code>), this runs <code>uv tool install code-review-graph==2.4.0.1</code>. It accepts <strong>no flags</strong>—passing <code>--offline</code> exits immediately with an error before calling <code>uv</code>.</p></div></li>
+  <li><div><p><strong>Verify <code>PATH</code> and version with <code>doctor</code>.</strong></p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">sh</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="sh">code-review-graph --version
+node kit.mjs doctor</code></pre></figure>
+<p><code>doctor</code> runs <code>checkCrg()</code> as an optional check: it prints <code>[OK] code-review-graph 2.4.0.1</code> on an exact match, or <code>[WARN]</code> if missing, unreadable, or a different version. Missing CRG never fails <code>doctor</code>.</p></div></li>
+  <li><div><p><strong>Build the local index at your target repository root.</strong></p>
+<p>From the root of the project you plan to inspect:</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">sh</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="sh">code-review-graph build</code></pre></figure>
+<p>This creates <code>.code-review-graph/graph.db</code>. Add <code>.code-review-graph/</code> to <code>.gitignore</code> so the local SQLite database is never committed.</p></div></li>
+  <li><div><p><strong>Update the index after commits or pulls.</strong></p>
+<p>Run an incremental refresh from the same repository root (or re-run <code>build</code> for a full rebuild):</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">sh</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="sh">code-review-graph update
+code-review-graph update --base main --brief</code></pre></figure>
+<p><code>--base</code> overrides the git diff base (default is the commit the graph was last built at), and <code>--brief</code> prints a concise risk summary after re-parsing changed files.</p></div></li>
+  <li><div><p><strong>Restart or reload Pi from the repository root.</strong></p>
+<p>Restart Pi after installing CRG so it sees the updated <code>PATH</code>. Open Pi with its working directory at the repo root containing <code>.code-review-graph/graph.db</code>. If you also updated <code>agent-kit</code> itself locally, sync kit files first with <code>node kit.mjs update --no-pull --offline</code>.</p></div></li>
+</ol>
+<aside class="hd-callout" data-kind="warn"><div class="hd-callout-head"><span class="chip warn">Warning</span><span class="hd-callout-title">Working-Directory Rule &amp; Offline Setup</span></div>
+<p><code>install-crg</code> needs network access to fetch <code>code-review-graph==2.4.0.1</code> via <code>uv</code>. Once built, <strong>querying an existing index works 100% offline</strong>. Because <code>crg-lazy.ts</code> checks <code>&lt;cwd&gt;/.code-review-graph/graph.db</code> directly, starting Pi in a subdirectory without its own index returns <code>No existing CRG index at &lt;cwd&gt;/.code-review-graph/graph.db</code> without invoking the CLI.</p>
+</aside>
+<h3>Quick CLI Check</h3>
+<p>You can inspect index freshness directly in a terminal using the exact read-only probe Agent Kit uses:</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">sh</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="sh">code-review-graph status --repo . --json</code></pre></figure>
+    </section>
+    <section id="sec-lazy-nav">
+      <div class="sec-head"><p class="hd-label caps">03 · Lazy Activation &amp; Navigation</p><h2>Deferred Loading, Modes &amp; Stats</h2></div>
+<p>To avoid spending context tokens on tool schemas when you only need <code>grep</code> or LSP, <code>resources/extensions/crg-lazy.ts</code> registers all six CRG tools through the shared <code>lazyTools()</code> helper (<code>resources/extensions/lib/lazy-tools.ts</code>).</p>
+<p><a href="#fig-lazy-lifecycle">Fig. 2</a> traces the activation lifecycle across turns and sessions.</p>
+<figure id="fig-lazy-lifecycle">
+<div class="frame"><svg class="hd-svg hd-flow" style="--hd-max:1375px;--hd-min:1026px" viewBox="0 0 1196 150" role="img" aria-label="Lazy activation lifecycle of crg_enable across session start, activation, and reset"><path class="hd-e" d="M210 65C280 65 280 65 350 65"/><path class="hd-e" d="M528 65C598 65 598 65 668 65"/><path class="hd-e is-dashed" d="M846 65C916 65 916 65 986 65"/><path class="hd-e is-dashed" d="M1075 98V134H439V98"/><g class="hd-n" transform="translate(32 32)"><rect class="sh" width="178" height="66" rx="6"/><text x="89" y="24">session_start</text><text class="sub" x="89" y="45">Reconcile allowlist</text></g><g class="hd-n is-key" transform="translate(350 32)"><rect class="sh" width="178" height="66" rx="6"/><text x="89" y="24">crg_enable</text><text class="sub" x="89" y="45">6 tools deferred</text></g><g class="hd-n is-hot" transform="translate(668 32)"><rect class="sh" width="178" height="66" rx="6"/><text x="89" y="24">Next Request</text><text class="sub" x="89" y="45">Allowed crg_* active</text></g><g class="hd-n is-muted" transform="translate(986 32)"><rect class="sh" width="178" height="66" rx="6"/><text x="89" y="24">New Session</text><text class="sub" x="89" y="45">Hide tools again</text></g><text class="hd-el" x="280" y="53">Hide active subset</text><text class="hd-el" x="598" y="53">Model calls crg_enable</text><text class="hd-el" x="916" y="53">session_start</text><text class="hd-el" x="757" y="124">Restore stub</text></svg></div>
+<figcaption><span class="fig-n">Fig. 2</span>Only crg_enable is exposed at session start; calling it activates the allowed CRG subset starting on the next model request and resets cleanly on a new session.</figcaption>
+</figure>
+<h3>Allowlist &amp; Reset Behavior</h3>
+<ul>
+  <li><strong>Next-request visibility:</strong> Calling <code>crg_enable</code> unlocks the allowed <code>crg_*</code> tools for the <strong>next model request</strong>, not retroactively inside the same turn. Calling it again returns <code>CRG already enabled.</code></li>
+  <li><strong>Zero privilege escalation:</strong> <code>lazyTools()</code> defers only whichever <code>crg_*</code> subset is already present in the session's active tool list. If a restricted subagent allows only <code>crg_search</code>, calling <code>crg_enable</code> enables only <code>crg_search</code>.</li>
+  <li><strong>Zero-tool drop:</strong> If no <code>crg_*</code> tools are allowed, <code>crg_enable</code> removes itself on <code>session_start</code>/<code>before_agent_start</code>. Calling it throws <code>CRG tools are unavailable or restricted.</code></li>
+  <li><strong>Session reset:</strong> Every <code>session_start</code> collapses previously enabled CRG tools back behind <code>crg_enable</code>.</li>
+</ul>
+<h3><code>/navigation</code> Modes &amp; CRG Guidance</h3>
+<p><code>resources/extensions/workflow.ts</code> tracks both LSP and CRG tool availability and prints them on every <code>/navigation</code> command:</p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">text</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="text">Navigation: auto | LSP tools: deferred | CRG tools: deferred</code></pre></figure>
+<p>CRG availability uses three exact states:</p>
+<div class="hd-table compact"><table><thead><tr><th>State</th><th>Condition in <code>pi.getActiveTools()</code></th></tr></thead><tbody><tr><td><code>deferred</code></td><td><code>crg_enable</code> is active and none of the six <code>crg_*</code> query tools are active</td></tr><tr><td><code>available</code></td><td>At least one <code>crg_*</code> tool other than <code>crg_enable</code> is active</td></tr><tr><td><code>unavailable</code></td><td>Neither <code>crg_enable</code> nor any <code>crg_*</code> query tool is active</td></tr></tbody></table></div>
+<div class="hd-table compact"><table><thead><tr><th>Command</th><th>Mode / Effect</th><th>Graph Routing Emitted?</th></tr></thead><tbody><tr><td><code>/navigation auto</code></td><td>Default. Adapts guidance to prompt intent and available tools</td><td><code>graphRoute()</code> when cues match (<code>CRG</code> and/or usable <code>Graphify</code>)</td></tr><tr><td><code>/navigation text</code></td><td>Prefers <code>grep</code>/<code>find</code>/<code>ls</code> and targeted reads</td><td><span class="chip neutral">No</span> Suppressed</td></tr><tr><td><code>/navigation semantic</code></td><td>Prefers available LSP tools with text fallback</td><td><code>graphRoute()</code> when cues match (<code>CRG</code> and/or usable <code>Graphify</code>)</td></tr><tr><td><code>/navigation off</code></td><td>Disables system-prompt navigation guidance while keeping counters</td><td><span class="chip neutral">No</span> Suppressed</td></tr><tr><td><code>/navigation stats</code></td><td>Prints session call/token counts plus branch provider usage</td><td>Status line only</td></tr><tr><td><code>/navigation reset</code></td><td>Clears navigation counters without changing mode</td><td>Status line only</td></tr></tbody></table></div>
+<h3>Graphify vs CRG Routing (<code>graphRoute()</code>)</h3>
+<p>In <code>auto</code> and <code>semantic</code> modes, <code>resources/extensions/lib/graph-intent.ts</code> separates <strong>context</strong> prompts from <strong>change-analysis</strong> prompts and appends an LSP precision hint plus a source/test verification reminder:</p>
+<div class="hd-table compact"><table><thead><tr><th>Prompt Cue</th><th>Regex / Trigger</th><th>Gate Required</th><th>Emitted Guidance</th></tr></thead><tbody><tr><td><strong>Change analysis</strong> (<code>graphIntentCue</code> or <code>changeCue</code>)</td><td><code>impact</code>, <code>blast radius</code>, <code>dependencies</code>, <code>dependents</code>, <code>depends on</code>, <code>dependency graph/discovery/chain/map</code>, <code>cross-module</code>, <code>across modules</code>, <code>refactor(s/ing)</code>, <code>review(s/ing)</code></td><td>CRG is <code>available</code> or <code>deferred</code></td><td><code>For change analysis, consider active CRG tools.</code> (or <code>crg_enable</code>)</td></tr><tr><td><strong>Context / overview</strong> (<code>overviewCue</code>)</td><td><code>architecture</code>, <code>onboarding</code>, <code>overview</code>, <code>docs</code>, <code>documentation</code>, or <code>explain/understand/walk me through [how] [the|this|our] repo(sitory)/codebase/system/project/module(s)/application/app/service</code></td><td>No <code>--no-graphify</code>, <code>read</code> active, and <code>statSync(cwd/graphify-out/graph.json)</code> is a non-empty file</td><td><code>For context, consult Graphify (graphify-out/graph.json) only if usable.</code></td></tr><tr><td><strong>Both cues match</strong></td><td>e.g. <em>"Explain the architecture and assess impact"</em></td><td>Both gates above pass</td><td>Appends <code>Use both only for distinct gaps.</code></td></tr><tr><td><strong>No cue match</strong></td><td>e.g. <em>"Explain foo"</em> or <em>"Find <code>CRG_DATA_DIR</code>"</em></td><td>—</td><td>No CRG or Graphify routing emitted</td></tr></tbody></table></div>
+<aside class="hd-callout" data-kind="note"><div class="hd-callout-head"><span class="chip neutral">Note</span><span class="hd-callout-title">No Auto-Indexing &amp; `/skill:call-graph` Bypass</span></div>
+<p>Routing <strong>never</strong> indexes automatically: <code>workflow.ts</code> only runs <code>statSync()</code> on <code>graphify-out/graph.json</code> (it does not invoke Graphify or parse JSON, hence <em>"only if usable"</em>) and never runs <code>code-review-graph build</code>/<code>update</code>. Prompts starting with <code>/skill:call-graph</code> or <code>&lt;skill name=&quot;call-graph&quot;</code> skip navigation injection completely so the skill preserves its own Turn 1 probe and <code>LSP &gt; Graphify &gt; Search</code> contract.</p>
+</aside>
+<aside class="hd-callout" data-kind="pitfall"><div class="hd-callout-head"><span class="chip risk">Pitfall</span><span class="hd-callout-title">What `/navigation stats` Counts (and Omits)</span></div>
+<p><code>/navigation stats</code> tracks four buckets: <code>search</code> (<code>grep</code>/<code>find</code>/<code>ls</code>), <code>targeted</code> (<code>read</code> with <code>limit</code>), <code>unbounded</code> (<code>read</code> without <code>limit</code>), and <code>lsp</code> (<code>lsp_*</code>), estimating tokens as <code>Math.ceil(chars / 4)</code>. <strong>It does not have a dedicated <code>crg</code> counter bucket.</strong> CRG tool results are still reflected in the separate <code>Provider usage (whole branch, N assistant messages)</code> totals.</p>
+</aside>
+<p><strong>Worker override:</strong> In delegated worker tasks, put <code>[kit-navigation:auto]</code>, <code>[kit-navigation:text]</code>, <code>[kit-navigation:semantic]</code>, or <code>[kit-navigation:off]</code> on its own line in the initial prompt. <code>workflow.ts</code> applies it before the worker's first turn without changing parent or sibling sessions (inspect with <code>kit_worker_status</code>).</p>
+    </section>
+    <section id="sec-tools">
+      <div class="sec-head"><p class="hd-label caps">04 · Tool Reference &amp; Budgets</p><h2>The Six Read-Only CRG Tools</h2></div>
+<p>Once enabled by <code>crg_enable</code>, six tools become available. Every tool calls <code>withCrgRepo()</code> to pin <code>--repo &lt;cwd&gt;</code> and checks <code>&lt;cwd&gt;/.code-review-graph/graph.db</code> before running.</p>
+<div class="hd-table compact"><table><thead><tr><th>Tool</th><th>CLI Subcommand</th><th>Required</th><th>Optional Parameters</th><th>Limit Enforcement</th></tr></thead><tbody><tr><td><code>crg_search</code></td><td><code>search --limit &lt;N&gt; -- &lt;query&gt;</code></td><td><code>query</code></td><td><code>limit</code>, <code>maxChars</code>, <code>expand</code></td><td>CLI <code>--limit</code> + formatter</td></tr><tr><td><code>crg_callers</code></td><td><code>query callers_of -- &lt;query&gt;</code></td><td><code>query</code></td><td><code>limit</code>, <code>maxChars</code>, <code>expand</code></td><td>Formatter only</td></tr><tr><td><code>crg_callees</code></td><td><code>query callees_of -- &lt;query&gt;</code></td><td><code>query</code></td><td><code>limit</code>, <code>maxChars</code>, <code>expand</code></td><td>Formatter only</td></tr><tr><td><code>crg_tests</code></td><td><code>query tests_for -- &lt;query&gt;</code></td><td><code>query</code></td><td><code>limit</code>, <code>maxChars</code>, <code>expand</code></td><td>Formatter only</td></tr><tr><td><code>crg_impact</code></td><td><code>impact --detail-level &lt;d&gt; --max-results &lt;N&gt; [--files ...]</code></td><td>—</td><td><code>files</code> (max 50), <code>limit</code>, <code>maxChars</code>, <code>expand</code></td><td>CLI <code>--max-results</code> + formatter</td></tr><tr><td><code>crg_architecture</code></td><td><code>architecture --detail-level &lt;d&gt;</code></td><td>—</td><td><code>maxChars</code>, <code>expand</code></td><td>No <code>limit</code> param</td></tr></tbody></table></div>
+<h3>Parameter Bounds &amp; Input Validation</h3>
+<div class="hd-table compact"><table><thead><tr><th>Constraint</th><th>Default</th><th>Valid Range / Rule</th></tr></thead><tbody><tr><td><code>limit</code></td><td><code>10</code></td><td>Clamped integer <code>1</code>–<code>50</code> (<code>CRG_MAX_LIMIT</code>)</td></tr><tr><td><code>maxChars</code></td><td><code>4000</code></td><td>Clamped integer <code>500</code>–<code>20000</code> (<code>CRG_MAX_CHARS</code>)</td></tr><tr><td><code>files</code> (<code>crg_impact</code>)</td><td>omitted</td><td>Array of <code>0</code>–<code>50</code> entries (<code>CRG_MAX_FILES</code>). Omitting lets the CLI auto-detect changed files.</td></tr><tr><td><code>expand</code></td><td><code>false</code></td><td><code>false</code>: deduplicated compact lines (<code>--detail-level minimal</code>). <code>true</code>: pretty JSON (<code>--detail-level standard</code>), still clipped to <code>maxChars</code>.</td></tr><tr><td><code>query</code> / <code>file</code> text</td><td>—</td><td>Trimmed, <code>1</code>–<code>300</code> chars, single line (no <code>\r</code>, <code>\n</code>, <code>\0</code>), must not start with <code>-</code>. Passed after <code>--</code> where supported.</td></tr></tbody></table></div>
+<p>As <a href="#fig-budgets">Fig. 3</a> illustrates, CRG's default <code>4,000</code>-character budget sits comfortably at half of <code>workflow.ts</code>'s <code>8,000</code>-character large-read warning threshold, keeping graph lookups compact even on large repositories.</p>
+<figure id="fig-budgets">
+<svg class="hd-bars" style="max-width:29.16rem" viewBox="0 0 446 108" role="img" aria-label="CRG character budget bounds compared with workflow.ts large-read threshold"><text y="12">Minimum maxChars</text><rect x="270" y="5" width="1.75" height="14" rx="2"/><text x="279.75" y="12">500  chars</text><text y="40">Default maxChars</text><rect class="hot" x="270" y="33" width="14" height="14" rx="2"/><text x="292" y="40">4000  chars</text><text y="68">workflow.ts large-read threshold</text><rect x="270" y="61" width="28" height="14" rx="2"/><text x="306" y="68">8000  chars</text><text y="96">Maximum maxChars</text><rect x="270" y="89" width="70" height="14" rx="2"/><text x="348" y="96">20000  chars</text></svg>
+<figcaption><span class="fig-n">Fig. 3</span>Default CRG output (4,000 chars) stays half the size of workflow.ts's 8,000-char large-read warning while still allowing expansion up to 20,000 chars.</figcaption>
+</figure>
+<h3>Compact Output Anatomy &amp; Ambiguous Names</h3>
+<p>Every successful response starts with a bracketed header carrying the operation name and commit freshness, followed by an optional summary, operation-specific facts, deduplicated compact lines (repo-relative paths), and a reserved omission tail. <strong>Header, summary, facts, body, and tail all count strictly against <code>maxChars</code>.</strong></p>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">text</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="text">[crg impact · commit-freshness: current]
+risk: medium
+unresolved call sites: 2
+impacted files: 6
+runCrgOperation [function] resources/extensions/lib/crg.ts:207
+createCrgExtension [function] resources/extensions/crg-lazy.ts:34
+… 4 more omitted; raise limit/maxChars or set expand=true</code></pre></figure>
+<p><em>(Illustrative output shape matching <code>formatCrgResult()</code> in <code>resources/extensions/lib/crg.ts</code>.)</em></p>
+<ul>
+  <li><strong><code>crg_impact</code> facts:</strong> Prints <code>risk</code>, <code>unresolved call sites</code>, and <code>impacted files</code> when present in the CLI JSON.</li>
+  <li><strong><code>crg_architecture</code> facts:</strong> Prints <code>communities</code> count and unique <code>languages</code>.</li>
+  <li><strong>Ambiguous queries:</strong> When the CLI returns <code>status: &quot;ambiguous&quot;</code> with a <code>candidates</code> array, CRG prints retryable repo-relative <code>qualified_name</code> lines instead of failing—and drops whole lines that would exceed <code>maxChars</code> rather than truncating a qualified name mid-token.</li>
+  <li><strong>No matches / tiny budget:</strong> Prints <code>(no matches)</code> when the list is empty, or <code>(output budget too small for any item; raise maxChars)</code> if header plus omission tail leave under <code>8</code> characters.</li>
+</ul>
+<h3>Example Tool Calls</h3>
+<figure class="hd-code"><div class="hd-code-bar"><span class="hd-code-lang">json</span><button type="button" class="hd-code-copy">Copy</button></div><pre><code data-lang="json">// 1. Find a symbol by name (CLI applies --limit 10)
+{ &quot;tool&quot;: &quot;crg_search&quot;, &quot;query&quot;: &quot;runCrgOperation&quot;, &quot;limit&quot;: 10 }
+
+// 2. Trace upstream callers; retry with a qualified_name if ambiguous
+{ &quot;tool&quot;: &quot;crg_callers&quot;, &quot;query&quot;: &quot;resources/extensions/lib/crg.ts::runCrgOperation&quot; }
+
+// 3. Trace downstream callees
+{ &quot;tool&quot;: &quot;crg_callees&quot;, &quot;query&quot;: &quot;formatCrgResult&quot;, &quot;limit&quot;: 15 }
+
+// 4. Find candidate tests covering a function
+{ &quot;tool&quot;: &quot;crg_tests&quot;, &quot;query&quot;: &quot;buildCrgArgs&quot; }
+
+// 5. Blast radius for explicit changed paths (omit files to auto-detect)
+{ &quot;tool&quot;: &quot;crg_impact&quot;, &quot;files&quot;: [&quot;resources/extensions/lib/crg.ts&quot;], &quot;limit&quot;: 20, &quot;maxChars&quot;: 6000 }
+
+// 6. High-level module communities with full JSON clipped to 12,000 chars
+{ &quot;tool&quot;: &quot;crg_architecture&quot;, &quot;maxChars&quot;: 12000, &quot;expand&quot;: true }</code></pre></figure>
+    </section>
+    <section id="sec-workflows">
+      <div class="sec-head"><p class="hd-label caps">05 · Natural-Language Workflows</p><h2>Practical Graphify vs CRG Examples</h2></div>
+<p>In <code>auto</code> or <code>semantic</code> mode, phrasing naturally routes context questions to an existing, usable Graphify graph and change-analysis questions to CRG. Always verify leads against live code, LSP, or tests.</p>
+<div class="bento dense">
+<article class="card">
+<h3>Context, Onboarding &amp; Docs (Graphify)</h3>
+<p><strong>Prompts:</strong> <em>"Explain this codebase"</em>, <em>"Onboarding"</em>, <em>"Update docs"</em>. <strong>Flow:</strong> <code>overviewCue</code> matches + <code>read</code> active + non-empty <code>graphify-out/graph.json</code> → consult Graphify if usable (CRG is <strong>not</strong> suggested). Use <code>crg_architecture</code> only when Graphify is unavailable or you need a distinct structural gap.</p>
+</article>
+<article class="card">
+<h3>Review, Refactor &amp; Blast Radius (CRG)</h3>
+<p><strong>Prompts:</strong> <em>"Review the diff"</em>, <em>"Plan a refactor"</em>, <em>"Assess the blast radius of changing <code>lib/crg.mjs</code>"</em>. <strong>Flow:</strong> <code>changeCue</code> or <code>graphIntentCue</code> matches → <code>crg_enable</code> → next turn <code>crg_impact</code>, <code>crg_callers</code>, <code>crg_tests</code> → inspect real files &amp; run <code>node --test</code> (Graphify is <strong>not</strong> suggested).</p>
+</article>
+<article class="card">
+<h3>Mixed Question (Both for Distinct Gaps)</h3>
+<p><strong>Prompt:</strong> <em>"Explain the architecture and assess impact."</em> <strong>Flow:</strong> Matches both <code>overviewCue</code> and <code>graphIntentCue</code> → suggests CRG for change analysis, Graphify for context, and <em>"Use both only for distinct gaps."</em> Confirm exact symbols with LSP.</p>
+</article>
+<article class="card">
+<h3>Opt-Out &amp; Literal Lookup (Skip Graphs)</h3>
+<p><strong>Prompts:</strong> <em>"Architecture --no-graphify"</em>, <em>"Explain foo"</em>, <em>"Find every occurrence of <code>CRG_DATA_DIR</code>"</em>. <strong>Flow:</strong> <code>--no-graphify</code> suppresses Graphify routing. Narrow literal/symbol prompts match neither cue and go straight to <code>grep</code> / targeted <code>read</code> without loading CRG tools.</p>
+</article>
+</div>
+<aside class="hd-callout" data-kind="tip"><div class="hd-callout-head"><span class="chip ok">Tip</span><span class="hd-callout-title">Good Working Pattern</span></div>
+<p>Treat both <strong>Graphify</strong> and <strong>CRG</strong> as <strong>fast maps</strong>, not ground truth. Start with the graph suited to your question (<code>Graphify</code> for context, <code>CRG</code> for changes), open only the narrow line ranges you need, and prove behavior by running real tests.</p>
+</aside>
+    </section>
+    <section id="sec-compare">
+      <div class="sec-head"><p class="hd-label caps">06 · Tool Comparison</p><h2>CRG vs Graphify vs LSP vs RTK vs Text Search</h2></div>
+<p>New users sometimes confuse CRG, Graphify, LSP, and RTK because all relate to agent efficiency. Each covers a distinct layer.</p>
+<div class="hd-table compact"><table><thead><tr><th>Tool</th><th>What It Is</th><th>Sees Uncommitted Edits?</th><th>Best For</th><th>Primary Limitation</th></tr></thead><tbody><tr><td><strong>CRG</strong> (<code>crg-lazy.ts</code>)</td><td>Pre-built local SQLite code graph</td><td><span class="chip warn">No</span> Commit snapshot only (<code>impact</code> can pass changed files)</td><td>Change analysis: impact, blast radius, callers/callees, refactors, reviews, test discovery</td><td>Stale after new commits; blind to dynamic dispatch &amp; wire contracts</td></tr><tr><td><strong>Graphify</strong> (<code>graphify-out/graph.json</code>)</td><td>Pre-built local JSON knowledge graph</td><td><span class="chip warn">No</span> Static snapshot only</td><td>Architecture, onboarding, broad repo explanations, and docs (read only if usable)</td><td>Routing checks file existence/size only (<code>statSync</code>), not schema or freshness</td></tr><tr><td><strong>LSP</strong> (<code>pi-lsp-adapter</code>)</td><td>Live language server (<code>pyright</code>, <code>clangd</code>, <code>vtsls</code>, <code>bashls</code>)</td><td><span class="chip ok">Yes</span> Live workspace buffers</td><td>Exact definitions, references, hover types, diagnostics</td><td>Cold start; requires server setup (<code>compile_commands.json</code> for C++)</td></tr><tr><td><strong>RTK</strong> (<code>rtk.ts</code>)</td><td><strong>Rust Token Killer</strong> — shell output compressor</td><td>N/A (wraps shell stdout)</td><td>Shrinking noisy <code>bash</code> / <code>exec_command</code> / <code>shell_command</code> output (<code>/rtk status|on|off|gain</code>)</td><td><strong>Not a code graph</strong>; does not index symbols or rewrite native Windows <code>powershell</code> tool calls</td></tr><tr><td><strong>Text Search</strong> (<code>grep</code>/<code>find</code>/<code>ls</code>)</td><td>Live filesystem search</td><td><span class="chip ok">Yes</span> Always live</td><td>Exact literals, regexes, filenames, error strings, macros</td><td>No AST/type semantics; noisy on common symbol names</td></tr></tbody></table></div>
+<div class="split">
+<article class="card">
+<h3>Quick Rule of Thumb</h3>
+<ul>
+  <li><strong>Architecture, onboarding, broad explanation, or docs?</strong> Consult existing <code>graphify-out/graph.json</code> when usable (add <code>--no-graphify</code> to suppress routing).</li>
+  <li><strong>Impact, dependencies, refactor, or review?</strong> Enable CRG (<code>crg_enable</code>), then verify.</li>
+  <li><strong>Types, definitions, or diagnostics?</strong> Enable LSP (<code>lsp_enable</code>).</li>
+  <li><strong>Exact text or file path?</strong> Use <code>grep</code> / <code>find</code>.</li>
+  <li><strong>Noisy shell output?</strong> RTK runs automatically in the background—no navigation tool call needed.</li>
+</ul>
+</article>
+<article class="card">
+<h3>Why RTK Is Separate</h3>
+<p>RTK intercepts shell commands (<code>tool_call</code> hook in <code>resources/extensions/rtk.ts</code>) to strip verbose CLI formatting and report savings via <code>/rtk gain</code>. It has zero connection to <code>.code-review-graph/graph.db</code>, <code>graphify-out/graph.json</code>, <code>crg_enable</code>, or <code>/navigation</code>.</p>
+</article>
+</div>
+    </section>
+    <section id="sec-skills-subagents">
+      <div class="sec-head"><p class="hd-label caps">07 · Skills &amp; Subagents</p><h2>Optional Skill Hooks &amp; Advisory Handoffs</h2></div>
+<p>Two manual skills and the subagent router integrate CRG <strong>purely as an optional, gap-filling aid</strong> without changing their existing verification contracts.</p>
+<h3>Bundled Skills Using CRG</h3>
+<ul>
+  <li><strong><code>call-graph</code> (<code>resources/skills/call-graph/SKILL.md</code>):</strong> Preserves its full contract unchanged: Turn 1 is probe-only (<code>lsp_enable</code> if needed + <code>graphify_sync.py</code> unless <code>--no-graphify</code>), strict priority stays <code>LSP &gt; Graphify &gt; Search</code>, and output stays a 1-line report pointing to <code>tmp/callgraph/&lt;slug&gt;.md</code>. <code>workflow.ts</code> skips injecting navigation guidance when the prompt begins with <code>/skill:call-graph</code> or <code>&lt;skill name=&quot;call-graph&quot;</code>. On <strong>Turn 2+ only</strong>, after mandatory Graphify/LSP lookups, it may use <code>crg_callers</code> (upstream) or <code>crg_callees</code> (downstream) for a <strong>missing cross-module hop</strong>. It never repeats resolved lookups, never builds/refreshes the index, and never feeds CRG directly to <code>render_mermaid.py</code>—every included edge must be independently verified via LSP or source reads.</li>
+  <li><strong><code>blast-radius</code> (<code>resources/skills/blast-radius/SKILL.md</code>):</strong> In Step 2, it may use <code>crg_impact({ files: [...] })</code>, <code>crg_callers</code>, or <code>crg_tests</code> for unresolved cross-module risk leads. If CRG is restricted, unavailable, stale, incomplete, or of uncertain freshness, it falls back to source search and tests. Graph results <strong>never</strong> replace Step 5 (proving the safety fact by running real code).</li>
+</ul>
+<h3>Advisory Subagent Handoffs</h3>
+<p><code>resources/extensions/subagent-routing.ts</code> injects cross-module handoff guidance into <code>sections.subagent_routing</code> <strong>only when all three conditions hold</strong>: the prompt contains a delegation cue (e.g., <em>"launch a reviewer"</em>), the prompt matches <code>graphIntentCue</code>, and a visible delegation route exists (<code>hc</code> inside Herdr Core with a shell tool, or <code>pi-subagents</code> via <code>subagent</code> / <code>subagents_enable</code>).</p>
+<figure id="fig-handoff">
+<div class="frame"><svg class="hd-svg hd-flow" style="--hd-max:1624px;--hd-min:1211px" viewBox="0 0 1412 150" role="img" aria-label="Advisory cross-module subagent handoff from parent verified leads to child verification"><path class="hd-e" d="M264 65C334 65 334 65 404 65"/><path class="hd-e" d="M636 65C706 65 706 65 776 65"/><path class="hd-e" d="M1008 65C1078 65 1078 65 1148 65"/><g class="hd-n" transform="translate(32 32)"><rect class="sh" width="232" height="66" rx="6"/><text x="116" y="24">Parent Agent</text><text class="sub" x="116" y="45">Verified file/symbol/test leads</text></g><g class="hd-n is-key" transform="translate(404 32)"><rect class="sh" width="232" height="66" rx="6"/><text x="116" y="24">subagent-routing.ts</text><text class="sub" x="116" y="45">Advisory text only</text></g><g class="hd-n is-hot" transform="translate(776 32)"><rect class="sh" width="232" height="66" rx="6"/><text x="116" y="24">Child Agent</text><text class="sub" x="116" y="45">Verify leads; optional CRG gap-fill</text></g><g class="hd-n is-store" transform="translate(1148 32)"><path class="sh" d="M0 10V56A116 10 0 0 0 232 56V10"/><ellipse class="sh" cx="116" cy="10" rx="116" ry="10"/><text x="116" y="29">Source / LSP / Tests</text><text class="sub" x="116" y="50">Final verified evidence</text></g><text class="hd-el" x="334" y="53">Delegate + graph intent</text><text class="hd-el" x="706" y="53">Inject handoff guidance</text><text class="hd-el" x="1078" y="53">Verify before reporting</text></svg></div>
+<figcaption><span class="fig-n">Fig. 4</span>subagent-routing.ts passes already-verified leads so child agents avoid repeating discovery and only use CRG for gaps if their own tool allowlist permits it.</figcaption>
+</figure>
+<ul>
+  <li><strong>No launch delay or escalation:</strong> The router never activates <code>crg_enable</code> and never tells the parent to run CRG before launching children.</li>
+  <li><strong>Permission-respecting children:</strong> Children are told to verify leads in current source/tests without repeating discovery, and to use CRG <strong>only for gaps if their own tool set permits it</strong> (otherwise fall back to search).</li>
+  <li><strong>Default profiles stay clean:</strong> Built-in agent overrides (<code>worker</code>, <code>scout</code>, <code>reviewer</code>) do not force CRG into custom restricted profiles.</li>
+</ul>
+    </section>
+    <section id="sec-limits">
+      <div class="sec-head"><p class="hd-label caps">08 · Limits, Freshness &amp; Privacy</p><h2>What CRG Guarantees — and Misses</h2></div>
+<p>After a successful query, <code>runCrgOperation()</code> calls <code>code-review-graph status --repo &lt;cwd&gt; --json</code> and maps the result to one of four commit-freshness labels shown in the output header.</p>
+<div class="hd-table compact"><table><thead><tr><th>Header Label</th><th>Condition</th><th>Recommended Action</th></tr></thead><tbody><tr><td><span class="chip ok">current</span></td><td><code>built_at_commit === current_sha</code></td><td>Commit matches—still check uncommitted edits in working tree</td></tr><tr><td><span class="chip warn">stale</span></td><td><code>built_at_commit !== current_sha</code></td><td>Run <code>code-review-graph update</code> from the repo root; treat leads skeptically</td></tr><tr><td><span class="chip risk">incomplete</span></td><td><code>build_incomplete === true</code></td><td>Run <code>code-review-graph build</code> to finish indexing</td></tr><tr><td><span class="chip neutral">unknown</span></td><td>Missing fields or <code>status --json</code> failed</td><td>Query result is still returned; verify carefully against live source</td></tr></tbody></table></div>
+<aside class="hd-callout" data-kind="warn"><div class="hd-callout-head"><span class="chip warn">Warning</span><span class="hd-callout-title">Commit-Only Freshness Blind Spot</span></div>
+<p><code>crgFreshness()</code> compares <code>built_at_commit</code> against <code>current_sha</code> only. <strong>Uncommitted working-tree edits are never detected by the freshness header.</strong> If you edit files without committing and rebuilding, <code>[crg … · commit-freshness: current]</code> can still omit newly added callers or show deleted ones.</p>
+</aside>
+<p>Note also that when a query returns an error payload (such as <code>status: &quot;not_found&quot;</code> or an <code>error</code> field—other than <code>ambiguous</code> with candidates), <code>crg-lazy.ts</code> returns <code>CRG &lt;op&gt; failed: ...</code> clipped to <code>maxChars</code> <strong>without</strong> making a second <code>status --json</code> call.</p>
+<h3>Privacy &amp; Security Posture</h3>
+<ul>
+  <li><strong>100% local queries:</strong> Reading <code>.code-review-graph/graph.db</code> requires no network access and sends no code off-machine.</li>
+  <li><strong>No accidental remote embeddings:</strong> Upstream <code>code-review-graph build</code> / <code>update</code> expose optional <code>--embedding-provider</code> flags (<code>local</code>, <code>openai</code>, <code>google</code>, <code>minimax</code>, <code>voyage</code>). Agent Kit never invokes them—avoid passing remote embedding flags on private repositories.</li>
+  <li><strong>No secret commits:</strong> Keep <code>.code-review-graph/</code> in <code>.gitignore</code> so index databases stay machine-local.</li>
+  <li><strong>Isolated invocation:</strong> No shell interpolation (<code>execFile</code> argv array), validated single-line inputs (<code>1</code>–<code>300</code> chars, no leading <code>-</code>), <code>--</code> option separator, <code>CRG_DATA_DIR</code> stripped, and <code>--repo &lt;cwd&gt;</code> pinned.</li>
+</ul>
+<h3>Known Static-Graph Blind Spots</h3>
+<p>Static AST/call graphs do not reliably see dynamic dispatch, reflection, dependency-injection containers, serialized JSON/HTTP API payloads, database column contracts, persisted file formats, feature flags, or cross-process/cross-language IPC. Always check runtime boundaries manually.</p>
+    </section>
+    <section id="sec-benchmark">
+      <div class="sec-head"><p class="hd-label caps">09 · Exploratory Benchmark</p><h2>Single-Snapshot Scout Run (<code>agent-kit</code> <code>4b4e297</code>)</h2></div>
+<p>The measurements below come from one isolated, offline snapshot of <code>agent-kit</code> at commit <code>4b4e297</code> (<code>n = 1</code> per configuration). They illustrate practical tradeoffs on that specific repo and task—they are <strong>not</strong> a controlled benchmark across repositories, languages, or repeated trials.</p>
+<aside class="hd-callout" data-kind="warn"><div class="hd-callout-head"><span class="chip warn">Warning</span><span class="hd-callout-title">Scope Limits — No Sweeping Conclusions or Token Claims</span></div>
+<p>Do not generalize these numbers into overall winner claims, speed rankings, or cost savings. CRG and Graphify use <strong>different extraction models and graph schemas</strong>, so node counts, edge counts, and file sizes are not directly comparable. Scout measurements record <strong>tool result characters</strong>, not total prompt or completion tokens.</p>
+</aside>
+<h3>Index Build &amp; Artifact Footprint (<code>agent-kit</code> <code>4b4e297</code>)</h3>
+<div class="hd-table compact"><table><thead><tr><th>Tool &amp; Version</th><th>Build Time</th><th>Artifact Size</th><th>Nodes</th><th>Edges</th><th>Note</th></tr></thead><tbody><tr><td><strong>CRG <code>2.4.0.1</code></strong></td><td class="num">2.00 s</td><td>30 MiB (<code>graph.db</code>)</td><td class="num">2,480</td><td class="num">27,855</td><td>SQLite index; different schema/model</td></tr><tr><td><strong>Graphify <code>0.9.133</code></strong></td><td class="num">2.84 s</td><td>3.2 MiB (<code>graph.json</code>)</td><td class="num">3,448</td><td class="num">6,706</td><td>JSON graph; different schema/model</td></tr></tbody></table></div>
+<h3>Four Independent Haiku 5.5 Scouts (<code>lazyTools</code> + Architecture)</h3>
+<p>Each scout ran independently using CLI tools plus targeted source verification. Call counts include tool overhead.</p>
+<div class="hd-table compact"><table><thead><tr><th>Condition</th><th>Wall Time</th><th>Calls (incl. overhead)</th><th>Tool Result Chars</th><th>Observed Verification Outcome</th></tr></thead><tbody><tr><td><strong>CRG</strong></td><td class="num">26.2 s</td><td class="num">8</td><td class="num">9,135</td><td>Found all 4 callers; <span class="chip warn">missed 1 test file</span></td></tr><tr><td><strong>Graphify</strong></td><td class="num">18.3 s</td><td class="num">5</td><td class="num">8,171</td><td>Found all 4 callers</td></tr><tr><td><strong>CRG + Graphify</strong></td><td class="num">20.1 s</td><td class="num">5</td><td class="num">7,661</td><td>Found all 4 callers</td></tr><tr><td><strong>LSP + Graphify</strong></td><td class="num">22.6 s</td><td class="num">9</td><td class="num">6,749</td><td>Found all 4 callers; <span class="chip info">LSP returned no refs, fell back to <code>grep</code></span></td></tr></tbody></table></div>
+<figure id="fig-scout-chars">
+<svg class="hd-bars" style="max-width:29.16rem" viewBox="0 0 446 108" role="img" aria-label="Exploratory tool result characters (not tokens) across four single-run Haiku 5.5 scouts on agent-kit 4b4e297"><text y="12">CRG (8 calls · 26.2 s)</text><rect x="278" y="5" width="70" height="14" rx="2"/><text x="356" y="12">9135  chars</text><text y="40">Graphify (5 calls · 18.3 s)</text><rect x="278" y="33" width="62.61" height="14" rx="2"/><text x="348.61" y="40">8171  chars</text><text y="68">CRG + Graphify (5 calls · 20.1 s)</text><rect x="278" y="61" width="58.7" height="14" rx="2"/><text x="344.7" y="68">7661  chars</text><text y="96">LSP + Graphify (9 calls · 22.6 s)</text><rect x="278" y="89" width="51.72" height="14" rx="2"/><text x="337.72" y="96">6749  chars</text></svg>
+<figcaption><span class="fig-n">Fig. 5</span>Single-run (n = 1) tool result characters for the lazyTools + architecture task on agent-kit 4b4e297; character counts are not token counts.</figcaption>
+</figure>
+<ul>
+  <li><strong>Shared caller recall:</strong> All four scouts found all four callers on this task.</li>
+  <li><strong>Observed gaps:</strong> The CRG-only scout missed one test file; the LSP + Graphify scout received no LSP references and fell back to <code>grep</code> (adding overhead calls).</li>
+  <li><strong>Practical takeaway:</strong> Use routing to match the question (<code>Graphify</code> for context when usable, <code>CRG</code> for change/impact analysis, <code>LSP</code> for symbols when wired up), and always verify against source and tests.</li>
+</ul>
+    </section>
+    <section id="sec-troubleshooting">
+      <div class="sec-head"><p class="hd-label caps">10 · Troubleshooting</p><h2>macOS, Linux/WSL &amp; Windows PowerShell</h2></div>
+<h3>Cross-Platform Environment Notes</h3>
+<div class="hd-table compact"><table><thead><tr><th>Platform</th><th>Typical <code>uv</code> Tool Bin Path</th><th>Restart / Shell Note</th><th>Common Gotcha</th></tr></thead><tbody><tr><td><strong>macOS</strong></td><td><code>~/.local/bin/code-review-graph</code></td><td>Ensure <code>~/.local/bin</code> is exported in <code>~/.zshrc</code>, then restart Pi</td><td>GUI launchers may inherit a minimal <code>PATH</code> without <code>~/.local/bin</code></td></tr><tr><td><strong>Linux / WSL</strong></td><td><code>~/.local/bin/code-review-graph</code></td><td>Ensure <code>~/.local/bin</code> is on <code>PATH</code> in your shell profile, then restart Pi</td><td>WSL and native Windows use separate <code>uv</code> installs and separate Pi homes</td></tr><tr><td><strong>Windows PowerShell</strong></td><td><code>%USERPROFILE%\.local\bin\code-review-graph.exe</code></td><td>Reopen Windows Terminal after installing <code>uv</code> or CRG; <code>windowsHide: true</code> suppresses popup windows</td><td>Check <code>Get-Command code-review-graph</code>; WSL indexes with Linux paths can confuse native Windows runs</td></tr></tbody></table></div>
+<h3>Common Errors &amp; Fixes</h3>
+<details class="fold"><summary><code>Install uv and make sure it is on PATH before running install-crg.</code></summary>
+<p><code>lib/crg.mjs</code> catches <code>ENOENT</code> when spawning <code>uv</code>. Install <code>uv</code>, confirm <code>uv --version</code> works in the same terminal where you run <code>node kit.mjs install-crg</code>, and retry.</p>
+</details>
+<details class="fold"><summary><code>Unknown argument(s) for install-crg: --offline</code></summary>
+<p><code>install-crg</code> intentionally accepts no flags (including <code>--offline</code>). Skip it when offline; existing indexes remain queryable without internet access.</p>
+</details>
+<details class="fold"><summary><code>code-review-graph CLI not found on PATH.</code></summary>
+<p>The <code>crg-lazy.ts</code> subprocess could not locate <code>code-review-graph</code>. Verify <code>code-review-graph --version</code> works, check that <code>uv</code>'s tool bin directory is on <code>PATH</code>, then restart Pi so it picks up the updated environment.</p>
+</details>
+<details class="fold"><summary><code>No existing CRG index at &lt;cwd&gt;/.code-review-graph/graph.db.</code></summary>
+<p>Either you have not built an index yet, Pi was launched from a subdirectory rather than the repository root, or you built the index into an external <code>CRG_DATA_DIR</code> (which <code>crg-lazy.ts</code> intentionally strips). Run <code>code-review-graph build</code> at the repo root and restart Pi there.</p>
+</details>
+<details class="fold"><summary><code>doctor</code> prints <code>[WARN] Optional code-review-graph X.Y.Z (kit tested with 2.4.0.1)</code></summary>
+<p>This is a non-failing warning. Re-run <code>node kit.mjs install-crg</code> to install the tested version, or keep the newer version if you understand any CLI output changes.</p>
+</details>
+<details class="fold"><summary><code>crg_enable</code> succeeded, but the 6 tools are not available yet</summary>
+<p>Lazy-loaded tools become active on the <strong>next model request</strong>, not within the same turn that called <code>crg_enable</code>. If a repeat call returns <code>CRG already enabled.</code>, the tools are ready to invoke on the next request.</p>
+</details>
+<details class="fold"><summary><code>CRG tools are unavailable or restricted.</code></summary>
+<p>The current agent profile or tool allowlist excludes all six <code>crg_*</code> tools, so <code>lazyTools()</code> removed <code>crg_enable</code> to avoid privilege escalation. Switch to a profile with CRG tools enabled or fall back to LSP and <code>grep</code>.</p>
+</details>
+<details class="fold"><summary><code>CRG &lt;op&gt; failed: ...</code> (timeout, non-JSON output, or buffer limit)</summary>
+<p>Verify the command manually from the repo root (e.g., <code>code-review-graph status --repo . --json</code>). Each tool call is capped at <code>15 s</code> timeout and <code>2 MB</code> stdout. On huge repos or broken indexes, rebuild with <code>code-review-graph build</code> (or <code>--skip-flows</code> for faster signatures + FTS) and lower <code>limit</code> / <code>maxChars</code>.</p>
+</details>
+<details class="fold"><summary>Validation errors (<code>must not start with &quot;-&quot;</code>, <code>single line</code>, <code>1-300 characters</code>, <code>50 or fewer</code>)</summary>
+<p><code>validateCrgText()</code> rejects empty, oversized (<code>&gt;300</code> chars), multi-line, NUL-containing, or option-like (<code>-...</code>) values so inputs cannot be parsed as CLI flags. <code>crg_impact</code> caps <code>files</code> at <code>50</code> entries. Pass plain symbol names or repo-relative paths.</p>
+</details>
+<details class="fold"><summary><code>commit-freshness: stale</code>, <code>incomplete</code>, or <code>unknown</code></summary>
+<p>Run <code>code-review-graph update</code> for <code>stale</code>, or <code>code-review-graph build</code> for <code>incomplete</code>. For <code>unknown</code>, check <code>code-review-graph status --repo . --json</code>—either the CLI omitted <code>built_at_commit</code>/<code>current_sha</code> or the status probe threw (the query result itself still succeeds).</p>
+</details>
+    </section>
+    <section class="sources" aria-label="Sources">
+      <p class="hd-label caps">Sources</p>
+<ul>
+  <li><code>lib/crg.mjs</code> — Pinned version (<code>2.4.0.1</code>), <code>installCrg()</code> (<code>uv tool install</code>), and <code>checkCrg()</code>.</li>
+  <li><code>kit.mjs</code> &amp; <code>doctor.mjs</code> — <code>install-crg</code> CLI dispatch (no flags) and optional <code>doctor</code> probe.</li>
+  <li><code>resources/extensions/crg-lazy.ts</code> — Lazy registration, <code>execFile</code> runner, <code>CRG_DATA_DIR</code> stripping, <code>15 s</code> / <code>2 MB</code> caps, <code>windowsHide: true</code>, and six tool definitions.</li>
+  <li><code>resources/extensions/lib/crg.ts</code> — Argument builders, <code>--repo</code> pinning, <code>validateCrgText()</code>, <code>crgFreshness()</code>, <code>formatCrgResult()</code>, and <code>runCrgOperation()</code>.</li>
+  <li><code>resources/extensions/lib/lazy-tools.ts</code> — Shared allowlist-safe lazy activation helper (<code>deferred</code> / <code>enabled</code> / <code>session_start</code> reset).</li>
+  <li><code>resources/extensions/lib/graph-intent.ts</code> — <code>graphIntentCue</code>, <code>overviewCue</code>, <code>changeCue</code>, and <code>graphRoute()</code> routing between CRG and Graphify.</li>
+  <li><code>resources/extensions/workflow.ts</code> — <code>/navigation</code> modes, CRG availability states, non-empty <code>graphify-out/graph.json</code> <code>statSync</code> gate (requires <code>read</code>), <code>/skill:call-graph</code> bypass, stats accounting, <code>8,000</code>-char large-read threshold, and <code>[kit-navigation:*]</code> worker overrides.</li>
+  <li><code>resources/extensions/subagent-routing.ts</code> — Advisory cross-module handoff guidance for Herdr Core (<code>hc</code>) and <code>pi-subagents</code>.</li>
+  <li><code>resources/extensions/rtk.ts</code> — RTK (<code>Rust Token Killer</code>) shell-command rewriting scope and <code>/rtk</code> subcommands.</li>
+  <li><code>resources/skills/call-graph/SKILL.md</code> &amp; <code>resources/skills/blast-radius/SKILL.md</code> — Optional Turn 2+ / Step 2 CRG integration rules and preserved <code>/skill:call-graph</code> contract.</li>
+  <li><code>README.md</code> &amp; <code>docs/workflow.md</code> — Official Agent Kit documentation for CRG, Graphify routing, LSP, navigation, and lazy tools.</li>
+  <li><code>test/crg.test.mjs</code>, <code>test/crg-install.test.mjs</code>, <code>test/workflow.test.mjs</code>, <code>test/subagent-routing.test.mjs</code> — Automated contract tests verifying guardrails, budgets, freshness, lazy loading, Graphify vs CRG routing, <code>/skill:call-graph</code> bypass, and advisory routing.</li>
+</ul>
+    </section>
+  </main>
+
+<script data-hd-kit>
+(() => {
+  "use strict";
+  const docEl = document.documentElement;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // 1. Utility bar (theme toggle + print) — auto-mounted if not already in DOM
+  function initUtilBar() {
+    if ($(".hd-util")) return;
+    const arch = docEl.dataset.archetype || "document";
+    const title = ($("h1")?.textContent || document.title || arch).trim();
+    const bar = document.createElement("div");
+    bar.className = "hd-util";
+    bar.setAttribute("role", "region");
+    bar.setAttribute("aria-label", "Document tools");
+
+    const brand = document.createElement("span");
+    brand.className = "hd-util-brand";
+    brand.textContent = `${arch} · ${title}`;
+
+    const spacer = document.createElement("span");
+    spacer.className = "hd-util-spacer";
+
+    const themeBtn = document.createElement("button");
+    themeBtn.type = "button";
+    const storageKey = "hd-theme";
+    const preferredDark = () => window.matchMedia?.("(prefers-color-scheme: dark)").matches;
+    const currentTheme = () => docEl.dataset.theme || (preferredDark() ? "dark" : "light");
+    const syncThemeBtn = () => {
+      const dark = currentTheme() === "dark";
+      themeBtn.textContent = dark ? "Light" : "Dark";
+      themeBtn.setAttribute("aria-pressed", String(dark));
+      themeBtn.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+    };
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved === "light" || saved === "dark") docEl.dataset.theme = saved;
+    } catch {}
+    syncThemeBtn();
+    themeBtn.addEventListener("click", () => {
+      const next = currentTheme() === "dark" ? "light" : "dark";
+      docEl.dataset.theme = next;
+      try { localStorage.setItem(storageKey, next); } catch {}
+      syncThemeBtn();
+    });
+
+    const printBtn = document.createElement("button");
+    printBtn.type = "button";
+    printBtn.textContent = "Print";
+    printBtn.addEventListener("click", () => {
+      const closed = $$("details:not([open])");
+      closed.forEach((d) => { d.open = true; });
+      window.print();
+      closed.forEach((d) => { d.open = false; });
+    });
+
+    bar.append(brand, spacer);
+    if ($$("details").length >= 2) {
+      const foldBtn = document.createElement("button");
+      foldBtn.type = "button";
+      foldBtn.textContent = "Expand all";
+      foldBtn.addEventListener("click", () => {
+        const list = $$("details");
+        const openAll = list.some((d) => !d.open);
+        list.forEach((d) => { d.open = openAll; });
+        foldBtn.textContent = openAll ? "Collapse all" : "Expand all";
+      });
+      bar.append(foldBtn);
+    }
+    bar.append(themeBtn, printBtn);
+    document.body.prepend(bar);
+  }
+
+  // 2. Copy code buttons
+  function initCodeCopy() {
+    for (const btn of $$(".hd-code-copy")) {
+      btn.addEventListener("click", async () => {
+        const code = btn.closest(".hd-code")?.querySelector("pre code")?.textContent ?? "";
+        let ok = false;
+        try {
+          if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(code);
+            ok = true;
+          }
+        } catch {}
+        if (!ok) {
+          const ta = document.createElement("textarea");
+          ta.value = code;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.append(ta);
+          ta.select();
+          try { ok = document.execCommand("copy"); } catch {}
+          ta.remove();
+        }
+        const prev = btn.textContent;
+        btn.textContent = ok ? "Copied" : "Copy failed";
+        setTimeout(() => { btn.textContent = prev; }, 1400);
+      });
+    }
+  }
+
+  // 3. TOC scrollspy
+  function initToc() {
+    const toc = $(".hd-toc");
+    if (!toc) return;
+    const links = $$("a[href^='#']", toc);
+    const targets = links.map((a) => [a, document.getElementById(a.getAttribute("href").slice(1))]).filter(([, el]) => el);
+    const pos = $(".pos", toc);
+    const topLinks = targets.filter(([a]) => !a.classList.contains("sub"));
+    const update = () => {
+      const y = window.scrollY + 120;
+      let active = targets[0];
+      for (const pair of targets) if (pair[1].offsetTop <= y) active = pair;
+      links.forEach((a) => a.removeAttribute("aria-current"));
+      if (active) active[0].setAttribute("aria-current", "location");
+      if (pos && topLinks.length) {
+        let idx = 1;
+        topLinks.forEach(([, el], i) => { if (el.offsetTop <= y) idx = i + 1; });
+        pos.textContent = `${idx} / ${topLinks.length}`;
+      }
+    };
+    window.addEventListener("scroll", update, { passive: true });
+    update();
+  }
+
+  // 4. Live search & tag filter groups
+  function initFilters() {
+    for (const bar of $$(".filter-bar[data-filter-group]")) {
+      const group = bar.dataset.filterGroup;
+      const items = $$(`[data-filter-item="${group}"]`);
+      const input = $("input[type='search']", bar);
+      const tagBtns = $$("[data-filter-tag]", bar);
+      const countEl = $(".filter-count", bar);
+      let activeTag = "all";
+
+      const apply = () => {
+        const q = (input?.value || "").trim().toLowerCase();
+        let shown = 0;
+        for (const item of items) {
+          const tags = (item.dataset.tags || "").toLowerCase().split(/[\s,]+/).filter(Boolean);
+          const tagOk = activeTag === "all" || tags.includes(activeTag);
+          const textOk = !q || item.textContent.toLowerCase().includes(q) || tags.some((t) => t.includes(q));
+          const visible = tagOk && textOk;
+          item.classList.toggle("is-hidden", !visible);
+          if (visible) shown++;
+        }
+        if (countEl) countEl.textContent = `${shown} / ${items.length}`;
+      };
+
+      input?.addEventListener("input", apply);
+      for (const btn of tagBtns) {
+        btn.addEventListener("click", () => {
+          activeTag = (btn.dataset.filterTag || "all").toLowerCase();
+          tagBtns.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          apply();
+        });
+      }
+      apply();
+    }
+  }
+
+  // 5. Depth toggle (ELI5 / Deep Dive)
+  function initDepth() {
+    for (const bar of $$(".depth-bar")) {
+      const scope = bar.closest("section") || $("main") || document.body;
+      const btns = $$("[data-set-depth]", bar);
+      const set = (mode) => {
+        scope.dataset.depthMode = mode;
+        btns.forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.setDepth === mode)));
+      };
+      btns.forEach((b) => b.addEventListener("click", () => set(b.dataset.setDepth)));
+      const initial = btns.find((b) => b.getAttribute("aria-pressed") === "true")?.dataset.setDepth || btns[0]?.dataset.setDepth;
+      if (initial) set(initial);
+    }
+  }
+
+  // 6. Steppers (.hd-steps)
+  function initSteppers() {
+    for (const fig of $$(".hd-steps")) {
+      const caps = $$(".hd-cap li", fig);
+      if (!caps.length) continue;
+      const parts = $$("[data-s]", fig);
+      const range = $(".hd-player input[type='range']", fig);
+      const playBtn = $("[data-play]", fig);
+      const prevBtn = $("[data-go='-1']", fig);
+      const nextBtn = $("[data-go='1']", fig);
+      let idx = 0;
+      let timer = null;
+
+      if (range) {
+        range.min = "0";
+        range.max = String(caps.length - 1);
+      }
+
+      const show = (n) => {
+        idx = Math.max(0, Math.min(caps.length - 1, n));
+        const stepNum = idx + 1;
+        caps.forEach((li, i) => { li.hidden = i !== idx; });
+        for (const p of parts) {
+          const steps = (p.dataset.s || "").trim().split(/\s+/).map(Number);
+          const on = steps.includes(0) || steps.some((s) => s <= stepNum);
+          const now = steps.includes(stepNum);
+          p.classList.toggle("on", on);
+          p.classList.toggle("now", now);
+        }
+        if (range) range.value = String(idx);
+      };
+
+      const stop = () => {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (playBtn) playBtn.textContent = "Play";
+      };
+
+      prevBtn?.addEventListener("click", () => { stop(); show(idx - 1); });
+      nextBtn?.addEventListener("click", () => { stop(); show(idx + 1); });
+      range?.addEventListener("input", () => { stop(); show(Number(range.value)); });
+      playBtn?.addEventListener("click", () => {
+        if (timer) { stop(); return; }
+        if (idx >= caps.length - 1) show(0);
+        playBtn.textContent = "Pause";
+        timer = setInterval(() => {
+          if (idx >= caps.length - 1) { stop(); return; }
+          show(idx + 1);
+        }, 1600);
+      });
+
+      fig.__hdGoStep = (k) => { stop(); show(k); };
+      show(0);
+    }
+  }
+
+  // 7. Linked highlighting (data-ref)
+  function initLinkedRefs() {
+    const refs = $$("[data-ref]");
+    if (!refs.length) return;
+    const clear = () => refs.forEach((el) => el.classList.remove("is-lit", "is-dimmed"));
+    const highlight = (tokens) => {
+      for (const el of refs) {
+        const own = (el.dataset.ref || "").split(/\s+/);
+        const match = tokens.some((t) => own.includes(t));
+        el.classList.toggle("is-lit", match);
+        el.classList.toggle("is-dimmed", !match);
+      }
+    };
+    for (const el of refs) {
+      const tokens = (el.dataset.ref || "").split(/\s+/).filter(Boolean);
+      el.addEventListener("mouseenter", () => highlight(tokens));
+      el.addEventListener("focus", () => highlight(tokens));
+      el.addEventListener("mouseleave", clear);
+      el.addEventListener("blur", clear);
+    }
+  }
+
+  initUtilBar();
+  initCodeCopy();
+  initToc();
+  initFilters();
+  initDepth();
+  initSteppers();
+  initLinkedRefs();
+  docEl.dataset.hdKit = "ready";
+})();
+
+</script>
+</body>
+</html>
