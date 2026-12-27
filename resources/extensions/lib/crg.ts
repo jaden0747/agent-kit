@@ -1,0 +1,225 @@
+import { existsSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
+
+export type CrgRun = (args: string[], cwd: string) => Promise<string>;
+
+export type CrgOperation = "search" | "callers" | "callees" | "impact" | "tests" | "architecture";
+
+export interface CrgRequest {
+  query?: string;
+  files?: string[];
+  limit?: number;
+  maxChars?: number;
+  expand?: boolean;
+}
+
+export const CRG_DEFAULT_LIMIT = 10;
+export const CRG_MAX_LIMIT = 50;
+export const CRG_MAX_FILES = 50;
+export const CRG_DEFAULT_MAX_CHARS = 4000;
+export const CRG_MAX_CHARS = 20000;
+export const CRG_INDEX_RELATIVE = join(".code-review-graph", "graph.db");
+
+export function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.trunc(value)));
+}
+
+// Rejects empty, multi-line, NUL-containing, or option-like values so they cannot be read as CLI flags.
+export function validateCrgText(value: string | undefined, label: string): string {
+  if (value === undefined) throw new Error(`${label} is required.`);
+  const text = value.trim();
+  if (text.length === 0 || text.length > 300) throw new Error(`${label} must be 1-300 characters.`);
+  if (/[\r\n\0]/.test(text)) throw new Error(`${label} must be a single line.`);
+  if (text.startsWith("-")) throw new Error(`${label} must not start with "-".`);
+  return text;
+}
+
+export function buildCrgArgs(op: CrgOperation, request: CrgRequest): string[] {
+  const detail = request.expand ? "standard" : "minimal";
+  const limit = String(clampInt(request.limit, CRG_DEFAULT_LIMIT, 1, CRG_MAX_LIMIT));
+  switch (op) {
+    case "search":
+      return ["search", "--limit", limit, "--", validateCrgText(request.query, "query")];
+    case "callers":
+      return ["query", "callers_of", "--", validateCrgText(request.query, "target")];
+    case "callees":
+      return ["query", "callees_of", "--", validateCrgText(request.query, "target")];
+    case "tests":
+      return ["query", "tests_for", "--", validateCrgText(request.query, "target")];
+    case "impact": {
+      const args = ["impact", "--detail-level", detail, "--max-results", limit];
+      if (request.files !== undefined) {
+        if (request.files.length > CRG_MAX_FILES) throw new Error(`files must contain ${CRG_MAX_FILES} or fewer entries.`);
+        if (request.files.length > 0) args.push("--files", ...request.files.map(file => validateCrgText(file, "file")));
+      }
+      return args;
+    }
+    case "architecture":
+      return ["architecture", "--detail-level", detail];
+  }
+}
+
+// Pins the CLI to the checked cwd so it cannot resolve a different repo or index.
+export function withCrgRepo(args: string[], cwd: string): string[] {
+  return [args[0], "--repo", cwd, ...args.slice(1)];
+}
+
+export function parseCrgJson(stdout: string): Record<string, unknown> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error("CRG returned non-JSON output.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("CRG returned unexpected JSON.");
+  return parsed as Record<string, unknown>;
+}
+
+export type CrgFreshness = "current" | "stale" | "incomplete" | "unknown";
+
+// Commit comparison only (built_at_commit vs current_sha); uncommitted working-tree changes are not checked.
+export function crgFreshness(status: Record<string, unknown>): CrgFreshness {
+  if (status.build_incomplete === true) return "incomplete";
+  if (typeof status.built_at_commit !== "string" || typeof status.current_sha !== "string") return "unknown";
+  return status.built_at_commit === status.current_sha ? "current" : "stale";
+}
+
+// Removes the checked cwd prefix so output shows repo-relative paths.
+export function relativizeCrgText(text: string, cwd: string): string {
+  return text.split(`${cwd}/`).join("").split(`${cwd}\\`).join("");
+}
+
+function relativePath(path: string, cwd: string): string {
+  if (!isAbsolute(path)) return path;
+  const rel = relative(cwd, path);
+  return rel.startsWith("..") ? path : rel;
+}
+
+function itemLine(item: unknown, cwd: string): string {
+  if (typeof item === "string") return relativizeCrgText(item, cwd);
+  if (!item || typeof item !== "object") return String(item);
+  const record = item as Record<string, unknown>;
+  const name = String(record.name ?? record.qualified_name ?? "?");
+  const kind = record.kind ? ` [${String(record.kind)}]` : "";
+  const file = typeof record.file_path === "string"
+    ? ` ${relativePath(record.file_path, cwd)}${record.line_start !== undefined ? `:${String(record.line_start)}` : ""}`
+    : "";
+  const size = record.size !== undefined ? ` size=${String(record.size)}` : "";
+  const lang = typeof record.dominant_language === "string" ? ` lang=${record.dominant_language}` : "";
+  return `${name}${kind}${file}${size}${lang}`;
+}
+
+function itemKey(item: unknown): string {
+  if (typeof item === "string") return item;
+  const record = (item ?? {}) as Record<string, unknown>;
+  return String(record.qualified_name ?? `${String(record.file_path)}:${String(record.line_start)}:${String(record.name)}`);
+}
+
+function clipTo(text: string, maxChars: number): string {
+  const marker = "\n… truncated";
+  if (text.length <= maxChars) return text;
+  return `${text.slice(0, Math.max(0, maxChars - marker.length))}${marker}`;
+}
+
+function listFrom(data: Record<string, unknown>): unknown[] {
+  if (data.status === "ambiguous" && Array.isArray(data.candidates)) {
+    return data.candidates.map(candidate => candidate?.qualified_name ?? candidate);
+  }
+  for (const key of ["results", "candidates", "communities", "key_entities"]) {
+    if (Array.isArray(data[key])) return data[key] as unknown[];
+  }
+  return [];
+}
+
+function factsFrom(op: CrgOperation, data: Record<string, unknown>): string[] {
+  if (op === "impact") {
+    const facts: string[] = [];
+    if (data.risk !== undefined) facts.push(`risk: ${String(data.risk)}`);
+    if (data.unresolved_call_sites !== undefined) facts.push(`unresolved call sites: ${String(data.unresolved_call_sites)}`);
+    if (data.impacted_file_count !== undefined) facts.push(`impacted files: ${String(data.impacted_file_count)}`);
+    return facts;
+  }
+  if (op === "architecture" && Array.isArray(data.communities)) {
+    const communities = data.communities as Record<string, unknown>[];
+    const languages = [...new Set(communities.map(c => String(c.dominant_language ?? "?")))];
+    return [`communities: ${communities.length}`, `languages: ${languages.join(", ")}`];
+  }
+  return [];
+}
+
+// Ambiguous queries with candidates can be resolved by retrying a qualified name.
+function cliProblem(data: Record<string, unknown>): string | undefined {
+  if (data.status === "ambiguous" && Array.isArray(data.candidates) && data.candidates.length > 0) return undefined;
+  if (data.status !== undefined && data.status !== "ok") {
+    return String(data.error ?? data.summary ?? `status ${String(data.status)}`);
+  }
+  if (data.error != null) return String(data.error);
+  return undefined;
+}
+
+export function formatCrgResult(op: CrgOperation, data: Record<string, unknown>, freshness: CrgFreshness, request: CrgRequest, cwd: string): string {
+  const limit = clampInt(request.limit, CRG_DEFAULT_LIMIT, 1, CRG_MAX_LIMIT);
+  const maxChars = clampInt(request.maxChars, CRG_DEFAULT_MAX_CHARS, 500, CRG_MAX_CHARS);
+  const header = `[crg ${op} · commit-freshness: ${freshness}]`;
+  const summary = typeof data.summary === "string" ? relativizeCrgText(data.summary, cwd) : "";
+  const lead = [header, summary, ...factsFrom(op, data)].filter(part => part.length > 0).join("\n");
+
+  if (request.expand) {
+    return clipTo(`${lead}\n${relativizeCrgText(JSON.stringify(data, null, 1), cwd)}`, maxChars);
+  }
+
+  const items = listFrom(data);
+  const seen = new Set<string>();
+  const unique = items.filter(item => {
+    const key = itemKey(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const tailFor = (omitted: number) => omitted > 0 ? `\n… ${omitted} more omitted; raise limit/maxChars or set expand=true` : "";
+  // Reserve room for the widest possible tail so the final text never exceeds maxChars.
+  const reserve = tailFor(unique.length).length + 1;
+  const lines: string[] = [];
+  let used = lead.length;
+  for (const item of unique) {
+    if (lines.length >= limit) break;
+    const room = maxChars - used - 1 - reserve;
+    if (room < 8) break;
+    const line = itemLine(item, cwd);
+    if (data.status === "ambiguous" && line.length > room) break;
+    const fitted = line.length <= room ? line : `${line.slice(0, room - 1)}…`;
+    lines.push(fitted);
+    used += fitted.length + 1;
+  }
+  const omitted = unique.length - lines.length;
+  let body: string;
+  if (unique.length === 0) body = "(no matches)";
+  else if (lines.length === 0) body = "(output budget too small for any item; raise maxChars)";
+  else body = lines.join("\n");
+  return clipTo(`${lead}\n${body}${tailFor(omitted)}`, maxChars);
+}
+
+export function crgIndexExists(cwd: string): boolean {
+  return existsSync(join(cwd, CRG_INDEX_RELATIVE));
+}
+
+export async function runCrgOperation(op: CrgOperation, request: CrgRequest, cwd: string, run: CrgRun): Promise<string> {
+  if (!crgIndexExists(cwd)) {
+    return `No existing CRG index at ${join(cwd, CRG_INDEX_RELATIVE)}. Build it manually with code-review-graph build; this tool never indexes.`;
+  }
+  const args = withCrgRepo(buildCrgArgs(op, request), cwd);
+  const data = parseCrgJson(await run(args, cwd));
+  const problem = cliProblem(data);
+  if (problem !== undefined) {
+    const maxChars = clampInt(request.maxChars, CRG_DEFAULT_MAX_CHARS, 500, CRG_MAX_CHARS);
+    return clipTo(`CRG ${op} failed: ${relativizeCrgText(problem, cwd)}`, maxChars);
+  }
+  let freshness: CrgFreshness = "unknown";
+  try {
+    freshness = crgFreshness(parseCrgJson(await run(withCrgRepo(["status", "--json"], cwd), cwd)));
+  } catch {
+    freshness = "unknown";
+  }
+  return formatCrgResult(op, data, freshness, request, cwd);
+}

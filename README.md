@@ -62,6 +62,16 @@ git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 | `resources/herdrTemplates` | `~/.config/herdr-core/templates` (`%APPDATA%\herdr-core\templates` on Windows) |
 | `resources/herdrConfig` | `~/.config/herdr` (`%APPDATA%\herdr` on Windows; `config.toml` only) |
 
+## Optional code-review-graph (CRG)
+
+With `uv` on PATH, run `node kit.mjs install-crg` (`uv tool install code-review-graph==2.4.0.1`).
+Ensure the CLI is on PATH and restart Pi. `doctor` checks its version without failing if unavailable.
+Normal `install` and `update` never install CRG, even online. Skip `install-crg` when offline.
+
+Run `code-review-graph build` manually from the repository root to create or refresh the local index.
+From that root, Pi's `crg_enable` lazily exposes read-only search, callers, callees, impact, tests and architecture tools.
+They can query an existing index offline. The kit never indexes automatically or starts a background watcher.
+
 ## Safety model
 
 - **State-file ownership:** Only files and plugins recorded in `~/.agent-kit-state.json` by a prior

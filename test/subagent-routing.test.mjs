@@ -76,6 +76,25 @@ test('routes through the loader only when needed, keeping Herdr first', () => {
   assert.equal(guidance('Use subagents', tools, ['subagents_enable']), undefined);
 });
 
+test('cross-module delegation reuses verified leads without requiring graph access or preflight', () => {
+  for (const rules of [
+    guidance('Use a scout for dependency discovery', ['subagents_enable']),
+    guidance('Launch a worker for a cross-module change', ['subagent', 'crg_enable'], ['crg_enable']),
+    guidance('Ask a reviewer to assess blast radius', ['bash'], [], 'user', 't4'),
+  ]) {
+    assert.match(rules, /few relevant file, symbol and test leads already verified.*prior scout findings/);
+    assert.match(rules, /Don't delay launch.*without repeating discovery/);
+    assert.match(rules, /CRG only for gaps if their own tools permit it, otherwise use available search/);
+    assert.doesNotMatch(rules, /crg_enable/);
+  }
+});
+
+test('graph handoff requires both graph intent and a visible delegation route', () => {
+  assert.doesNotMatch(guidance('Launch a worker to fix a typo', ['subagent', 'crg_enable']), /CRG|test leads/);
+  assert.equal(guidance('Assess cross-module impact', ['subagent']), undefined);
+  assert.equal(guidance('Delegate dependency discovery', ['subagent', 'crg_enable'], ['subagent']), undefined);
+});
+
 test('skips unrelated turns, custom messages and unavailable tools', () => {
   assert.equal(guidance('Review this diff', ['subagent', 'bash'], [], 'user', 't4'), undefined);
   assert.equal(guidance(undefined, ['subagent', 'bash'], [], 'custom', 't4'), undefined);

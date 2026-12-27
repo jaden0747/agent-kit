@@ -209,14 +209,37 @@ test("navigation completes modes and routes by intent and available tools", asyn
   assert.equal(start(), undefined);
 });
 
-test("navigation distinguishes deferred from active LSP", async t => {
+test("navigation suggests only available graph routes for impact and dependency discovery", async t => {
+  const { hooks, ctx, pi, commands: { navigation } } = setup(t);
+  const start = (prompt = "Assess cross-module impact") =>
+    hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" })?.systemPrompt;
+  pi.getActiveTools = () => ["read"];
+  assert.doesNotMatch(start(), /crg/i);
+  pi.getActiveTools = () => ["read", "crg_enable"];
+  assert.match(start(), /consider crg_enable.*source\/tests.*missing or stale/);
+  assert.doesNotMatch(start(), /lsp/i);
+  assert.doesNotMatch(start("Find a literal"), /crg/i);
+  pi.getActiveTools = () => ["crg_callers", "crg_enable", "lsp_definition"];
+  assert.match(start("Map dependencies"), /active CRG tools.*LSP for precise semantics/);
+  assert.doesNotMatch(start(), /crg_enable|crg_impact|lsp_enable/);
+  await navigation.handler("semantic", ctx);
+  pi.getActiveTools = () => ["crg_impact", "lsp_enable"];
+  assert.match(start(), /active CRG tools.*lsp_enable/);
+  await navigation.handler("text", ctx);
+  assert.doesNotMatch(start(), /crg|lsp/i);
+  await navigation.handler("off", ctx);
+  assert.equal(start(), undefined);
+});
+
+test("navigation distinguishes deferred from active LSP and CRG", async t => {
   const { ctx, pi, commands } = setup(t);
   let message;
   ctx.ui.notify = text => message = text;
-  for (const [tool, status] of [["lsp_enable", "deferred"], ["lsp_hover", "available"], ["read", "unavailable"]]) {
-    pi.getActiveTools = () => [tool];
+  for (const [lsp, crg, status] of [["lsp_enable", "crg_enable", "deferred"], ["lsp_hover", "crg_tests", "available"], ["read", "grep", "unavailable"]]) {
+    pi.getActiveTools = () => [lsp, crg];
     await commands.navigation.handler("stats", ctx);
     assert.match(message, new RegExp(`LSP tools: ${status}`));
+    assert.match(message, new RegExp(`CRG tools: ${status}`));
   }
 });
 

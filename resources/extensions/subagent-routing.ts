@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { graphIntentCue } from "./lib/graph-intent.ts";
 
 // A match adds guidance, never authorization or a tool invocation.
 const delegationCue = /\b(?:sub[ -]?agents?|delegat(?:e|ing|ion)|(?:use|spawn|launch|run|create|ask|send)\s+(?:(?:a|an|the|some|multiple|parallel|several|few|two|three|four|five|herdr|\d+)\s+)*(?:agents?|scouts?|workers?|reviewers?|researchers?))\b/i;
@@ -19,6 +20,10 @@ export default function subagentRouting(pi: ExtensionAPI) {
     const launch = visible("subagent") ? "subagent" : visible("subagents_enable") ? "subagents_enable then subagent" : undefined;
     const hasShell = shellTools.some(visible);
     const hcId = getHerdrTerminalId();
+    const handoff = graphIntentCue.test(event.prompt) ? [
+      "For cross-module work, pass each child a few relevant file, symbol and test leads already verified against source, including prior scout findings. Don't delay launch for a lookup.",
+      "Tell children to verify leads against current source/tests without repeating discovery; use CRG only for gaps if their own tools permit it, otherwise use available search.",
+    ] : [];
 
     if (hcId && hasShell) {
       const isWin = process.platform === "win32";
@@ -39,6 +44,7 @@ export default function subagentRouting(pi: ExtensionAPI) {
               "Always use --bg and verify first_message.sent on template launches. Wait with one hc wait --children all (or any) per tool call; never sleep or poll in a loop. If wait returns reason=message, end the tool call to receive the report, or inspect with hc read <name> --lines 100.",
             ]),
         "Do not do the delegated work first or search docs, files or config unless launch fails. Keep finished helpers visible in the Herdr side panel unless asked to clean them up (hc kill <t>, hc rm <t>).",
+        ...handoff,
         ...(launch
           ? [`Only use pi-subagents (${launch}) if the user explicitly asks for pi-subagents or antigravity-agent.`]
           : []),
@@ -53,6 +59,7 @@ export default function subagentRouting(pi: ExtensionAPI) {
       `Call ${launch} first.`,
       "Use built-ins: scout for recon, worker for implementation, reviewer for review, researcher for research.",
       "Do not do the delegated work first or search docs, files or config to discover tools unless launch fails.",
+      ...handoff,
       "Creating an agent for a task means launching it. Only write agent definitions when explicitly asked for a persistent profile.",
     ].join(" ");
   });

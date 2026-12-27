@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { withFileLock, writeTextAtomic } from "./lib/atomic-json.ts";
+import { graphIntentCue } from "./lib/graph-intent.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -44,6 +45,8 @@ export default function workflow(pi: ExtensionAPI) {
   const seen = new Set<string>();
   const failed = new Set<string>();
   const hasLsp = () => pi.getActiveTools().some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics" && t !== "lsp_enable");
+  const crgStatus = (tools: string[]) => tools.some(t => t.startsWith("crg_") && t !== "crg_enable")
+    ? "available" : tools.includes("crg_enable") ? "deferred" : "unavailable";
   function guidance(prompt: string) {
     const tools = pi.getActiveTools();
     const role = isWorker() ? "Scope edits to relevant ranges; check available diagnostics afterward."
@@ -51,7 +54,12 @@ export default function workflow(pi: ExtensionAPI) {
       : tools.includes("grep") && !tools.includes("edit") && !tools.includes("apply_patch")
         ? "Map files and symbols before reading bodies." : "";
     const semantic = navigation !== "text" && hasLsp();
-    const route = !semantic && navigation !== "text" && tools.includes("lsp_enable")
+    const crg = crgStatus(tools);
+    const graphIntent = graphIntentCue.test(prompt);
+    const precision = semantic ? " LSP for precise semantics." : tools.includes("lsp_enable") ? " lsp_enable for precise semantics." : "";
+    const route = navigation !== "text" && graphIntent && crg !== "unavailable"
+      ? `For cross-module impact or dependencies, consider ${crg === "available" ? "active CRG tools" : "crg_enable"}.${precision} Verify against source/tests; fall back to search if missing or stale.`
+      : !semantic && navigation !== "text" && tools.includes("lsp_enable")
       ? "Call lsp_enable before semantic lookups or diagnostics."
       : !semantic ? "Prefer text search for navigation."
       : navigation === "semantic" ? "Prefer available LSP navigation. Search only for missing context or on failure."
@@ -208,7 +216,7 @@ export default function workflow(pi: ExtensionAPI) {
         failed.clear();
       } else if (arg && arg !== "stats") navigation = arg;
       const status = hasLsp() ? "available" : pi.getActiveTools().includes("lsp_enable") ? "deferred" : "unavailable";
-      const rows = [`Navigation: ${navigation} | LSP tools: ${status}`];
+      const rows = [`Navigation: ${navigation} | LSP tools: ${status} | CRG tools: ${crgStatus(pi.getActiveTools())}`];
       if (arg === "stats" || arg === "reset") {
         rows.push("Session: calls / estimated result tokens");
         const keys = Object.keys(counts.calls) as (keyof typeof counts.calls)[];

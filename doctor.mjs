@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, normalize } from 'node:path';
 import { agent as defaultAgent, home as defaultHome, repo as defaultRepo, roots as defaultRoots } from './lib/context.mjs';
 import { exec as defaultExec } from './lib/exec.mjs';
+import { checkCrg } from './lib/crg.mjs';
 import { json as defaultJson } from './lib/fsutil.mjs';
 import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
 import { validateManifest } from './lib/manifest.mjs';
@@ -190,6 +191,7 @@ export async function doctor({
       }
     }
   }
+  checkCrg(run, report);
   if (args.includes('--keys')) {
     if (!tty) report('WARN', 'Run doctor --keys directly in an interactive terminal');
     else {
