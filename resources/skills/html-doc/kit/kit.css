@@ -690,8 +690,11 @@ math[display="block"] {
 @media screen and (min-width: 68rem) {
   .has-margin {
     position: relative;
+    max-width: calc(var(--measure) + 19rem);
     padding-right: 19rem;
   }
+  .has-margin :is(ul, ol):not([class]) { display: block; }
+  .has-margin :is(ul, ol):not([class]) > li + li { margin-top: var(--s-2); }
   .has-margin .hd-sidenote {
     float: right;
     clear: right;
@@ -911,6 +914,7 @@ math[display="block"] {
 .hd-table tbody tr:last-child > * { border-bottom: 0; }
 .hd-table .num { text-align: right; font-family: var(--font-mono); }
 .hd-table td small { display: block; color: var(--text-dim); font-size: .8rem; margin-top: 2px; }
+.hd-table td code, .hd-table th code { overflow-wrap: anywhere; }
 .hd-table.compact th, .hd-table.compact td { padding: .35rem var(--s-2); font-size: .84rem; }
 
 /* ── KPI Strip & Data Visualizations ── */
@@ -1136,7 +1140,7 @@ details[open] > :not(summary) { margin-top: var(--s-3); }
   .hd-svg { min-width: 0 !important; }
   .card, .recipe, .hd-callout, .hd-code, .kpi, .case, figure, tr { break-inside: avoid; }
   h1, h2, h3, .sec-head { break-after: avoid; }
-  .has-margin { padding-right: 0; }
+  .has-margin { padding-right: 0; max-width: none; }
   .has-margin .hd-sidenote {
     float: none;
     width: auto;

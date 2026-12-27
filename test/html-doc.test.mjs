@@ -496,3 +496,92 @@ Run \`doctor --keys\`.
   assert.match(r.html, /Node &amp; Pi/);
   assert.match(r.html, /Check &amp; Run/);
 });
+
+test("md.mjs preserves inline code inside sidenotes and pipes inside GFM tables", () => {
+  const md = `---
+title: Sidenotes & Pipes
+archetype: lecture-notes
+---
+
+## 01 · Core | Sidenotes and tables {#sec-core}
+
+Every frame paints into \`Screen\`.^[Layer note: Look at \`include/ftxui/\` and \`operator|\` in **C++**.]
+
+| Term | Syntax | Notes |
+|---|---|---|
+| Pipe | \`text("Hi") | bold\` | Uses \`operator|\` |
+| Escaped | a \\| b | Literal pipe \\| ok |
+`;
+  const r = renderDocument(md, { sourcePath: "sidenote-pipe.doc.md" });
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.html.includes("undefined"), false, "sidenote code spans must not become undefined");
+  assert.match(r.html, /<span class="hd-sidenote" role="note"><span class="hd-sidenote-lbl">1 · Layer note<\/span>Look at <code>include\/ftxui\/<\/code> and <code>operator\|<\/code> in <strong>C\+\+<\/strong>\.<\/span>/);
+  const rows = r.html.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1].match(/<tr>[\s\S]*?<\/tr>/g) ?? [];
+  assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal((row.match(/<td\b/g) || []).length, 3, `expected 3 cells in ${row}`);
+  }
+  assert.match(rows[0], /<code>text\(&quot;Hi&quot;\) \| bold<\/code>/);
+  assert.match(rows[1], /<td>a \| b<\/td>/);
+  assert.match(r.html, /\.has-margin\s*\{[^}]*max-width:\s*calc\(var\(--measure\)\s*\+\s*19rem\)/);
+});
+
+test("multiple hd-flow blocks may reuse local node IDs, size boxes to fit subtitles, and custom hd-svg injects defs.svg", () => {
+  const md = `---
+title: SVG & Flow Regression
+archetype: explanation
+---
+
+## 01 · Flows | Reusable node IDs and custom SVG defs {#sec-svg}
+
+\`\`\`hd-flow id="fig-1" dir="LR" label="First flow" caption="First flow."
+a: Raw Stdin Bytes | termios raw mode
+b [key]: Component Tree | OnEvent + OnRender
+a -> b: OnEvent
+\`\`\`
+
+\`\`\`hd-flow id="fig-2" dir="TB" label="Second flow" caption="Second flow reusing node IDs."
+a: Pass 1 | ComputeRequirement()
+b [hot]: Pass 2 | SetBox(box)
+a -> b: sizes
+\`\`\`
+
+<figure id="fig-custom">
+<div class="frame">
+<svg class="hd-svg" viewBox="0 0 320 80" aria-label="Custom SVG using kit classes">
+  <path class="hd-e" d="M120 40 H200"/>
+  <g class="hd-n" transform="translate(10 10)"><rect class="sh" width="110" height="60" rx="6"/><text x="55" y="30">A</text></g>
+  <g class="hd-n is-key" transform="translate(200 10)"><rect class="sh" width="110" height="60" rx="6"/><text x="55" y="30">B</text></g>
+</svg>
+</div>
+<figcaption><span class="fig-n">Fig. 3</span>Custom SVG gets kit defs automatically.</figcaption>
+</figure>
+`;
+  const r = renderDocument(md, { sourcePath: "flows.doc.md" });
+  assert.deepEqual(r.errors, []);
+  assert.match(r.html, /<marker id="hd-ah"/, "defs.svg must be injected");
+  // Dynamic NODE_W must grow beyond default 160 for 20-char subtitles like ComputeRequirement()
+  const rectWidths = [...r.html.matchAll(/<rect class="sh" width="(\d+)" height="66"/g)].map((m) => Number(m[1]));
+  assert.ok(rectWidths.some((w) => w >= 176), `expected widened hd-flow node width, got ${rectWidths}`);
+
+  // Custom-only SVG (no hd-flow) must still trigger defs.svg injection
+  const customOnly = `---
+title: Custom SVG Only
+archetype: explanation
+---
+
+## 01 · Diagram | Custom SVG defs {#sec-custom}
+
+<figure id="fig-only">
+<div class="frame">
+<svg class="hd-svg" viewBox="0 0 240 60" aria-label="Simple arrow">
+  <path class="hd-e" d="M20 30 H220"/>
+</svg>
+</div>
+<figcaption><span class="fig-n">Fig. 1</span>Arrow uses #hd-ah.</figcaption>
+</figure>
+`;
+  const r2 = renderDocument(customOnly, { sourcePath: "custom-only.doc.md" });
+  assert.deepEqual(r2.errors, []);
+  assert.match(r2.html, /<marker id="hd-ah"/, "custom .hd-e SVG without hd-flow must still inject defs.svg");
+});

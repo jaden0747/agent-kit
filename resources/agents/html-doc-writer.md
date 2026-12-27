@@ -88,5 +88,5 @@ Defaults: `lecture-notes`→`paper` (auto margin sidenotes), `cheatsheet`→`ins
 
 ## Rules
 - Strictly 100% offline: ZERO external `http(s)://` stylesheets, fonts, scripts, or images (normal prose `<a href>` / `[link](https://...)` citations are fine).
-- State takeaways in headings. Plain, active prose. Always end with `## Sources`.
-- Every figure needs `label="..."` and `caption="..."`. Keep `Fig. N` cross-refs as `[Fig. 1](#fig-id)`.
+- State takeaways in headings. Plain, active prose. Always end with `## Sources`. Do not add `---` horizontal rules before `##` sections (`##` already renders a top border).
+- Every figure needs `label="..."` and `caption="..."`. Keep `Fig. N` cross-refs as `[Fig. 1](#fig-id)`. Keep `hd-flow` `dir="LR"` to ≤ 4 layers; use `dir="TB"` or a compact 2-row inline `<svg class="hd-svg">` for 5+ linear steps.

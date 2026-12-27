@@ -120,9 +120,9 @@ export function renderDocument(rawSource, { format, filePath } = {}) {
     }
   }
 
-  // 4. Duplicate ID check
+  // 4. Duplicate ID check (ignore flow-local <hd-node id="..."> which never emits an HTML id)
   const seenIds = new Map();
-  for (const n of find(doc, (x) => Boolean(x.attrs.id))) {
+  for (const n of find(doc, (x) => Boolean(x.attrs.id) && x.name !== "hd-node")) {
     const id = n.attrs.id;
     if (seenIds.has(id)) {
       errors.push(`${where(n)}: duplicate id="${id}" (first used at line ${seenIds.get(id)})`);
@@ -187,7 +187,7 @@ export function renderDocument(rawSource, { format, filePath } = {}) {
         : svg.openRaw.replace(/\s*(\/?)>$/, ` style="--hd-min:${minPx}px"$1>`);
     }
     const rawSvg = serialize(svg);
-    if (/url\(#hd-/.test(rawSvg)) ctx.needsDefs = true;
+    if (/url\(#hd-|\bhd-(?:e|n)\b/.test(rawSvg)) ctx.needsDefs = true;
   }
 
   // 8. Auto-number Fig. N, Def. N, Theorem N, Recipe N & validate #id figure cross-refs

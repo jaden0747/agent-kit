@@ -271,9 +271,13 @@ function flow(n, ctx) {
     layers[nd.layer].push(nd);
   }
 
-  const NODE_W = 160;
+  const maxTextW = Math.max(
+    ...nodes.map((nd) => Math.max(nd.title.length * 8.5, nd.sub.length * 7.5))
+  );
+  const NODE_W = Math.max(160, Math.min(232, Math.ceil(maxTextW + 28)));
   const NODE_H = 66;
-  const GAP_MAIN = 104;
+  const maxEdgeLblW = edges.reduce((m, e) => Math.max(m, e.label.length * 7.4), 0);
+  const GAP_MAIN = dir === "TB" ? 64 : Math.max(84, Math.min(140, Math.ceil(maxEdgeLblW + 28)));
   const GAP_CROSS = 38;
   const PAD = 32;
 
@@ -353,7 +357,7 @@ function flow(n, ctx) {
         const my = (y1 + y2) / 2;
         d = `M${x1} ${y1}C${x1} ${my} ${x2} ${my} ${x2} ${y2}`;
         lx = (x1 + x2) / 2 + (lane ? -14 : 0);
-        ly = my - 10;
+        ly = my;
       } else {
         const x1 = a.x + NODE_W;
         const y1 = a.y + NODE_H / 2;

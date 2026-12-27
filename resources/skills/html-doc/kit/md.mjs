@@ -56,13 +56,18 @@ function parseFrontmatter(source) {
   return { meta, body: source.slice(m[0].length), bodyStartLine };
 }
 
+let inlineTokSeq = 0;
+
 function inlineMd(text) {
+  const tok = ++inlineTokSeq;
   const slots = [];
   const hold = (html) => {
     const i = slots.length;
     slots.push(html);
-    return `\u0000${i}\u0000`;
+    return `\u0000${tok}:${i}\u0000`;
   };
+  const slotRe = new RegExp(`\\u0000${tok}:(\\d+)\\u0000`, "g");
+  const restore = (str) => str.replace(slotRe, (_, i) => slots[Number(i)]);
 
   let s = String(text || "");
 
@@ -80,7 +85,8 @@ function inlineMd(text) {
   s = s.replace(/\^\[([^\]]+)\]/g, (_, content) => {
     const colon = content.match(/^([^:]{1,28}):\s+([\s\S]+)$/);
     if (colon) {
-      return hold(`<hd-sidenote label="${esc(colon[1].trim())}">${inlineMd(colon[2])}</hd-sidenote>`);
+      const lbl = restore(colon[1]).replace(/<[^>]+>/g, "").trim();
+      return hold(`<hd-sidenote label="${esc(lbl)}">${inlineMd(colon[2])}</hd-sidenote>`);
     }
     return hold(`<hd-sidenote>${inlineMd(content.trim())}</hd-sidenote>`);
   });
@@ -107,9 +113,9 @@ function inlineMd(text) {
   s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
   s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
 
-  // Restore placeholders (repeat once for nested placeholders like bold inside links)
+  // Restore placeholders (repeat once for nested placeholders like bold/code inside sidenotes or links)
   for (let pass = 0; pass < 2; pass++) {
-    s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => slots[Number(i)]);
+    s = restore(s);
   }
   return s;
 }
@@ -215,8 +221,27 @@ function compileTable(lines, compact) {
   const splitRow = (line) => {
     let s = line.trim();
     if (s.startsWith("|")) s = s.slice(1);
-    if (s.endsWith("|")) s = s.slice(0, -1);
-    return s.split("|").map((c) => c.trim());
+    if (/(^|[^\\])(?:\\\\)*\|$/.test(s)) s = s.slice(0, -1);
+    const cells = [];
+    let cur = "";
+    let inCode = false;
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "\\" && s[i + 1] === "|") {
+        cur += "|";
+        i++;
+      } else if (ch === "`") {
+        inCode = !inCode;
+        cur += ch;
+      } else if (ch === "|" && !inCode) {
+        cells.push(cur.trim());
+        cur = "";
+      } else {
+        cur += ch;
+      }
+    }
+    cells.push(cur.trim());
+    return cells;
   };
   const headers = splitRow(lines[0]);
   const aligns = splitRow(lines[1]).map((c) => {
