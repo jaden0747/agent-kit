@@ -10,6 +10,7 @@ import {
   HERDR_KEYS,
   loadManifest,
   REMOVED_KEYS,
+  RTK_KEYS,
   TOP_LEVEL_KEYS,
   validateManifest,
 } from '../lib/manifest.mjs';
@@ -62,6 +63,7 @@ test('kit.schema.json stays in sync with validateManifest allowed keys', () => {
   assert.deepEqual(Object.keys(schema.properties).sort(), [...TOP_LEVEL_KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.herdr.properties).sort(), [...HERDR_KEYS].sort());
   assert.deepEqual(schema.properties.herdr.properties.integrations.items.enum, HERDR_INTEGRATIONS);
+  assert.deepEqual(Object.keys(schema.properties.rtk.properties).sort(), [...RTK_KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.removed.properties).sort(), [...REMOVED_KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.settings.properties).sort(), [...preferences, 'packages'].sort());
 });
@@ -102,6 +104,12 @@ test('validateManifest enforces each schema rule', () => {
   assert.ok(badHerdr.errors.some(e => /herdr\.tui: expected boolean/.test(e)));
   assert.ok(badHerdr.errors.some(e => /herdr\.integrations\[1\]: expected one of pi/.test(e)));
   assert.ok(badHerdr.errors.some(e => /herdr\.integrations\[2\]: duplicate integration "pi"/.test(e)));
+
+  // Invalid rtk
+  const badRtk = validateManifest(validBase({ rtk: { enabled: 'yes', extra: 1 } }));
+  assert.equal(badRtk.errors.length, 2);
+  assert.ok(badRtk.errors.some(e => /rtk\.extra: unknown key/.test(e)));
+  assert.ok(badRtk.errors.some(e => /rtk\.enabled: expected boolean/.test(e)));
 
   // Caret range and unpinned specs in settings.packages (including scoped unpinned)
   const badPkgs = validateManifest(validBase({

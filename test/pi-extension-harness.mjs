@@ -173,6 +173,7 @@ export const VERSION = "1.10.0-test";
 export const CONFIG_DIR_NAME = ".pi";
 export const DEFAULT_COMPACTION_SETTINGS = { enabled: true, reserveTokens: 16384, keepRecentTokens: 20000 };
 export function getAgentDir() { return state.agentDir; }
+export function isToolCallEventType(toolName, event) { return Boolean(event) && event.toolName === toolName; }
 export function renderDiff(raw) { return raw; }
 export function estimateTokens(msg) { return Math.ceil(JSON.stringify(msg ?? "").length / 4); }
 export class CustomEditor {
@@ -452,9 +453,12 @@ export function createMockPi() {
     eventHandlers,
     busListeners,
     async emit(event, payload, ctx) {
+      let lastResult;
       for (const handler of [...(eventHandlers.get(event) ?? [])]) {
-        await handler(payload, ctx);
+        const result = await handler(payload, ctx);
+        if (result !== undefined) lastResult = result;
       }
+      return lastResult;
     },
     busListenerCount(channel) {
       return (busListeners.get(channel) ?? []).length;

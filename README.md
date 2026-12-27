@@ -41,7 +41,8 @@ git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 | `--no-pull` | `update` | Apply local repo changes without running `git pull --ff-only` |
 | `--no-pi-update` | `install`, `update` | Skip `pi update --self` |
 | `--no-herdr` | `install`, `update` | Skip Herdr TUI install and integrations |
-| `--offline` | `install`, `update` | Skip `git pull`, `pi update --self`, LSP downloads, and Herdr setup |
+| `--no-rtk` | `install`, `update` | Skip RTK (Rust Token Killer) install |
+| `--offline` | `install`, `update` | Skip `git pull`, `pi update --self`, LSP downloads, Herdr, and RTK setup |
 | `--dry-run` | `install`, `update` | Print planned file/plugin/bootstrap actions without making changes |
 | `--diff` | `install`, `update` | With `--dry-run`, print unified diffs for modified text files |
 | `--capture` | `update` | Capture local extensions, skills, configs, and pinned plugins into repo |

@@ -6,18 +6,20 @@ import { status } from './lib/status.mjs';
 
 export { configureAgents } from './lib/agents.mjs';
 export { configureHerdrTabs, findHerdrBin } from './lib/herdr.mjs';
+export { findRtkBin } from './lib/rtk.mjs';
 export { languageConfig } from './lib/languages.mjs';
 export { resolveRootDir } from './lib/paths.mjs';
 export { files } from './lib/resources.mjs';
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--dry-run|--diff|--capture]|status [--json]|repair-herdr|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff|--capture]|status [--json]|repair-herdr|capture|doctor [--keys]';
 const COMMAND_HELP = {
   update: `Usage:
   node kit.mjs update                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
   node kit.mjs update --no-pull       Apply local agent-kit changes without running git pull
   node kit.mjs update --no-pi-update  Skip running pi update --self
   node kit.mjs update --no-herdr      Skip installing Herdr TUI and its integrations
-  node kit.mjs update --offline       Skip git pull, pi update --self, and Herdr TUI setup
+  node kit.mjs update --no-rtk        Skip installing RTK (Rust Token Killer)
+  node kit.mjs update --offline       Skip git pull, pi update --self, Herdr TUI, and RTK setup
   node kit.mjs update --dry-run       Preview planned changes without modifying anything
   node kit.mjs update --dry-run --diff
                                       Preview planned changes with unified diffs for modified text files
@@ -57,7 +59,7 @@ if (isMain) {
     } else if (cmd === 'install') {
       if (wantsHelp) console.log(USAGE);
       else {
-        assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline', '--dry-run', '--diff']);
+        assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--no-rtk', '--offline', '--dry-run', '--diff']);
         if (args.includes('--diff') && !args.includes('--dry-run')) throw Error('--diff can only be used with --dry-run');
         await install(args);
       }
@@ -69,7 +71,7 @@ if (isMain) {
         if (extra.length) throw Error(`Unexpected arguments with --capture: ${extra.join(' ')}`);
         capture();
       } else {
-        assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline', '--dry-run', '--diff']);
+        assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--no-rtk', '--offline', '--dry-run', '--diff']);
         if (args.includes('--diff') && !args.includes('--dry-run')) throw Error('--diff can only be used with --dry-run');
         update(args);
       }

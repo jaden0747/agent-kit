@@ -8,6 +8,7 @@ import { validateManifest } from './lib/manifest.mjs';
 import { pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
 import { resolveRootDir as defaultResolveRoot } from './lib/paths.mjs';
 import { files as defaultFiles } from './lib/resources.mjs';
+import { findRtkBin as defaultFindRtk } from './lib/rtk.mjs';
 
 // One sample only. Never echo or persist unknown input (including pasted text).
 async function testEnter() {
@@ -45,6 +46,7 @@ export async function doctor({
   roots = defaultRoots,
   resolveRoot = relRoot => defaultResolveRoot(relRoot, home),
   findHerdr = defaultFindHerdr,
+  findRtk = defaultFindRtk,
   exec = defaultExec,
   json = defaultJson,
   files = defaultFiles,
@@ -172,6 +174,19 @@ export async function doctor({
             ? 'Herdr Pi integration installed'
             : 'Herdr Pi integration missing (run: herdr integration install pi)',
         );
+      }
+    }
+  }
+  if (kit?.rtk?.enabled) {
+    const rtkBin = findRtk?.(home, process.platform, process.env);
+    if (!rtkBin) {
+      report('WARN', 'rtk not found (run kit.mjs install or install from https://github.com/rtk-ai/rtk)');
+    } else {
+      try {
+        const version = run(rtkBin, ['--version']).match(/\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
+        report('OK', version ? `rtk ${version} (${rtkBin})` : `rtk (${rtkBin})`);
+      } catch {
+        report('WARN', `rtk --version failed (${rtkBin})`);
       }
     }
   }
