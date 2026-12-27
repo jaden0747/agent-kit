@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { install, update } from './lib/apply.mjs';
 import { capture } from './lib/capture.mjs';
 import { repairHerdr } from './lib/herdr.mjs';
+import { status } from './lib/status.mjs';
 
 export { configureAgents } from './lib/agents.mjs';
 export { configureHerdrTabs, findHerdrBin } from './lib/herdr.mjs';
@@ -9,7 +10,7 @@ export { languageConfig } from './lib/languages.mjs';
 export { resolveRootDir } from './lib/paths.mjs';
 export { files } from './lib/resources.mjs';
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--dry-run|--diff|--capture]|repair-herdr|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--dry-run|--diff|--capture]|status [--json]|repair-herdr|capture|doctor [--keys]';
 const COMMAND_HELP = {
   update: `Usage:
   node kit.mjs update                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
@@ -22,6 +23,10 @@ const COMMAND_HELP = {
                                       Preview planned changes with unified diffs for modified text files
   node kit.mjs update --capture       Capture newly installed extensions and prune removed ones into this repo
 (Alias: node update.mjs [flags])`,
+  status: `Usage:
+  node kit.mjs status          Show drift between this machine and agent-kit (read-only)
+  node kit.mjs status --json   Output drift report as JSON
+Exit codes: 0 in sync, 1 drift found, 2 error`,
 };
 
 function assertAllowedFlags(cmd, args, allowed) {
@@ -63,6 +68,20 @@ if (isMain) {
         assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline', '--dry-run', '--diff']);
         if (args.includes('--diff') && !args.includes('--dry-run')) throw Error('--diff can only be used with --dry-run');
         update(args);
+      }
+    } else if (cmd === 'status') {
+      if (wantsHelp) {
+        console.log(COMMAND_HELP.status);
+      } else {
+        try {
+          assertAllowedFlags(cmd, args, ['--json']);
+          const exitCode = status(args);
+          if (exitCode) process.exitCode = exitCode;
+        } catch (error) {
+          const err = error instanceof Error ? error : Error(String(error));
+          err.status = 2;
+          throw err;
+        }
       }
     } else if (cmd === 'doctor') {
       if (wantsHelp) console.log(USAGE);

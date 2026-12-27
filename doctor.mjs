@@ -125,6 +125,7 @@ export async function doctor({
       try { return matches.length !== 1 || matches[0] !== spec || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
     });
     check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
+    if (missing.length) report('INFO', 'Run node kit.mjs status for drift details');
   }
   const subagents = settings.subagents;
   for (const [role, profile] of Object.entries(subagents?.agentOverrides ?? {})) {
