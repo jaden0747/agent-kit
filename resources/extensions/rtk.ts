@@ -1,4 +1,4 @@
-import { getAgentDir, isToolCallEventType, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import {
   defaultStatePath,
   findRtkBinary,
@@ -23,8 +23,8 @@ export interface RtkExtensionDeps {
 
 const SUBCOMMANDS = [
   { value: "status", label: "status", description: "Show RTK status, binary path, and session rewrite count" },
-  { value: "on", label: "on", description: "Enable RTK bash command rewriting" },
-  { value: "off", label: "off", description: "Pause RTK bash command rewriting (raw output)" },
+  { value: "on", label: "on", description: "Enable RTK shell command rewriting" },
+  { value: "off", label: "off", description: "Pause RTK shell command rewriting (raw output)" },
   { value: "gain", label: "gain", description: "Show cumulative RTK token savings summary" },
 ] as const;
 
@@ -58,10 +58,15 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
     });
 
     pi.on("tool_call", async (event) => {
-      if (!isToolCallEventType("bash", event)) return;
+      const { toolName, input } = event;
+      if (toolName !== "bash" && toolName !== "exec_command" && toolName !== "shell_command") return;
+      const field = toolName === "exec_command" ? "cmd" : "command";
+      const args: Record<string, unknown> = input;
+      const command = args[field];
+      if (typeof command !== "string") return;
       if (!probed) refresh(false);
 
-      const outcome = await rewriteBashCommand(event.input.command, {
+      const outcome = await rewriteBashCommand(command, {
         enabled,
         bin: cachedBin,
         env: resolveEnv(),
@@ -70,7 +75,7 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
       });
 
       if (outcome.kind === "rewritten") {
-        event.input.command = outcome.command;
+        args[field] = outcome.command;
         rewriteCount += 1;
         lastCommand = outcome.command;
         return;
@@ -82,7 +87,7 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
     });
 
     pi.registerCommand("rtk", {
-      description: "Inspect or toggle RTK bash output compression (/rtk [status|on|off|gain])",
+      description: "Inspect or toggle RTK shell output compression (/rtk [status|on|off|gain])",
       getArgumentCompletions(argumentPrefix: string) {
         const prefix = argumentPrefix.trim().toLowerCase();
         if (prefix.includes(" ")) return null;
@@ -107,7 +112,7 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
                 ? cachedBin
                   ? "RTK rewriting enabled."
                   : "RTK rewriting enabled (install rtk to activate)."
-                : "RTK rewriting paused (bash commands will run unfiltered).",
+                : "RTK rewriting paused (shell commands will run unfiltered).",
               "info",
             );
           }

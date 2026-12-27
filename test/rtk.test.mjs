@@ -194,7 +194,7 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   await harness.emit("tool_call", psEvent, session.ctx);
   assert.equal(psEvent.input.command, "git status");
 
-  // Non-bash tool untouched
+  // Non-shell tool untouched
   const readEvent = { type: "tool_call", toolCallId: "3", toolName: "read", input: { path: "kit.json" } };
   await harness.emit("tool_call", readEvent, session.ctx);
   assert.equal(readEvent.input.path, "kit.json");
@@ -209,6 +209,17 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   assert.ok(cmd);
   await cmd.handler("status", session.ctx);
   assert.match(session.notifications.at(-1).message, /RTK: on \| v1\.4\.0 \(\/opt\/homebrew\/bin\/rtk\) \| rewrites this session: 1/);
+
+  for (const [toolName, field] of [["exec_command", "cmd"], ["shell_command", "command"]]) {
+    const input = { [field]: "git status", workdir: "/tmp", tty: true };
+    await harness.emit("tool_call", { ...bashEvent, toolName, input }, session.ctx);
+    assert.deepEqual(input, { [field]: "rtk git status", workdir: "/tmp", tty: true });
+    const invalid = { [field]: ["git", "status"] };
+    await harness.emit("tool_call", { ...bashEvent, toolName, input: invalid }, session.ctx);
+    assert.deepEqual(invalid[field], ["git", "status"]);
+  }
+  await cmd.handler("status", session.ctx);
+  assert.match(session.notifications.at(-1).message, /rewrites this session: 3/);
 
   // /rtk gain invokes rtk gain --text
   await cmd.handler("gain", session.ctx);
