@@ -858,37 +858,73 @@ function update(args) {
   }
   const installArgs = args.filter(a => a === '--no-pi-update' || a === '--no-herdr' || a === '--offline');
   // Spawn a fresh process so any git-pulled updates to kit.mjs take effect immediately.
-  run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
+  try {
+    run(process.execPath, [join(repo, 'kit.mjs'), 'install', ...installArgs]);
+  } catch (e) {
+    process.exit(e.status ?? 1);
+  }
 }
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline]|repair-herdr|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--offline]|update [--no-pull|--no-pi-update|--no-herdr|--offline|--capture]|repair-herdr|capture|doctor [--keys]';
+const COMMAND_HELP = {
+  update: `Usage:
+  node kit.mjs update                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
+  node kit.mjs update --no-pull       Apply local agent-kit changes without running git pull
+  node kit.mjs update --no-pi-update  Skip running pi update --self
+  node kit.mjs update --no-herdr      Skip installing Herdr TUI and its integrations
+  node kit.mjs update --offline       Skip git pull, pi update --self, and Herdr TUI setup
+  node kit.mjs update --capture       Capture newly installed extensions and prune removed ones into this repo
+(Alias: node update.mjs [flags])`,
+};
 
 function assertAllowedFlags(cmd, args, allowed) {
   const allowedSet = new Set(allowed);
   const unknown = args.filter(arg => !allowedSet.has(arg));
-  if (unknown.length) throw Error(`Unknown argument(s) for ${cmd}: ${unknown.join(' ')}\n${USAGE}`);
+  if (unknown.length) throw Error(`Unknown argument(s) for ${cmd}: ${unknown.join(' ')}\n${COMMAND_HELP[cmd] ?? USAGE}`);
 }
 
 const isMain = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
 if (isMain) {
-  if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
-  const cmd = process.argv[2];
-  const args = process.argv.slice(3);
-  if (cmd === 'repair-herdr') {
-    assertAllowedFlags(cmd, args, []);
-    repairHerdr();
-  } else if (cmd === 'capture') {
-    assertAllowedFlags(cmd, args, []);
-    capture();
-  } else if (cmd === 'install') {
-    assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline']);
-    await install(args);
-  } else if (cmd === 'update') {
-    assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline']);
-    update(args);
-  } else if (cmd === 'doctor') {
-    assertAllowedFlags(cmd, args, ['--keys']);
-    const { doctor } = await import('./doctor.mjs');
-    await doctor({ args, repo, home, agent, roots, resolveRoot: resolveRootDir, findHerdr: findHerdrBin, exec, json, files, pkgName, pluginVersion });
-  } else throw Error(USAGE);
+  try {
+    if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
+    const cmd = process.argv[2];
+    const args = process.argv.slice(3);
+    const wantsHelp = args.includes('-h') || args.includes('--help');
+    if (cmd === '-h' || cmd === '--help') {
+      console.log(USAGE);
+    } else if (cmd === 'repair-herdr') {
+      if (wantsHelp) console.log(USAGE);
+      else { assertAllowedFlags(cmd, args, []); repairHerdr(); }
+    } else if (cmd === 'capture') {
+      if (wantsHelp) console.log(USAGE);
+      else { assertAllowedFlags(cmd, args, []); capture(); }
+    } else if (cmd === 'install') {
+      if (wantsHelp) console.log(USAGE);
+      else { assertAllowedFlags(cmd, args, ['--no-pi-update', '--no-herdr', '--offline']); await install(args); }
+    } else if (cmd === 'update') {
+      if (wantsHelp) {
+        console.log(COMMAND_HELP.update);
+      } else if (args.includes('--capture')) {
+        const extra = args.filter(arg => arg !== '--capture');
+        if (extra.length) throw Error(`Unexpected arguments with --capture: ${extra.join(' ')}`);
+        capture();
+      } else {
+        assertAllowedFlags(cmd, args, ['--no-pull', '--no-pi-update', '--no-herdr', '--offline']);
+        update(args);
+      }
+    } else if (cmd === 'doctor') {
+      if (wantsHelp) console.log(USAGE);
+      else {
+        assertAllowedFlags(cmd, args, ['--keys']);
+        const { doctor } = await import('./doctor.mjs');
+        await doctor({ args, repo, home, agent, roots, resolveRoot: resolveRootDir, findHerdr: findHerdrBin, exec, json, files, pkgName, pluginVersion });
+      }
+    } else {
+      throw Error(USAGE);
+    }
+  } catch (error) {
+    const message = error?.message ?? String(error);
+    console.error(message.startsWith('Usage:') ? message : `Error: ${message}`);
+    process.exit(typeof error?.status === 'number' && error.status > 0 ? error.status : 1);
+  }
 }

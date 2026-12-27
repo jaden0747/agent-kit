@@ -342,12 +342,26 @@ test('rejects unknown CLI flags across kit.mjs, update.mjs, and setup.sh', t => 
 
   assert.throws(
     () => execFileSync(process.execPath, [join(home, 'update.mjs'), '--bogus'], { env, stdio: 'pipe' }),
-    /unknown argument/i,
+    err => err.status === 1 && /unknown argument/i.test(err.stderr) && !/\bat\s+/.test(err.stderr),
   );
   assert.throws(
     () => execFileSync(process.execPath, [join(home, 'update.mjs'), '--capture', '--no-pull'], { env, stdio: 'pipe' }),
-    /unexpected arguments with --capture/i,
+    err => err.status === 1 && /unexpected arguments with --capture/i.test(err.stderr) && !/\bat\s+/.test(err.stderr),
   );
+  assert.throws(
+    () => execFileSync(process.execPath, [join(home, 'kit.mjs'), 'update', '--capture', '--no-pull'], { env, stdio: 'pipe' }),
+    err => err.status === 1 && /unexpected arguments with --capture/i.test(err.stderr) && !/\bat\s+/.test(err.stderr),
+  );
+
+  const kitHelp = execFileSync(process.execPath, [join(home, 'kit.mjs'), 'update', '--help'], { env, encoding: 'utf8' });
+  const updateHelp = execFileSync(process.execPath, [join(home, 'update.mjs'), '--help'], { env, encoding: 'utf8' });
+  const updateShortHelp = execFileSync(process.execPath, [join(home, 'update.mjs'), '-h'], { env, encoding: 'utf8' });
+  assert.equal(updateHelp, kitHelp);
+  assert.equal(updateShortHelp, kitHelp);
+  assert.match(kitHelp, /--capture/);
+
+  const updateSource = readFileSync(new URL('../update.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(updateSource, /--[a-z]/, 'update.mjs must stay a thin wrapper with no flag names');
 
   if (process.platform !== 'win32') {
     assert.throws(
