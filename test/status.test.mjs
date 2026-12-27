@@ -410,3 +410,40 @@ test('status flags managed-root warnings as drift, detects codex local edits, an
   assert.equal(warnParsed.files.warnings.length, 1);
   assert.match(warnParsed.files.warnings[0], /Review unsupported file or symlink/);
 });
+
+test('plugin installed at pinned version on disk but absent from settings.json reports not configured', { skip: isWin }, t => {
+  const home = makeTempDir(t);
+  const binDir = makeTempDir(t);
+  const logDir = makeTempDir(t);
+  const logFile = join(logDir, 'calls.log');
+  writeShims(binDir, logFile);
+
+  const repo = makeFakeRepo(t, {
+    pi: '1.10.0',
+    settings: {
+      theme: 'dark',
+      packages: ['npm:pi-openui@0.5.0'],
+    },
+  });
+
+  const env = { HOME: home, PATH: binDir, PI_CODING_AGENT_DIR: '' };
+  execFileSync(process.execPath, [join(repo, 'kit.mjs'), 'install', '--offline'], { env, stdio: 'pipe' });
+
+  // Remove the pinned package from settings.json while leaving it installed at 0.5.0 on disk
+  const settingsPath = join(home, '.pi/agent/settings.json');
+  const localSettings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+  localSettings.packages = [];
+  writeFileSync(settingsPath, JSON.stringify(localSettings, null, 2) + '\n');
+
+  const res = runKit(repo, ['status'], env);
+  assert.equal(res.status, 1);
+  assert.match(res.stdout, /npm:pi-openui@0\.5\.0\s+not configured/);
+
+  const jsonRes = runKit(repo, ['status', '--json'], env);
+  assert.equal(jsonRes.status, 1);
+  const parsed = JSON.parse(jsonRes.stdout);
+  assert.equal(parsed.inSync, false);
+  assert.equal(parsed.plugins.managed[0].status, 'not configured');
+  assert.equal(parsed.plugins.managed[0].installed, '0.5.0');
+  assert.equal(parsed.plugins.managed[0].kit, '0.5.0');
+});

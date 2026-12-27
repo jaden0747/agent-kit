@@ -111,7 +111,8 @@ node "$HOME/agent-kit/kit.mjs" status --json
 - **Repo:** current branch, dirty file count, and ahead/behind `origin` as of the last fetch (no
   network `git fetch` is performed).
 - **Pi:** installed version compared against `kit.json .pi`.
-- **Plugins:** `ok`, `missing`, or `version drift` for each pinned spec, plus unmanaged local
+- **Plugins:** `ok`, `missing`, `version drift`, or `not configured` (installed at pin on disk
+  but missing/mismatched/duplicated in `settings.json`) for each pinned spec, plus unmanaged local
   packages and retired packages still installed.
 - **Files:** `outdated` (noting whether a target is newer than `~/.agent-kit-state.json`, which
   likely indicates a local edit to `capture`, vs. older where the kit moved ahead), `missing`,
