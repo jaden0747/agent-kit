@@ -459,7 +459,7 @@ export class ActiveQuotaController {
         }
         return result;
       })
-      .catch(() => ({ windows: [] as Quota[] }))
+      .catch((): ActiveFetchResult => ({ windows: [] }))
       .finally(() => {
         if (this.inFlight.get(provider) === request) this.inFlight.delete(provider);
       });

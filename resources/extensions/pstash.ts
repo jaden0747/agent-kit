@@ -16,6 +16,7 @@ import {
   updatePromptText,
   upsertPrompt,
   validateName,
+  type PickerMode,
   type StashedPrompt,
 } from "./lib/pstash.ts";
 import { PstashPicker, type PickerOptions, type PickerResult } from "./lib/pstash/picker.ts";

@@ -31,7 +31,7 @@ function readSystemPromptOptions(ctx: ExtensionCommandContext): SystemPromptOpti
     if (!opts) return undefined;
     return {
       contextFiles: opts.contextFiles?.map((file) => ({ path: file.path, content: file.content })),
-      activeTools: opts.activeTools,
+      activeTools: opts.selectedTools,
     };
   } catch {
     return undefined;
@@ -86,7 +86,6 @@ export default function contextBloatExtension(pi: ExtensionAPI) {
             anchor: "center",
             width: "86%",
             minWidth: 50,
-            maxWidth: 108,
             maxHeight: "88%",
           },
         },

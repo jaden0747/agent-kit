@@ -1,6 +1,9 @@
-import { renderDiff, type Theme, type ToolRenderContext } from "@earendil-works/pi-coding-agent";
+import { renderDiff, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { describeToolHeader, formatDuration, sanitizeInline, summarizeToolResult } from "../ui-polish.ts";
+
+// Pi 1.10.0 does not re-export ToolRenderContext from its package root.
+type ToolRenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 
 class StaticLinesComponent implements Component {
   private readonly renderFn: (width: number) => string[];

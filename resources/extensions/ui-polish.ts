@@ -3,7 +3,7 @@ import {
   type ExtensionAPI,
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { matchesKey, type TUI } from "@earendil-works/pi-tui";
+import { matchesKey, type KeyId, type TUI } from "@earendil-works/pi-tui";
 import { getPromptGlowState } from "./lib/prompt-glow.ts";
 import {
   defaultPrefsPath,
@@ -105,7 +105,6 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
             anchor: "center",
             width: "84%",
             minWidth: 46,
-            maxWidth: 104,
             maxHeight: "86%",
           },
         },
@@ -284,7 +283,8 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
       renderResult(result, options, theme, context) {
         return renderSleekToolResult(
           toolName,
-          result as { content?: ReadonlyArray<Record<string, unknown>>; details?: unknown },
+          // AgentToolResult content is (TextContent | ImageContent)[]; the summarizer reads it as plain records.
+          result as unknown as { content?: ReadonlyArray<Record<string, unknown>>; details?: unknown },
           options,
           theme,
           context,
@@ -535,7 +535,7 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   };
 
   const thinkboxShortcuts = getThinkboxShortcutConfig();
-  const shortcutBindings: ReadonlyArray<readonly [string, string, (ctx: ExtensionContext) => void]> = [
+  const shortcutBindings: ReadonlyArray<readonly [KeyId, string, (ctx: ExtensionContext) => void]> = [
     [thinkboxShortcuts.togglePrimaryKey, "Toggle the model thinking box", toggleShortcutHandler],
     ["alt+shift+t", "Toggle the model thinking box (Alt+Shift)", toggleShortcutHandler],
     ["alt+t", "Toggle the model thinking box (Alt)", toggleShortcutHandler],

@@ -200,3 +200,7 @@ Capture is manual, not a background sync. It copies supported files from `~/.pi/
 Only files and packages recorded by a prior install in `~/.agent-kit-state.json` qualify for automatic pruning or retirement. Capture preserves newly pulled entries absent locally. Install preserves unowned items listed in `kit.json` as removed. Capture alone does not establish ownership; install after capturing new resources to track them. If the state file is lost, review leftovers manually.
 
 No auth files, API keys from the environment, device IDs, sessions, model caches, project trust or runtime state are needed in this repository. Only install revisions you trust: Pi extensions and npm packages execute code.
+
+## Development
+
+Dev only: `npm ci && npm run check` (TypeScript typecheck of `resources/extensions` + tests). The root `package.json` holds pinned dev dependencies only; `kit.mjs`, `doctor.mjs`, `update.mjs` and `setup.*` never need `npm install`.

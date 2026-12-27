@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import test from 'node:test';
+
+const root = join(import.meta.dirname, '..');
+const read = rel => readFileSync(join(root, rel), 'utf8');
+
+test('package.json is dev-only: no runtime dependencies or module type', () => {
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.private, true);
+  assert.equal('dependencies' in pkg, false, 'runtime scripts must run without npm install');
+  assert.equal('type' in pkg, false, 'a "type" field would change Node module detection for kit scripts');
+  for (const [name, version] of Object.entries(pkg.devDependencies ?? {})) {
+    assert.match(version, /^\d+\.\d+\.\d+$/, `${name} must be pinned to an exact version`);
+  }
+});
+
+test('runtime scripts import only node:* builtins or relative paths', () => {
+  const specifier = /\bimport(?:\s+|(?=[{*]))(?:[^'"();]*?\bfrom\s*)?['"]([^'"]+)['"]|\bimport\(\s*['"]([^'"]+)['"]\s*\)|\brequire\(\s*['"]([^'"]+)['"]\s*\)/g;
+  for (const file of ['kit.mjs', 'doctor.mjs', 'update.mjs']) {
+    const source = read(file);
+    const specs = [...source.matchAll(specifier)].map(m => m[1] ?? m[2] ?? m[3]);
+    assert.ok(specs.length > 0, `${file}: expected to find imports`);
+    for (const spec of specs) {
+      assert.ok(spec.startsWith('node:') || spec.startsWith('./') || spec.startsWith('../'), `${file} imports non-builtin module: ${spec}`);
+    }
+  }
+});

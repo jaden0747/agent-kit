@@ -1,6 +1,6 @@
 # Agent Kit
 
-Personal Pi config kit (`kit.mjs`, `kit.json`, `resources/`, `test/`). No root `package.json`; runs on Node native TS + `node:test`.
+Personal Pi config kit (`kit.mjs`, `kit.json`, `resources/`, `test/`). Runs on Node native TS + `node:test` with no install; root `package.json` is dev-only (typecheck), no runtime `dependencies`.
 
 ## References (read before editing that area)
 
@@ -10,7 +10,7 @@ Personal Pi config kit (`kit.mjs`, `kit.json`, `resources/`, `test/`). No root `
 
 ## Always
 
-- Test: `node --test test/*.test.mjs` (or targeted `test/<name>.test.mjs`).
+- Check: `npm run check` (typecheck + tests; needs `npm ci` once). Tests alone: `node --test test/*.test.mjs` (or targeted `test/<name>.test.mjs`).
 - Apply locally: `node kit.mjs update --no-pull --offline` (or `node kit.mjs repair-herdr`), then restart Pi.
 - Do not edit `resources/extensions/orca-*.ts`, Orca skills (`orca-*`, `orchestration`), or capture `herdr-agent-state.ts` unless asked.
 - Never commit secrets, auth/runtime state, or machine-specific paths.

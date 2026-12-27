@@ -43,7 +43,7 @@ export interface PowerlineFooterCallbacks {
 function renderZenFooter(
   width: number,
   theme: Parameters<typeof renderStatusline>[1],
-  input: Parameters<typeof formatZenFooterParts>[0],
+  input: Parameters<typeof formatZenFooterParts>[0] & { thinking?: Parameters<typeof renderVimModeBadge>[3] },
   vimMode?: VimMode,
 ): string[] {
   const parts = formatZenFooterParts(input);
