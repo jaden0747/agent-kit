@@ -262,9 +262,9 @@ test("configureAgents wires rtk.ts for worker and scout on POSIX and configureHe
   const macSettings = {};
   configureAgents(macSettings, managed, "darwin");
   const macRoles = macSettings.subagents.agentOverrides;
-  assert.ok(macRoles.worker.subagentOnlyExtensions.some((p) => p.endsWith("extensions/rtk.ts")));
-  assert.ok(macRoles.scout.subagentOnlyExtensions.some((p) => p.endsWith("extensions/rtk.ts")));
-  assert.ok(!macRoles.reviewer.subagentOnlyExtensions.some((p) => p.endsWith("extensions/rtk.ts")));
+  assert.ok(macRoles.worker.subagentOnlyExtensions.some((p) => /extensions[/\\]rtk\.ts$/.test(p)));
+  assert.ok(macRoles.scout.subagentOnlyExtensions.some((p) => /extensions[/\\]rtk\.ts$/.test(p)));
+  assert.ok(!macRoles.reviewer.subagentOnlyExtensions.some((p) => /extensions[/\\]rtk\.ts$/.test(p)));
 
   configureHerdrTabs(macSettings, "darwin");
   assert.equal(macRoles.worker.machine, "local");
