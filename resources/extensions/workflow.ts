@@ -64,11 +64,11 @@ export default function workflow(pi: ExtensionAPI) {
           return file.isFile() && file.size > 0;
         } catch { return false; }
       });
-    const precision = semantic ? " LSP for precise semantics and symbols." : tools.includes("lsp_enable") ? " lsp_enable for precise symbols." : "";
+    const precision = semantic ? " Use LSP for precise semantics and symbols." : tools.includes("lsp_enable") ? " Call lsp_enable for precise symbols." : "";
     const route = graph
       ? `${graph}${precision} Verify against source/tests; fall back to search if missing or stale.`
       : !semantic && navigation !== "text" && tools.includes("lsp_enable")
-      ? "Call lsp_enable before semantic lookups or diagnostics. Prefer symbols and references over grep; search for literals, paths or missing context."
+      ? "Call lsp_enable before semantic lookups or diagnostics."
       : !semantic ? "Prefer text search for navigation."
       : navigation === "semantic" ? "Prefer available LSP navigation. Search only for missing context or on failure."
       : /\b(rename|usages?|references?|callers?|impact)\b/i.test(prompt) ? "Find references before inspecting affected callers."
@@ -77,8 +77,10 @@ export default function workflow(pi: ExtensionAPI) {
       : /\b(explain|signature|type of)\b/i.test(prompt) ? "Try hover before reading implementations."
       : /\b(explore|overview|structure)\b/i.test(prompt) ? "Map directories and symbols before reading bodies."
       : "Use text for literals and paths; LSP for definitions, usages and types.";
-    const outline = semantic && tools.includes("lsp_document_symbols") ? "lsp_document_symbols" : "targeted search";
-    return `Navigation: ${route} Outline large files with ${outline} first; read only relevant line ranges. Don't repeat a successful lookup with another tool. ${role}`.trim();
+    const outline = semantic && tools.includes("lsp_document_symbols") ? "lsp_document_symbols" : navigation !== "text" && tools.includes("lsp_enable") ? "document symbols after activation" : "targeted search";
+    const required = navigation !== "text" && (semantic || tools.includes("lsp_enable"))
+      ? " For code symbols, use LSP before grep or shell searches: workspace symbols for definitions, references for usages. Reserve text search for literals, filenames, or failed/incomplete semantic results." : "";
+    return `${role} Navigation: ${route}${required} Outline large files with ${outline} first; read only relevant line ranges. Don't repeat a successful lookup with another tool.`.trim();
   }
   pi.on("tool_result", e => {
     const name = e.toolName;

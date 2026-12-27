@@ -242,7 +242,7 @@ test("navigation completes modes and routes by intent and available tools", asyn
   const start = () => hooks.before_agent_start({ messageType: "user", prompt: "Locate foo", systemPrompt: "base" });
   assert.match(start().systemPrompt, /Prefer text/);
   pi.getActiveTools = () => ["watchdog_diff", "lsp_definition"];
-  assert.match(start().systemPrompt, /LSP.*Review the diff/);
+  assert.match(start().systemPrompt, /Review the diff.*LSP before grep/);
   assert.match(hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" }).systemPrompt, /Find references/);
   await navigation.handler("semantic", ctx);
   assert.match(start().systemPrompt, /Prefer available LSP/);
@@ -259,8 +259,8 @@ test("navigation suggests only available graph routes for impact and dependency 
   pi.getActiveTools = () => ["read"];
   assert.doesNotMatch(start(), /crg/i);
   pi.getActiveTools = () => ["read", "crg_enable"];
-  assert.match(start(), /Prefer crg_enable.*source\/tests.*missing or stale/);
-  assert.match(start("Trace callers of configureAgents"), /Prefer crg_enable/);
+  assert.match(start(), /Use crg_enable first.*source\/tests.*missing or stale/);
+  assert.match(start("Trace callers of configureAgents"), /Use crg_enable first/);
   assert.doesNotMatch(start(), /lsp/i);
   assert.doesNotMatch(start("Find a literal"), /crg/i);
   pi.getActiveTools = () => ["crg_callers", "crg_enable", "lsp_definition"];
@@ -287,8 +287,12 @@ test("navigation separates Graphify context from CRG changes and leaves call-gra
   writeFileSync(file, "");
   assert.doesNotMatch(start("Onboarding"), /Graphify/);
   writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
+  pi.getActiveTools = () => ["read", "grep", "bash", "crg_enable", "lsp_enable"];
+  assert.match(start("Give an architecture overview and trace how configureAgents is defined and called"),
+    /Use crg_enable first.*GRAPH_REPORT\.md.*lsp_enable.*LSP before grep/);
+  pi.getActiveTools = () => ["read", "crg_enable", "lsp_definition"];
   for (const prompt of ["Explain this codebase", "Architecture", "Onboarding", "Update docs"]) {
-    assert.match(start(prompt), /Graphify.*only if usable.*LSP.*source\/tests/);
+    assert.match(start(prompt), /start by reading.*Graphify.*LSP.*source\/tests/);
     assert.doesNotMatch(start(prompt), /crg/i);
   }
   for (const prompt of ["Review the diff", "Plan a refactor"]) {
