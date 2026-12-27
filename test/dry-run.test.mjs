@@ -4,6 +4,7 @@ import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { formatUnifiedDiff } from '../lib/apply.mjs';
 
 const isWin = process.platform === 'win32';
 const repoRoot = join(import.meta.dirname, '..');
@@ -285,4 +286,19 @@ test('rejects --diff without --dry-run across install, update, and update.mjs', 
       `${script} ${args.join(' ')} should fail`,
     );
   }
+});
+
+test('formatUnifiedDiff handles binary buffers, line-ending-only diffs, and empty-file additions', () => {
+  assert.equal(
+    formatUnifiedDiff('bin.dat', Buffer.from([0, 1, 2]), Buffer.from([0, 1, 3])),
+    'Binary files a/bin.dat and b/bin.dat differ',
+  );
+  assert.equal(
+    formatUnifiedDiff('crlf.txt', Buffer.from('a\nb\n'), Buffer.from('a\r\nb\r\n')),
+    '--- a/crlf.txt\n+++ b/crlf.txt\n# line endings or trailing newline differ',
+  );
+  assert.equal(
+    formatUnifiedDiff('empty.txt', Buffer.from(''), Buffer.from('hello\nworld\n')),
+    '--- a/empty.txt\n+++ b/empty.txt\n@@ -0,0 +1,2 @@\n+hello\n+world',
+  );
 });

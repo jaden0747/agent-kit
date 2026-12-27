@@ -329,6 +329,11 @@ test('invalid manifest or bad flag exits with code 2; --help exits 0', t => {
   const badManifest = runKit(repo, ['status'], env);
   assert.equal(badManifest.status, 2);
   assert.match(badManifest.stderr, /kit\.json: pi:/);
+
+  // PI_CODING_AGENT_DIR set -> exit 2 for status
+  const customDir = runKit(repo, ['status'], { ...env, PI_CODING_AGENT_DIR: join(home, 'custom') });
+  assert.equal(customDir.status, 2);
+  assert.match(customDir.stderr, /Unset PI_CODING_AGENT_DIR/);
 });
 
 test('doctor prints status hint when package mismatch is detected', { skip: isWin }, t => {
@@ -352,4 +357,56 @@ test('doctor prints status hint when package mismatch is detected', { skip: isWi
   const res = runKit(repo, ['doctor'], env);
   assert.equal(res.status, 1);
   assert.match(res.stdout, /\[INFO\] Run node kit\.mjs status for drift details/);
+});
+
+test('status flags managed-root warnings as drift, detects codex local edits, and reads real git repo metadata', { skip: isWin }, t => {
+  const home = makeTempDir(t);
+  const binDir = makeTempDir(t);
+  const logDir = makeTempDir(t);
+  const logFile = join(logDir, 'calls.log');
+  writeShims(binDir, logFile);
+  // Remove stub git so real git can be used for probeRepo()
+  rmSync(join(binDir, 'git'));
+
+  const repo = makeFakeRepo(t, {
+    pi: '1.10.0',
+    imageGeneration: false,
+    settings: { theme: 'dark', packages: [] },
+  });
+  execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.email', 'dev@example.com'], { cwd: repo, stdio: 'pipe' });
+  execFileSync('git', ['config', 'user.name', 'Dev'], { cwd: repo, stdio: 'pipe' });
+  execFileSync('git', ['add', '.'], { cwd: repo, stdio: 'pipe' });
+  execFileSync('git', ['commit', '-m', 'init'], { cwd: repo, stdio: 'pipe' });
+
+  const env = { HOME: home, PATH: `${binDir}:/usr/bin:/bin`, PI_CODING_AGENT_DIR: '' };
+  execFileSync(process.execPath, [join(repo, 'kit.mjs'), 'install', '--offline'], { env, stdio: 'pipe' });
+
+  // Edit openai-codex-compat.json with newer mtime -> local edit hint
+  const codexPath = join(home, '.pi/agent/openai-codex-compat.json');
+  writeFileSync(codexPath, JSON.stringify({ imageGeneration: true }, null, 2) + '\n');
+  const future = new Date(Date.now() + 60_000);
+  utimesSync(codexPath, future, future);
+
+  const codexRes = runKit(repo, ['status', '--json'], env);
+  assert.equal(codexRes.status, 1);
+  const codexParsed = JSON.parse(codexRes.stdout);
+  assert.equal(codexParsed.repo.isGitRepo, true);
+  assert.equal(codexParsed.repo.branch, 'main');
+  assert.equal(codexParsed.repo.dirty, 0);
+  assert.deepEqual(codexParsed.files.outdated, [
+    { path: '.pi/agent/openai-codex-compat.json', hint: 'local edit' },
+  ]);
+
+  // Restore codex file and introduce an unsupported file in a managed root -> warning must set inSync: false
+  writeFileSync(codexPath, JSON.stringify({ imageGeneration: false }, null, 2) + '\n');
+  mkdirSync(join(home, '.pi/agent/extensions'), { recursive: true });
+  writeFileSync(join(home, '.pi/agent/extensions/unsupported.exe'), 'nope');
+
+  const warnRes = runKit(repo, ['status', '--json'], env);
+  assert.equal(warnRes.status, 1);
+  const warnParsed = JSON.parse(warnRes.stdout);
+  assert.equal(warnParsed.inSync, false);
+  assert.equal(warnParsed.files.warnings.length, 1);
+  assert.match(warnParsed.files.warnings[0], /Review unsupported file or symlink/);
 });

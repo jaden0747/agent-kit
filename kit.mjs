@@ -38,9 +38,13 @@ function assertAllowedFlags(cmd, args, allowed) {
 const isMain = Boolean(process.argv[1]) && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(import.meta.filename);
 if (isMain) {
   try {
-    if (process.env.PI_CODING_AGENT_DIR) throw Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
     const cmd = process.argv[2];
     const args = process.argv.slice(3);
+    if (process.env.PI_CODING_AGENT_DIR) {
+      const err = Error('Unset PI_CODING_AGENT_DIR to use the standard Pi home.');
+      if (cmd === 'status') err.status = 2;
+      throw err;
+    }
     const wantsHelp = args.includes('-h') || args.includes('--help');
     if (cmd === '-h' || cmd === '--help') {
       console.log(USAGE);

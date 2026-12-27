@@ -166,6 +166,31 @@ test('validateManifest enforces each schema rule', () => {
   for (let i = 0; i < 3; i++) {
     assert.match(badRemovedFile.errors[i], new RegExp(`removed\\.files\\[${i}\\]: unmanaged path`));
   }
+
+  // Duplicate removed.packages and removed.files
+  const dupRemoved = validateManifest(validBase({
+    removed: {
+      packages: ['npm:old-pkg', 'npm:old-pkg@1.0.0'],
+      files: ['.pi/agent/extensions/old.ts', '.pi/agent/extensions/old.ts'],
+    },
+  }));
+  assert.equal(dupRemoved.errors.length, 2);
+  assert.match(dupRemoved.errors[0], /removed\.packages\[1\]: duplicate package "old-pkg"/);
+  assert.match(dupRemoved.errors[1], /removed\.files\[1\]: duplicate path/);
+
+  // Mistyped known settings.* preference keys
+  const badSettingTypes = validateManifest(validBase({
+    settings: {
+      theme: 123,
+      quietStartup: 'yes',
+      compaction: [],
+      packages: ['npm:pi-subagents@0.91.0'],
+    },
+  }));
+  assert.equal(badSettingTypes.errors.length, 3);
+  assert.match(badSettingTypes.errors[0], /settings\.theme: expected string/);
+  assert.match(badSettingTypes.errors[1], /settings\.quietStartup: expected boolean/);
+  assert.match(badSettingTypes.errors[2], /settings\.compaction: expected an object/);
 });
 
 test('loadManifest aggregates multiple errors into a single throw', t => {

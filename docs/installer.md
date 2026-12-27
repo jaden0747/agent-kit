@@ -148,7 +148,7 @@ and `doctor`:
 - `pi`: exact semver (`x.y.z`).
 - `imageGeneration`: optional boolean.
 - `herdr`: optional `{ tui: boolean, integrations: string[] }` (supported integrations: `["pi"]`).
-- `settings.packages`: non-empty array of unique exact pins (`npm:<name>@<x.y.z>`).
+- `settings.packages`: array of unique exact pins (`npm:<name>@<x.y.z>`).
 - `settings.*`: unknown preference keys produce a warning rather than an error.
 - `removed.packages`: array of `npm:<name>` (optional version), must not overlap `settings.packages`.
 - `removed.files`: array of paths under managed roots.
