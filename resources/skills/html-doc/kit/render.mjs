@@ -217,6 +217,26 @@ export function renderDocument(rawSource, { format, filePath } = {}) {
   const recipeLabels = find(expanded, (x) => hasClass(x, "recipe-n") && RECIPE_TEXT_RE.test(textOf(x).trim()));
   recipeLabels.forEach((el, i) => { el.children = [{ text: `Recipe ${i + 1}` }]; });
 
+  // Count adjacent paragraphs, not the sum of unrelated sections or folded notes.
+  if (archetype === "explanation") {
+    function checkProse(parent) {
+      let words = 0;
+      for (const child of kids(parent)) {
+        if (child.name === "p") {
+          const previous = words;
+          words += textOf(child).match(/\S+/g)?.length ?? 0;
+          if (previous < 100 && words >= 100) {
+            warnings.push(`${eWhere(child)}: 100+ consecutive prose words; consider a flow, chart, or fold`);
+          }
+        } else {
+          words = 0;
+          if (!["details", "figure", "nav", "pre", "table"].includes(child.name)) checkProse(child);
+        }
+      }
+    }
+    checkProse(expanded);
+  }
+
   // Warn on uncaptioned non-code figures
   const allFigures = find(expanded, (x) => x.name === "figure" && !hasClass(x, "hd-code"));
   let uncaptioned = 0;

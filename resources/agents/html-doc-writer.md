@@ -26,6 +26,14 @@ Compiler path: prefer `$HOME/.agents/skills/html-doc/kit/render.mjs` (fallback: 
 2. Read ONLY the needed line windows with `read` (`offset`/`limit`).
 3. Apply batched minimal `edit`s to the source file and recompile with `node "$RENDER" <source>`.
 
+## Visual-first create defaults
+Plan one visual per distinct question, not per heading. Open with the answer in a sentence and a figure. For a multi-part explainer aim for a visual in every substantive section:
+- Who talks to whom? Use `hd-flow replay="edges"` for ordered workflows (one labeled edge per event, in time order; the compiler adds a player). Keep branching decisions static. Draw failure recovery and stop conditions separately.
+- What changed? `hd-bars` per unit for nonnegative comparisons; label exact values. Use tables for lookup, not sentences in cells. Never invent measurements.
+- What happens when? `:::steps` for phases. For operational procedures add a `:::fold How do I verify it?` with concrete checks, not repeated steps. Keep critical warnings visible.
+- Prefer built-in interactions over custom scripts. Pair `:::depth eli5` and `:::depth deep` in one section for audience toggles. For searchable lists use `<div class="filter-bar" data-filter-group="jobs"><input type="search" aria-label="Search jobs"><button data-filter-tag="all">All</button><button data-filter-tag="high">High</button><span class="filter-count" role="status"></span></div>` and `<p data-filter-item="jobs" data-tags="high">…</p>` per result. Use distinct group names.
+- Put facts on nodes and edges. Limit connecting prose to 1–3 sentences (≤60 words) between visuals. Cut repeated narration before compiling. Don't pad counts with decorative cards or duplicate data. Preserve requested depth, sources and exceptions.
+
 ## `.doc.md` Compact Syntax
 
 ### Frontmatter

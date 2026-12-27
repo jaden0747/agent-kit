@@ -417,6 +417,68 @@ test("compiles Markdown-first (.doc.md) into identical standalone offline HTML w
   assert.match(outline, /table \(2 rows\)/);
 });
 
+test("inline widget scripts preserve blank lines after a raw HTML block", () => {
+  const script = `<script>\nconst n = 1;\n\nif (n < 2) console.log(n);\n</script>`;
+  const md = `---\ntitle: Search\narchetype: cheatsheet\n---\n## Results\n\n<div>Search</div>\n${script}\n\nDone.`;
+  const r = renderDocument(md, { sourcePath: "search.doc.md" });
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.html.includes(script));
+  assert.match(r.html, /<p>Done\.<\/p>/);
+});
+
+test("flow replay builds a player from edge order without changing static flows", () => {
+  const md = `---
+title: Jobs
+archetype: explanation
+---
+## Work
+\`\`\`hd-flow replay="edges" label="Jobs" caption="Workers poll."
+a: Worker
+b: Queue
+a -> b: Poll & wait
+b -> a: Reply
+\`\`\``;
+  const render = (source) => renderDocument(source, { sourcePath: "jobs.doc.md" });
+  const r = render(md);
+  assert.deepEqual(r.errors, []);
+  assert.match(r.html, /<figure class="hd-steps">/);
+  assert.match(r.html, /<path [^>]*data-s="2"/);
+  assert.match(r.html, /data-n="1\/2">Worker → Queue: Poll &amp; wait/);
+  assert.match(r.html, /data-n="2\/2">Queue → Worker: Reply/);
+  assert.doesNotMatch(render(md.replace('replay="edges"', "")).html, /<div class="hd-player">/);
+});
+
+test("crowded branch labels move into a transition key without losing conditions", () => {
+  const r = renderDocument(`---
+title: Outcomes
+archetype: explanation
+---
+## Result
+\`\`\`hd-flow dir="TB" label="Results" caption="Retry only on temporary failure."
+a: Check
+b: Retry
+c: Stop
+a -> b: Temporary failure with budget left
+a -> c: Permanent failure or exhausted budget
+\`\`\``, { sourcePath: "result.doc.md" });
+  assert.deepEqual(r.errors, []);
+  assert.match(r.html, /<td>Check<\/td><td>Temporary failure with budget left<\/td><td>Retry<\/td>/);
+  assert.match(r.html, /<td>Permanent failure or exhausted budget<\/td>/);
+  assert.doesNotMatch(r.html, /<text class="hd-el"/);
+});
+
+test("explanation warns once per 100+ word prose run, excluding folded notes", () => {
+  const paragraph = "word ".repeat(50);
+  const check = (body) => {
+    const md = `---\ntitle: Retry\narchetype: explanation\n---\n\n## Recovery\n\n${body}`;
+    const r = renderDocument(md, { sourcePath: "retry.doc.md" });
+    assert.deepEqual(r.errors, []);
+    return r.warnings.filter((w) => w.includes("consecutive prose"));
+  };
+  assert.equal(check([paragraph, paragraph, paragraph].join("\n\n")).length, 1);
+  assert.equal(check(`${paragraph}\n\n### Retry\n\n${paragraph}\n\n:::fold Details\n${paragraph.repeat(3)}\n:::`).length, 0);
+});
+
 test("html-doc-writer subagent definition is synced by kit.mjs with lean isolated frontmatter", () => {
   const agents = [...files(resolve("resources/agents"), ".pi/agent/agents")].map((p) => p.replaceAll("\\", "/"));
   assert.ok(agents.includes("html-doc-writer.md"));

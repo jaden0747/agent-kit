@@ -3,7 +3,7 @@
 import { esc } from "./html.mjs";
 
 const CALLOUT_KINDS = new Set(["def", "theorem", "tip", "warn", "pitfall", "note", "example"]);
-const RAW_HTML_START = /^<(?:!|\/?(?:div|section|article|aside|header|footer|nav|main|figure|figcaption|svg|math|style|table|thead|tbody|tr|th|td|details|summary|p|ul|ol|li|pre|blockquote|hr|hd-[a-z-]+)\b)/i;
+const RAW_HTML_START = /^<(?:!|\/?(?:div|section|article|aside|header|footer|nav|main|figure|figcaption|svg|math|style|script|table|thead|tbody|tr|th|td|details|summary|p|ul|ol|li|pre|blockquote|hr|hd-[a-z-]+)\b)/i;
 
 function slugify(text, seen) {
   const base = String(text || "section")
@@ -131,6 +131,9 @@ function wrapFigure(innerHtml, attrs) {
 }
 
 function compileFlowBlock(body, attrs) {
+  const replay = attrs.replay === "edges";
+  const titles = new Map();
+  const events = [];
   const dir = (attrs.dir || "LR").toUpperCase();
   const label = attrs.label || attrs.caption || "Flow diagram";
   const lines = body.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith("//"));
@@ -151,10 +154,14 @@ function compileFlowBlock(body, attrs) {
       const eAttrs = edgeM[5] ? parseAttrs(edgeM[5]) : {};
       const style = eAttrs.style || ("hot" in eAttrs ? "hot" : ("dashed" in eAttrs || "async" in eAttrs || arrow === "-->" ? "dashed" : ""));
       const a = [`from="${esc(from)}"`, `to="${esc(to)}"`];
-      if (rest) a.push(`label="${esc(rest)}"`);
+      // The player names each transition. Repeating it on the arrow obscures return paths.
+      if (rest && !replay) a.push(`label="${esc(rest)}"`);
       if (style) a.push(`style="${esc(style)}"`);
       if (eAttrs.ref) a.push(`data-ref="${esc(eAttrs.ref)}"`);
-      if (eAttrs.s) a.push(`data-s="${esc(eAttrs.s)}"`);
+      if (replay) {
+        events.push({ from, to, action: rest });
+        a.push(`data-s="${events.length}"`);
+      } else if (eAttrs.s) a.push(`data-s="${esc(eAttrs.s)}"`);
       parts.push(`  <hd-edge ${a.join(" ")}/>`);
       continue;
     }
@@ -164,18 +171,31 @@ function compileFlowBlock(body, attrs) {
       const id = nodeM[1];
       const nAttrs = parseAttrs(nodeM[2] || "");
       const [titleRaw, subRaw] = nodeM[3].split("|").map((x) => x.trim());
+      titles.set(id, titleRaw);
       const kind = nAttrs.kind || ["key", "hot", "store", "muted"].find((k) => k in nAttrs) || "";
       const a = [`id="${esc(id)}"`];
       if (kind) a.push(`kind="${esc(kind)}"`);
       if (subRaw) a.push(`sub="${esc(subRaw)}"`);
       if (nAttrs.ref) a.push(`data-ref="${esc(nAttrs.ref)}"`);
-      if (nAttrs.s) a.push(`data-s="${esc(nAttrs.s)}"`);
+      if (!replay && nAttrs.s) a.push(`data-s="${esc(nAttrs.s)}"`);
       parts.push(`  <hd-node ${a.join(" ")}>${esc(titleRaw)}</hd-node>`);
     }
   }
 
   const tag = `<hd-flow dir="${esc(dir)}" label="${esc(label)}">\n${parts.join("\n")}\n</hd-flow>`;
-  return wrapFigure(tag, attrs);
+  if (!events.length) return wrapFigure(tag, attrs);
+  const captions = events.map(({ from, to, action }, i) => {
+    const line = `${titles.get(from) || from} → ${titles.get(to) || to}${action ? `: ${action}` : ""}`;
+    return `<li data-n="${i + 1}/${events.length}">${esc(line)}</li>`;
+  });
+  const player = `<div class="hd-player">
+    <ol class="hd-cap" aria-live="polite">${captions.join("")}</ol>
+    <button type="button" data-go="-1">Previous</button>
+    <button type="button" data-play>Play</button>
+    <input type="range" aria-label="Flow step" min="0" max="${events.length - 1}" value="0">
+    <button type="button" data-go="1">Next</button>
+  </div>`;
+  return wrapFigure(`${tag}\n${player}`, { ...attrs, class: [attrs.class, "hd-steps"].filter(Boolean).join(" ") });
 }
 
 function compileBarsBlock(tagName, body, attrs) {
@@ -467,10 +487,16 @@ function renderBlocks(lines, opts) {
     if (RAW_HTML_START.test(line.trim())) {
       const buf = [line];
       i++;
-      while (i < lines.length && lines[i].trim() !== "") {
-        if (/^(`{3,}|~{3,}|:{3,}|##\s)/.test(lines[i])) break;
-        buf.push(lines[i]);
-        i++;
+      // A script/style may follow a closing div without a blank line. Preserve
+      // its blank lines and operators instead of parsing its body as prose.
+      let rawTag;
+      while (true) {
+        const current = buf.at(-1);
+        rawTag ||= current.match(/^\s*<(script|style)\b/i)?.[1].toLowerCase();
+        if (rawTag && current.toLowerCase().includes(`</${rawTag}>`)) rawTag = undefined;
+        if (i >= lines.length) break;
+        if (!rawTag && (!lines[i].trim() || /^(`{3,}|~{3,}|:{3,}|##\s)/.test(lines[i]))) break;
+        buf.push(lines[i++]);
       }
       out.push(buf.join("\n"));
       continue;

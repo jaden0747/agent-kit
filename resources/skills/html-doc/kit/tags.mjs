@@ -310,6 +310,7 @@ function flow(n, ctx) {
 
   const edgePathParts = [];
   const edgeLabelParts = [];
+  const labels = [];
   for (const e of edges) {
     const a = nodeMap.get(e.from);
     const b = nodeMap.get(e.to);
@@ -370,7 +371,10 @@ function flow(n, ctx) {
       }
     }
     edgePathParts.push(`<path class="${cls}" d="${d}"${extraAttrs(e)}/>`);
-    if (e.label) edgeLabelParts.push(`<text class="hd-el" x="${Math.round(lx)}" y="${Math.round(ly)}"${extraAttrs(e)}>${esc(e.label)}</text>`);
+    if (e.label) {
+      labels.push({ x: lx, y: ly, half: e.label.length * 4, from: a.title, to: b.title, action: e.label });
+      edgeLabelParts.push(`<text class="hd-el" x="${Math.round(lx)}" y="${Math.round(ly)}"${extraAttrs(e)}>${esc(e.label)}</text>`);
+    }
   }
   const edgePathSvg = edgePathParts.join("");
   const edgeLabelSvg = edgeLabelParts.join("");
@@ -392,7 +396,14 @@ function flow(n, ctx) {
 
   const styles = [`--hd-max:${Math.round(vbW * 1.15)}px`];
   if (vbW > 700) styles.push(`--hd-min:${Math.ceil(vbW * 12 / 14)}px`);
-  return `<div class="frame"><svg class="hd-svg hd-flow" style="${styles.join(";")}" viewBox="0 0 ${Math.round(vbW)} ${Math.round(vbH + 20)}" role="img" aria-label="${esc(n.attrs.label || "Flow diagram")}">${edgePathSvg}${nodeSvg}${edgeLabelSvg}</svg></div>`;
+  // Approximate 8px glyphs. Keep dense branch conditions readable outside the SVG.
+  const crowded = !edges.some((e) => e.step || e.ref) && labels.some((a, i) =>
+    a.x - a.half < 0 || a.x + a.half > vbW ||
+    labels.some((b, j) => j < i && Math.abs(a.y - b.y) < 18 && Math.abs(a.x - b.x) < a.half + b.half + 6));
+  const key = crowded ? `<div class="hd-table"><table><thead><tr><th>From</th><th>Transition</th><th>To</th></tr></thead><tbody>${
+    labels.map(({ from, action, to }) => `<tr><td>${esc(from)}</td><td>${esc(action)}</td><td>${esc(to)}</td></tr>`).join("")
+  }</tbody></table></div>` : "";
+  return `<div class="frame"><svg class="hd-svg hd-flow" style="${styles.join(";")}" viewBox="0 0 ${Math.round(vbW)} ${Math.round(vbH + 20)}" role="img" aria-label="${esc(n.attrs.label || "Flow diagram")}">${edgePathSvg}${nodeSvg}${crowded ? "" : edgeLabelSvg}</svg></div>${key}`;
 }
 
 export const TAGS = {

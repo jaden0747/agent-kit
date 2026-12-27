@@ -1008,7 +1008,7 @@ figcaption { font-size: var(--t-small); color: var(--text-dim); max-width: 68ch;
 .is-lit.hd-ref { background: var(--accent-dim); border-radius: 2px; }
 
 /* Steppers (.hd-steps) */
-.hd-steps [data-s]:not(.on) { opacity: .18; transition: opacity var(--med) var(--ease); }
+.hd-steps:has(.on) [data-s]:not(.on) { opacity: .18; transition: opacity var(--med) var(--ease); }
 .hd-steps [data-s].on { opacity: 1; transition: opacity var(--med) var(--ease); }
 .hd-steps .hd-n.now .sh { stroke: var(--accent); stroke-width: 2.25; }
 .hd-steps .hd-e.now { stroke: var(--accent); stroke-width: 2.5; }
@@ -1150,6 +1150,7 @@ details[open] > :not(summary) { margin-top: var(--s-3); }
     border-left: 2px solid var(--border-bright);
   }
   .hd-steps [data-s]:not(.on) { opacity: 1 !important; }
+  .hd-cap li[hidden] { display: list-item !important; }
   [data-depth="eli5"], [data-depth="deep"] { display: block !important; }
   details > :not(summary) { display: block !important; }
   a[href^="http"]::after { content: " (" attr(href) ")"; font-size: .75em; color: var(--text-dim); }

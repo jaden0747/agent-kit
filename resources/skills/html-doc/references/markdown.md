@@ -43,6 +43,7 @@ toc: auto                # auto (side TOC if >=3 sections) | side | top | false
   a --> p: miss 9ms
   ```
   ````
+  For a chronological trace, add `replay="edges"` to the fence. Each edge becomes one player step in source order, with its endpoint names and action as the caption. Nodes stay visible. This overrides manual `s` markers. Leave the branching example above static: a hit and a miss are alternatives.
 - **Bar / Stack charts** (`hd-bars` or `hd-stack`):
   ````markdown
   ```hd-bars id="fig-lat" unit="ms" label="Latency comparison" caption="Random writes cost 3x sequential writes."

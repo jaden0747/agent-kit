@@ -52,6 +52,10 @@ HTML typesetting is mechanical formatting. If the `html-doc-writer` subagent is 
 
 ## Non-Negotiable Rules
 
+- For ordered workflows use `hd-flow replay="edges"` in `.doc.md` to generate an offline player from labeled edges in declaration order. Keep mutually exclusive branches static.
+
+- **Visual-first explanations:** Lead with the answer and a figure. Give each distinct mechanism or decision its own flow, compare measured values with bars per unit, and show phases as steps. Prefer a useful visual in each substantive section. Keep transitions under 60 words; fold optional detail, not essential caveats. Never repeat a graphic in prose just to fill space.
+
 - **Strictly 100% offline.** Zero external `http(s)://` stylesheets, fonts, scripts, CDNs, or images. `render.mjs` rejects any external asset URL. (Normal `<a href="https://...">` reference links in prose/sources are allowed.)
 - **Plain, direct prose.** State takeaways in headings ("B-trees minimize disk seeks", not "B-trees"). One idea per sentence. Active voice. Cite concrete sources in `## Sources` / `<section class="sources">`.
 - **Math without CDNs.** Use native Unicode (`≤`, `×`, `→`, `∑`, `O(n log n)`) inline and native `<math display="block">` (MathML) for multi-term equations.
