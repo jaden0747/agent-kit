@@ -20,6 +20,8 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     const roles = settings.subagents.agentOverrides;
     assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
     assert.equal(roles['html-doc-writer'].machine, 'local');
+    for (const name of ['worker', 'scout', 'reviewer', 'delegate', 'researcher', 'evidence-auditor'])
+      assert.deepEqual(roles[name].skills, ['graphify']);
     assert.equal(roles['antigravity-agent'], undefined);
     assert.equal(roles['antigravity-agent-writer'], undefined);
     assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-lsp-adapter', 'npm:pi-openai-codex-compat']);
@@ -48,6 +50,19 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
   assert.equal(roles.worker.machine, 'remote');
   assert.equal(roles.reviewer.machine, undefined);
   assert.equal(roles['html-doc-writer'].machine, false);
+});
+
+test('all built-ins get Graphify without tool providers and keep explicit skill choices', () => {
+  const settings = { subagents: { agentOverrides: { scout: { skills: ['custom'] }, reviewer: { skills: [] } } } };
+  configureAgents(settings, new Set(['pi-subagents']));
+  assert.deepEqual(settings.subagents.agentOverrides, {
+    delegate: { skills: ['graphify'] }, worker: { skills: ['graphify'] },
+    scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: ['graphify'] },
+    researcher: { skills: ['graphify'] }, 'evidence-auditor': { skills: ['graphify'] },
+    'claude-code': { skills: ['graphify'] }, 'claude-code-writer': { skills: ['graphify'] },
+    'codex-exec': { skills: ['graphify'] }, 'codex-exec-writer': { skills: ['graphify'] },
+    'cursor-agent': { skills: ['graphify'] }, 'cursor-agent-writer': { skills: ['graphify'] },
+  });
 });
 
 test('language setup preserves overrides and selects managed clangd when missing', () => {
@@ -95,6 +110,7 @@ test('restores missing Windows kit providers without modifying custom or restric
   const roles = settings.subagents.agentOverrides;
   const expected = structuredClone(roles);
   for (const role of Object.values(roles)) {
+    if (!role.tools) continue;
     delete role.subagentOnlyExtensions;
     role.tools.pop();
   }
