@@ -1,7 +1,7 @@
 # Live Statusline, Dashboard & Notifications
 
-Footer indicators, provider quota tracking, idle compaction fallback, `/dashboard` estimates, and
-optional completion notifications.
+Footer indicators, provider quota tracking, idle compaction fallback, `/dashboard` estimates,
+`/cache-misses`, and optional completion notifications.
 
 ## Live statusline
 
@@ -69,6 +69,23 @@ dashboard:
   recorded cost of cache reads **and writes** on assistant responses. It is a price comparison, not
   a subscription refund or confirmed bill. Missing pricing suppresses the estimate. Dashboard cache
   reuse is weighted across session prompt tokens; the footer percentage is for the last response.
+
+## Prompt-cache misses
+
+Use `/cache-misses` to inspect recorded misses on the active branch, including history before
+compaction. Use `/cache-misses --all-branches` for the entire session tree. Requests are compared
+only with prior requests on their own path, and shared history is counted once. The viewer is
+read-only: it does not change the branch, session, or model context. It follows Pi's list key
+bindings: by default, use ↑/↓ or Page Up/Page Down to scroll and Esc or Enter to close.
+`q` always closes the viewer. The border uses the current effort level’s theme color and is
+omitted in very small panes to leave room for the report.
+
+The viewer uses Pi 1.12's cache-waste estimate, independently of transcript notice settings. It
+counts only when more than 1,024 tokens from the overlapping prompt were not read from cache.
+Compaction and branch summaries reset the comparison; a recorded cache warm can provide the next
+baseline. Extra cost compares paid input and cache-write rates with the cache-read rate; it is not
+a confirmed bill. Model switches and idle gaps of five minutes or more are clues, not proof of
+why a cache missed.
 
 ## Optional background completion notifications
 
