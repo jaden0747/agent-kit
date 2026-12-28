@@ -76,7 +76,7 @@ or extension selection exists:
 - Code children use static profiles. `worker` and
   `delegate` get `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and
   **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and Graphify.
-  `oracle` gets the four LSP navigation tools and `lsp_more`; as a `defaultContext: fork` agent, `pi-subagents` also declares its
+  `oracle` gets the four LSP navigation tools, `lsp_more`, and Graphify (without the `graphify` skill); as a `defaultContext: fork` agent, `pi-subagents` also declares its
   parent's tool schemas to reuse prompt cache, so those inherited schemas are not necessarily
   callable.
 - `scout`, `worker`, and `delegate` drop `grep`, `find`, and `ls` and use PowerShell on Windows or

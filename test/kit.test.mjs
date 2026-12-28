@@ -36,7 +36,7 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     for (const name of ['scout', 'reviewer', 'oracle', 'worker', 'delegate']) {
       assert.deepEqual(roles[name].tools.filter(t => t.startsWith('crg_')),
         name === 'reviewer' ? ['crg_callers', 'crg_callees', 'crg_impact', 'crg_tests'] : []);
-      assert.equal(roles[name].tools.filter(t => t.startsWith('graphify_')).length, name === 'scout' ? 4 : 0);
+      assert.equal(roles[name].tools.filter(t => t.startsWith('graphify_')).length, name === 'scout' || name === 'oracle' ? 4 : 0);
     }
     for (const name of ['worker', 'reviewer', 'delegate', 'oracle'])
       assert.ok(roles[name].tools.includes('lsp_diagnostics'));
@@ -181,8 +181,18 @@ test('assigns crg.ts only to CRG-enabled kit roles and preserves restricted prof
   for (const role of ['worker', 'scout', 'reviewer', 'oracle', 'delegate']) {
     const sources = roles[role].subagentOnlyExtensions;
     assert.equal(sources.some(p => p.endsWith('crg.ts')), role === 'reviewer');
-    assert.equal(sources.some(p => p.endsWith('graphify.ts')), role === 'scout');
+    assert.equal(sources.some(p => p.endsWith('graphify.ts')), role === 'scout' || role === 'oracle');
   }
+  const prevOracle = structuredClone(roles.oracle);
+  prevOracle.model = 'custom-oracle';
+  prevOracle.tools = prevOracle.tools.filter(t => !t.startsWith('graphify_'));
+  prevOracle.subagentOnlyExtensions = prevOracle.subagentOnlyExtensions.filter(p => !p.endsWith('graphify.ts'));
+  const upgradeOracle = { subagents: { agentOverrides: { oracle: prevOracle } } };
+  configureAgents(upgradeOracle, managed);
+  assert.deepEqual(upgradeOracle.subagents.agentOverrides.oracle.tools, roles.oracle.tools);
+  assert.deepEqual(upgradeOracle.subagents.agentOverrides.oracle.subagentOnlyExtensions, roles.oracle.subagentOnlyExtensions);
+  assert.deepEqual(upgradeOracle.subagents.agentOverrides.oracle.skills, []);
+  assert.equal(upgradeOracle.subagents.agentOverrides.oracle.model, 'custom-oracle');
   for (const role of ['scout', 'reviewer', 'oracle']) {
     const profile = roles[role];
     profile.skills = ['graphify'];

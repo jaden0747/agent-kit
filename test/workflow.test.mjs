@@ -213,7 +213,7 @@ test("workflow leaves main tools in Pi order across session starts and excludes 
   t.after(() => { process.env = original; });
   for (const name of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) delete process.env[name];
   active.push("graphify_overview", "crg_impact", "lsp_definition");
-  const initial = [...lifecycle, "subagent_agents", "subagent_workflow", "render_widget", "kit_tasks"];
+  const initial = [...lifecycle, "subagent_agents", "subagent_workflow", "render_widget", "kit_tasks", "graphify_overview"];
   const event = { messageType: "user", prompt: "hello", systemPrompt: "Intro\n\n<tools>\n- read: Read file contents\n\nAdditional tools may be available.\n</tools>\n\nRules" };
   for (const reason of ["startup", "reload", "resume", "fork"]) {
     hooks.session_start({ reason }, ctx);

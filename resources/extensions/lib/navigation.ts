@@ -7,7 +7,7 @@ const parentOmissions = new Set([
 ]);
 
 export function mainTools(active: string[]): string[] {
-  return active.filter(name => !parentOmissions.has(name) && !/^(lsp|graphify|crg)_/.test(name));
+  return active.filter(name => !parentOmissions.has(name) && !/^(lsp|crg)_/.test(name));
 }
 
 // Drop only Pi's redundant stock index, not custom tools or project instructions.
