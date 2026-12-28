@@ -3,19 +3,19 @@ title: CRG & Graphify — Local Graph Navigation Guide
 archetype: feature-map
 register: blueprint
 eyebrow: Agent Kit · Optional Local Graph Navigation
-lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with lazy tool activation, strict output budgets, preserved /skill:call-graph behavior, zero auto-indexing, and an exploratory single-snapshot benchmark.
+lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, zero auto-indexing, and an exploratory single-snapshot benchmark.
 meta: CRG 2.4.0.1 · Graphify Routing · 6 Read-Only Tools · Zero Auto-Indexing · Offline & Print-Ready
-tldr: Install CRG optionally with node kit.mjs install-crg (requires uv), build indexes manually, and rely on /navigation routing to suggest an existing usable Graphify graph for context or crg_enable for change analysis—never auto-indexing and always verifying against LSP, source, and tests.
+tldr: Install CRG optionally with node kit.mjs install-crg (requires uv), build indexes manually, and rely on static profiles (CRG on code children, not main) plus /navigation guidance to consult an existing usable Graphify graph for context or CRG for change analysis—never auto-indexing and always verifying against LSP, source, and tests.
 toc: auto
 ---
 
 ## 01 · Overview | Architecture & Safety Contract {#sec-overview}
 
-Agent Kit ships an optional integration for **code-review-graph (CRG)**—a local code-knowledge graph CLI pinned at `2.4.0.1`. Rather than running a background indexer or inflating every prompt with extra tool schemas, the kit keeps CRG strictly **opt-in, read-only, lazy-loaded, and bounded**.
+Agent Kit ships an optional integration for **code-review-graph (CRG)**—a local code-knowledge graph CLI pinned at `2.4.0.1`. Rather than running a background indexer or loading CRG on every session, the kit keeps CRG strictly **opt-in, read-only, scoped to code-child profiles (not main), and bounded**.
 
 :::kpis
 :::kpi Pinned CLI Version | 2.4.0.1 | via uv tool
-:::kpi Read-Only Tools | 6 | behind crg_enable
+:::kpi Read-Only Tools | 6 | on code children
 :::kpi Default Char Budget | 4,000 | max 20,000
 :::kpi Default Item Limit | 10 | max 50
 :::
@@ -38,7 +38,7 @@ pi -> out: Dedupe & clip
 - **Zero auto-indexing:** Loading `crg-lazy.ts` never runs the CLI, never creates `.code-review-graph/`, and never starts a file watcher. No tool call can pass `build`, `index`, `update`, `watch`, or `init` (`test/crg.test.mjs`). Graphify routing in `workflow.ts` likewise never runs Graphify or creates `graphify-out/`—it only checks that `graphify-out/graph.json` is a non-empty file via `statSync()`.
 - **Hard execution bounds:** Each CLI call uses `execFile("code-review-graph", args, ...)` with no shell, a `15 s` timeout, a `2 MB` stdout buffer limit, and `windowsHide: true` to avoid console pop-ups on Windows.
 - **Repo-pinned reads:** `crg-lazy.ts` deletes `CRG_DATA_DIR` from the subprocess environment and passes `--repo <cwd>` on every call so the CLI cannot silently query a different repository's index.
-- **Advisory guidance only:** Workflow hints and subagent routing never auto-enable `crg_enable`, block searches, or fail a session when CRG is missing.
+- **Advisory guidance only:** Workflow hints and static routing never block searches, launch subagents automatically, or fail a session when CRG is missing.
 
 ## 02 · Setup | Install with uv, Build, Update & Reload {#sec-setup}
 
@@ -90,68 +90,49 @@ You can inspect index freshness directly in a terminal using the exact read-only
 code-review-graph status --repo . --json
 ```
 
-## 03 · Lazy Activation & Navigation | Deferred Loading, Modes & Stats {#sec-lazy-nav}
+## 03 · Static Profiles & Navigation | Role Scoping, Modes & Stats {#sec-lazy-nav}
 
-To avoid spending context tokens on tool schemas when you only need `grep` or LSP, `resources/extensions/crg-lazy.ts` registers all six CRG tools through the shared `lazyTools()` helper (`resources/extensions/lib/lazy-tools.ts`).
+Static role profiles replace kit lazy-loader stubs (`crg_enable`, `lsp_enable`, `openui_enable`, `subagents_enable`). CRG tools remain in `resources/extensions/crg-lazy.ts` (filename retained for compatibility) and are exposed directly to code-child profiles that allow them: `scout`, `reviewer`, and `oracle` by default. `worker` and `delegate` get no CRG tools. The main session loads LSP, `pi-subagents`, and OpenUI directly without CRG or web tools; research children (`researcher`, `evidence-auditor`) load `pi-web-access` eagerly.
 
-[Fig. 2](#fig-lazy-lifecycle) traces the activation lifecycle across turns and sessions.
+### Allowlist Behavior
 
-```hd-flow id="fig-lazy-lifecycle" dir="LR" label="Lazy activation lifecycle of crg_enable across session start, activation, and reset" caption="Only crg_enable is exposed at session start; calling it activates the allowed CRG subset starting on the next model request and resets cleanly on a new session."
-start: session_start | Reconcile allowlist
-stub [key]: crg_enable | 6 tools deferred
-active [hot]: Next Request | Allowed crg_* active
-reset [muted]: New Session | Hide tools again
-start -> stub: Hide active subset
-stub -> active: Model calls crg_enable
-active --> reset: session_start
-reset --> stub: Restore stub
-```
-
-### Allowlist & Reset Behavior
-
-- **Next-request visibility:** Calling `crg_enable` unlocks the allowed `crg_*` tools for the **next model request**, not retroactively inside the same turn. Calling it again returns `CRG already enabled.`
-- **Zero privilege escalation:** `lazyTools()` defers only whichever `crg_*` subset is already present in the session's active tool list. If a restricted subagent allows only `crg_search`, calling `crg_enable` enables only `crg_search`.
-- **Zero-tool drop:** If no `crg_*` tools are allowed, `crg_enable` removes itself on `session_start`/`before_agent_start`. Calling it throws `CRG tools are unavailable or restricted.`
-- **Session reset:** Every `session_start` collapses previously enabled CRG tools back behind `crg_enable`.
+- **No lazy stub round-trip:** Code children with CRG allowed can call `crg_*` tools on the first model request without calling `crg_enable`.
+- **Zero privilege escalation:** Profiles that exclude CRG tools (including the main session and restricted custom profiles) do not receive them.
 
 ### `/navigation` Modes & CRG Guidance
 
 `resources/extensions/workflow.ts` tracks both LSP and CRG tool availability and prints them on every `/navigation` command:
 
 ```text
-Navigation: auto | LSP tools: deferred | CRG tools: deferred
+Navigation: auto | LSP tools: available | CRG tools: unavailable
 ```
 
-CRG availability uses three exact states:
+CRG availability reflects whether any `crg_*` query tool is active:
 
 | State | Condition in `pi.getActiveTools()` |
 | --- | --- |
-| `deferred` | `crg_enable` is active and none of the six `crg_*` query tools are active |
-| `available` | At least one `crg_*` tool other than `crg_enable` is active |
-| `unavailable` | Neither `crg_enable` nor any `crg_*` query tool is active |
+| `available` | At least one `crg_*` query tool is active |
+| `unavailable` | No `crg_*` query tool is active |
 
 | Command | Mode / Effect | Graph Routing Emitted? |
 | --- | --- | --- |
-| `/navigation auto` | Default. Adapts guidance to prompt intent and available tools | `graphRoute()` when cues match (`CRG` and/or usable `Graphify`) |
+| `/navigation auto` | Default. Uses available code tools and targeted reads | Eligible code tasks can receive graph context |
 | `/navigation text` | Prefers `grep`/`find`/`ls` and targeted reads | {neutral:No} Suppressed |
-| `/navigation semantic` | Prefers available LSP tools with text fallback | `graphRoute()` when cues match (`CRG` and/or usable `Graphify`) |
+| `/navigation semantic` | Prefers available LSP tools with text fallback | Same graph preflight as `auto` |
 | `/navigation off` | Disables system-prompt navigation guidance while keeping counters | {neutral:No} Suppressed |
 | `/navigation stats` | Prints session call/token counts plus branch provider usage | Status line only |
 | `/navigation reset` | Clears navigation counters without changing mode | Status line only |
 
-### Graphify vs CRG Routing (`graphRoute()`)
+### Graphify vs CRG Routing
 
-In `auto` and `semantic` modes, `resources/extensions/lib/graph-intent.ts` separates **context** prompts from **change-analysis** prompts and appends an LSP precision hint plus a source/test verification reminder:
+The main orchestrator uses static guidance and delegates rather than preparing graphs itself. In `auto` or `semantic` mode, a code session working directly can receive extra context:
 
-| Prompt Cue | Regex / Trigger | Gate Required | Emitted Guidance |
-| --- | --- | --- | --- |
-| **Change analysis** (`graphIntentCue` or `changeCue`) | `impact`, `blast radius`, `dependencies`, `dependents`, `depends on`, `dependency graph/discovery/chain/map`, `cross-module`, `across modules`, `refactor(s/ing)`, `review(s/ing)` | CRG is `available` or `deferred` | `For change analysis, consider active CRG tools.` (or `crg_enable`) |
-| **Context / overview** (`overviewCue`) | `architecture`, `onboarding`, `overview`, `docs`, `documentation`, or `explain/understand/walk me through [how] [the\|this\|our] repo(sitory)/codebase/system/project/module(s)/application/app/service` | No `--no-graphify`, `read` active, and `statSync(cwd/graphify-out/graph.json)` is a non-empty file | `For context, consult Graphify (graphify-out/graph.json) only if usable.` |
-| **Both cues match** | e.g. *"Explain the architecture and assess impact"* | Both gates above pass | Appends `Use both only for distinct gaps.` |
-| **No cue match** | e.g. *"Explain foo"* or *"Find `CRG_DATA_DIR`"* | — | No CRG or Graphify routing emitted |
+- **Review:** Use available CRG for the change scope, with targeted source search for gaps. If CRG does not provide a usable preflight, try an existing Graphify index before falling back to source. Restricted reviewers never refresh indexes.
+- **Broad discovery:** With the Graphify skill and a usable existing index, the kit supplies a compact overview plus instructions. Treat graph results as leads and verify against source.
+- **Routine lookups:** Use LSP or targeted text search directly. Use `--no-crg` or `--no-graphify` to opt out for a request.
 
-:::note No Auto-Indexing & `/skill:call-graph` Bypass
-Routing **never** indexes automatically: `workflow.ts` only runs `statSync()` on `graphify-out/graph.json` (it does not invoke Graphify or parse JSON, hence *"only if usable"*) and never runs `code-review-graph build`/`update`. Prompts starting with `/skill:call-graph` or `<skill name="call-graph"` skip navigation injection completely so the skill preserves its own Turn 1 probe and `LSP > Graphify > Search` contract.
+:::note Manual Skill Bypass
+Explicit `/skill:call-graph` and `/skill:graphify` prompts skip kit navigation and graph preflight; follow the skill's own instructions. Discovery only reads an existing Graphify index.
 :::
 
 :::pitfall What `/navigation stats` Counts (and Omits)
@@ -162,7 +143,7 @@ Routing **never** indexes automatically: `workflow.ts` only runs `statSync()` on
 
 ## 04 · Tool Reference & Budgets | The Six Read-Only CRG Tools {#sec-tools}
 
-Once enabled by `crg_enable`, six tools become available. Every tool calls `withCrgRepo()` to pin `--repo <cwd>` and checks `<cwd>/.code-review-graph/graph.db` before running.
+On profiles with CRG allowed, six read-only tools are available directly. Every tool calls `withCrgRepo()` to pin `--repo <cwd>` and checks `<cwd>/.code-review-graph/graph.db` before running.
 
 | Tool | CLI Subcommand | Required | Optional Parameters | Limit Enforcement |
 | --- | --- | --- | --- | --- |
@@ -246,7 +227,7 @@ In `auto` or `semantic` mode, phrasing naturally routes context questions to an 
 :::
 :::card Review, Refactor & Blast Radius (CRG)
 **Prompts:** *"Review the diff"*, *"Plan a refactor"*, *"Assess the blast radius of changing `lib/crg.mjs`"*.
-**Flow:** `changeCue` or `graphIntentCue` matches → `crg_enable` → next turn `crg_impact`, `crg_callers`, `crg_tests` → inspect real files & run `node --test` (Graphify is **not** suggested).
+**Flow:** `changeCue` or `graphIntentCue` matches → on code-child profiles with CRG, run `crg_impact`, `crg_callers`, `crg_tests` directly → inspect real files & run `node --test` (Graphify is **not** suggested).
 :::
 :::card Mixed Question (Both for Distinct Gaps)
 **Prompt:** *"Explain the architecture and assess impact."*
@@ -277,13 +258,13 @@ New users sometimes confuse CRG, Graphify, LSP, and RTK because all relate to ag
 :::split
 :::card Quick Rule of Thumb
 - **Architecture, onboarding, broad explanation, or docs?** Consult existing `graphify-out/graph.json` when usable (add `--no-graphify` to suppress routing).
-- **Impact, dependencies, refactor, or review?** Enable CRG (`crg_enable`), then verify.
-- **Types, definitions, or diagnostics?** Enable LSP (`lsp_enable`).
+- **Impact, dependencies, refactor, or review?** Use active CRG tools on code-child profiles, then verify.
+- **Types, definitions, or diagnostics?** Use LSP directly (loaded on main and code children).
 - **Exact text or file path?** Use `grep` / `find`.
 - **Noisy shell output?** RTK runs automatically in the background—no navigation tool call needed.
 :::
 :::card Why RTK Is Separate
-RTK intercepts shell commands (`tool_call` hook in `resources/extensions/rtk.ts`) to strip verbose CLI formatting and report savings via `/rtk gain`. It has zero connection to `.code-review-graph/graph.db`, `graphify-out/graph.json`, `crg_enable`, or `/navigation`.
+RTK intercepts shell commands (`tool_call` hook in `resources/extensions/rtk.ts`) to strip verbose CLI formatting and report savings via `/rtk gain`. It has zero connection to `.code-review-graph/graph.db`, `graphify-out/graph.json`, CRG tools, or `/navigation`.
 :::
 :::
 
@@ -293,26 +274,16 @@ Two manual skills and the subagent router integrate CRG **purely as an optional,
 
 ### Bundled Skills Using CRG
 
-- **`call-graph` (`resources/skills/call-graph/SKILL.md`):** Preserves its full contract unchanged: Turn 1 is probe-only (`lsp_enable` if needed + `graphify_sync.py` unless `--no-graphify`), strict priority stays `LSP > Graphify > Search`, and output stays a 1-line report pointing to `tmp/callgraph/<slug>.md`. `workflow.ts` skips injecting navigation guidance when the prompt begins with `/skill:call-graph` or `<skill name="call-graph"`. On **Turn 2+ only**, after mandatory Graphify/LSP lookups, it may use `crg_callers` (upstream) or `crg_callees` (downstream) for a **missing cross-module hop**. It never repeats resolved lookups, never builds/refreshes the index, and never feeds CRG directly to `render_mermaid.py`—every included edge must be independently verified via LSP or source reads.
+- **`call-graph` (`resources/skills/call-graph/SKILL.md`):** Preserves its full contract unchanged: Turn 1 is probe-only (`graphify_sync.py` unless `--no-graphify`; no `lsp_enable`), strict priority stays `LSP > Graphify > Search`, with symbol tools optional (`rg` fallback when `lsp_document_symbols` is not active), and output stays a 1-line report pointing to `tmp/callgraph/<slug>.md`. `workflow.ts` skips injecting navigation guidance when the prompt begins with `/skill:call-graph` or `<skill name="call-graph"`. On **Turn 2+ only**, after mandatory Graphify/LSP lookups, it may use `crg_callers` (upstream) or `crg_callees` (downstream) for a **missing cross-module hop**. It never repeats resolved lookups, never builds/refreshes the index, and never feeds CRG directly to `render_mermaid.py`—every included edge must be independently verified via LSP or source reads.
 - **`blast-radius` (`resources/skills/blast-radius/SKILL.md`):** In Step 2, it may use `crg_impact({ files: [...] })`, `crg_callers`, or `crg_tests` for unresolved cross-module risk leads. If CRG is restricted, unavailable, stale, incomplete, or of uncertain freshness, it falls back to source search and tests. Graph results **never** replace Step 5 (proving the safety fact by running real code).
 
-### Advisory Subagent Handoffs
+### Static Subagent Handoffs
 
-`resources/extensions/subagent-routing.ts` injects cross-module handoff guidance into `sections.subagent_routing` **only when all three conditions hold**: the prompt contains a delegation cue (e.g., *"launch a reviewer"*), the prompt matches `graphIntentCue`, and a visible delegation route exists (`hc` inside Herdr Core with a shell tool, or `pi-subagents` via `subagent` / `subagents_enable`).
+Static delegation routing replaces conditional per-prompt routing. When delegating cross-module work (via `hc` inside Herdr Core with a shell tool, or via `pi-subagents` elsewhere), pass already-verified file, symbol, and test leads so child agents avoid repeating discovery:
 
-```hd-flow id="fig-handoff" dir="LR" label="Advisory cross-module subagent handoff from parent verified leads to child verification" caption="subagent-routing.ts passes already-verified leads so child agents avoid repeating discovery and only use CRG for gaps if their own tool allowlist permits it."
-parent: Parent Agent | Verified file/symbol/test leads
-router [key]: subagent-routing.ts | Advisory text only
-child [hot]: Child Agent | Verify leads; optional CRG gap-fill
-proof [store]: Source / LSP / Tests | Final verified evidence
-parent -> router: Delegate + graph intent
-router -> child: Inject handoff guidance
-child -> proof: Verify before reporting
-```
-
-- **No launch delay or escalation:** The router never activates `crg_enable` and never tells the parent to run CRG before launching children.
-- **Permission-respecting children:** Children are told to verify leads in current source/tests without repeating discovery, and to use CRG **only for gaps if their own tool set permits it** (otherwise fall back to search).
-- **Default profiles stay clean:** Built-in agent overrides (`worker`, `scout`, `reviewer`) do not force CRG into custom restricted profiles.
+- **No launch delay or escalation:** Do not run CRG solely before launching children or widen child permissions.
+- **Permission-respecting children:** Children verify leads in current source/tests without repeating discovery, and use CRG **only for gaps if their own tool set permits it** (otherwise fall back to search).
+- **Static role scoping:** Built-in code-child overrides (`worker`, `scout`, `reviewer`, `delegate`, `oracle`) allow LSP directly (including `lsp_more` pages); only `scout`, `reviewer`, and `oracle` allow CRG; main omits CRG and web; research children load web eagerly.
 
 ## 08 · Limits, Freshness & Privacy | What CRG Guarantees — and Misses {#sec-limits}
 
@@ -411,12 +382,8 @@ Either you have not built an index yet, Pi was launched from a subdirectory rath
 This is a non-failing warning. Re-run `node kit.mjs install-crg` to install the tested version, or keep the newer version if you understand any CLI output changes.
 :::
 
-:::fold `crg_enable` succeeded, but the 6 tools are not available yet
-Lazy-loaded tools become active on the **next model request**, not within the same turn that called `crg_enable`. If a repeat call returns `CRG already enabled.`, the tools are ready to invoke on the next request.
-:::
-
 :::fold `CRG tools are unavailable or restricted.`
-The current agent profile or tool allowlist excludes all six `crg_*` tools, so `lazyTools()` removed `crg_enable` to avoid privilege escalation. Switch to a profile with CRG tools enabled or fall back to LSP and `grep`.
+The current agent profile or tool allowlist excludes the six `crg_*` tools (for example, the main session omits CRG). Use a code-child profile with CRG allowed, or fall back to LSP and `grep`.
 :::
 
 :::fold `CRG <op> failed: ...` (timeout, non-JSON output, or buffer limit)
@@ -435,13 +402,11 @@ Run `code-review-graph update` for `stale`, or `code-review-graph build` for `in
 
 - `lib/crg.mjs` — Pinned version (`2.4.0.1`), `installCrg()` (`uv tool install`), and `checkCrg()`.
 - `kit.mjs` & `doctor.mjs` — `install-crg` CLI dispatch (no flags) and optional `doctor` probe.
-- `resources/extensions/crg-lazy.ts` — Lazy registration, `execFile` runner, `CRG_DATA_DIR` stripping, `15 s` / `2 MB` caps, `windowsHide: true`, and six tool definitions.
+- `resources/extensions/crg-lazy.ts` — CRG tool registration (filename retained for compatibility), `execFile` runner, `CRG_DATA_DIR` stripping, `15 s` / `2 MB` caps, `windowsHide: true`, and six tool definitions.
 - `resources/extensions/lib/crg.ts` — Argument builders, `--repo` pinning, `validateCrgText()`, `crgFreshness()`, `formatCrgResult()`, and `runCrgOperation()`.
-- `resources/extensions/lib/lazy-tools.ts` — Shared allowlist-safe lazy activation helper (`deferred` / `enabled` / `session_start` reset).
 - `resources/extensions/lib/graph-intent.ts` — `graphIntentCue`, `overviewCue`, `changeCue`, and `graphRoute()` routing between CRG and Graphify.
 - `resources/extensions/workflow.ts` — `/navigation` modes, CRG availability states, non-empty `graphify-out/graph.json` `statSync` gate (requires `read`), `/skill:call-graph` bypass, stats accounting, `8,000`-char large-read threshold, and `[kit-navigation:*]` worker overrides.
-- `resources/extensions/subagent-routing.ts` — Advisory cross-module handoff guidance for Herdr Core (`hc`) and `pi-subagents`.
 - `resources/extensions/rtk.ts` — RTK (`Rust Token Killer`) shell-command rewriting scope and `/rtk` subcommands.
 - `resources/skills/call-graph/SKILL.md` & `resources/skills/blast-radius/SKILL.md` — Optional Turn 2+ / Step 2 CRG integration rules and preserved `/skill:call-graph` contract.
-- `README.md` & `docs/workflow.md` — Official Agent Kit documentation for CRG, Graphify routing, LSP, navigation, and lazy tools.
-- `test/crg.test.mjs`, `test/crg-install.test.mjs`, `test/workflow.test.mjs`, `test/subagent-routing.test.mjs` — Automated contract tests verifying guardrails, budgets, freshness, lazy loading, Graphify vs CRG routing, `/skill:call-graph` bypass, and advisory routing.
+- `README.md` & `docs/workflow.md` — Official Agent Kit documentation for CRG, Graphify routing, LSP, navigation, and static tool profiles.
+- `test/crg.test.mjs`, `test/crg-install.test.mjs`, `test/workflow.test.mjs`, `test/subagent-routing.test.mjs` — Automated contract tests verifying guardrails, budgets, freshness, static profiles, Graphify vs CRG routing, and `/skill:call-graph` bypass.

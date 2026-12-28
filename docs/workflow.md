@@ -1,7 +1,7 @@
 # Coding Workflow (Pi 1.10)
 
-Language servers, workflow commands, native/external subagents, and lazy tool activation included
-in Agent Kit.
+Language servers, workflow commands, native/external subagents, and static tool profiles
+included in Agent Kit.
 
 ## Language servers (LSP)
 
@@ -24,17 +24,22 @@ above. For accurate C++ navigation, generate `compile_commands.json` in your pro
 does not include PowerShell.
 
 `pi-lsp-adapter` provides on-demand diagnostics, hover, definitions, references, and paginated
-document/workspace symbols (`lsp_more`). Positions are 1-based. Setup merges file mappings and
+document/workspace symbols. The adapter truncates long definition and reference results; `lsp_more`
+fetches the next page. Positions are 1-based. Setup merges file mappings and
 server defaults into `~/.pi/agent/lsp.json`. Back up and move legacy array-based configs before
 installing.
 
-### Lazy LSP for subagents
+### Static LSP and CRG for subagents
 
-Install and update check every user `subagents.agentOverrides` profile, regardless of name.
-Profiles explicitly listing the kit adapter path in `extensions` or `subagentOnlyExtensions` and
-all seven LSP tools get `lsp_enable`. Partial permissions and explicit LSP exclusions are
-respected. After adding a profile, run `node kit.mjs install --offline` and restart Pi. Inherited,
-project-only, and Markdown-only configurations are not rewritten.
+Install and update configure user `subagents.agentOverrides` profiles with static tool sets instead
+of `lsp_enable` or `crg_enable` lazy stubs. Only `scout`, `reviewer`, and `oracle` receive CRG
+read-only tools via `crg-lazy.ts` (filename retained for compatibility); `worker` and `delegate`
+do not get CRG. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
+`lsp_references`, and `lsp_more` pagination (`scout` omits `lsp_diagnostics`; document/workspace
+symbol tools are excluded). Partial
+permissions and explicit exclusions are respected. After adding a profile, run
+`node kit.mjs install --offline` and restart Pi. Inherited, project-only, and Markdown-only
+configurations are not rewritten.
 
 ## Workflow commands and tools
 
@@ -43,8 +48,8 @@ project-only, and Markdown-only configurations are not rewritten.
   working directory live in `~/.pi/agent/memory`, outside kit capture. Up to 1,200 characters
   ranked by prompt word overlap are sent to the model. Don't store secrets.
 - **Checklist (`/checklist`):** `/checklist` shows the branch's tasks; `/checklist clear` removes
-  them. The agent can maintain up to ten steps with `kit_tasks`. Open steps are supplied after
-  compaction.
+  them. When `kit_tasks` is active, the agent can maintain up to ten steps. Open steps are
+  supplied after compaction.
 - **Taskbox (`/taskbox`):** `/taskbox` toggles the task panel. `/taskbox on` and `/taskbox off`
   persist across reloads without clearing tasks. Open tasks appear beside the Thinkbox at 80
   columns or wider, and above it in narrower terminals.
@@ -69,18 +74,26 @@ project-only, and Markdown-only configurations are not rewritten.
 Install seeds user-level tool overrides for `worker`, `scout`, and `reviewer` when no custom tool
 or extension selection exists:
 
-- All three get LSP.
-- `worker` and `scout` use PowerShell on Windows or `bash` elsewhere.
-- `reviewer` gets no shell or editing tools.
-- `worker` also gets `kit_tasks`, Codex `apply_patch` when installed, and `kit_worker_status` to
-  inspect navigation, thinking, and tools without nested Pi commands.
-- `researcher` and `evidence-auditor` explicitly load the web provider for foreground runs.
+- Code children use static profiles (no `lsp_enable` or `crg_enable` stubs). `worker` and
+  `delegate` get `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and
+  **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and CRG.
+  `oracle` gets the four LSP navigation tools, `lsp_more`, and CRG; as a `defaultContext: fork` agent, `pi-subagents` also declares its
+  parent's tool schemas to reuse prompt cache, so those inherited schemas are not necessarily
+  callable.
+- `scout`, `worker`, and `delegate` drop `grep`, `find`, and `ls` and use PowerShell on Windows or
+  `bash` elsewhere for shell search fallbacks.
+- `reviewer` is read-only (no shell or editing tools) and keeps `read`, `grep`, `find`, `ls`,
+  `watchdog_diff`, the four LSP navigation tools, `lsp_more`, and CRG.
+- `worker` also gets Codex `apply_patch` when installed and `kit_worker_status` to inspect
+  navigation, thinking, and tools without nested Pi commands.
+- `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs and get no
+  Graphify skill (`skills: []`).
 - Existing model and thinking overrides are preserved. Restart Pi after installing.
 
-Install also repairs missing provider paths for older profiles matching the full kit tool list
-including `lsp_enable`, without explicit extension lists, exclusions, shared child extensions, or a
-local Markdown profile. Doctor checks configured and installed pins separately and warns about
-missing foreground providers. Review warnings manually for custom profiles.
+Install also repairs missing provider paths for older kit-managed profiles without explicit
+extension lists, exclusions, shared child extensions, or a local Markdown profile. Doctor checks
+configured and installed pins separately and warns about missing foreground providers. Review
+warnings manually for custom profiles.
 
 ### External CLI agent profiles
 
@@ -91,20 +104,42 @@ missing foreground providers. Review warnings manually for custom profiles.
 
 Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
 
-## Lazy tool activation
+## Static tool profiles
 
-- **OpenUI (`pi-openui`):** Starts with just `openui_enable`. Asking for an interactive chart,
-  diagram, dashboard, or choice lets Pi activate `render_widget` and its prompt rules for the
-  session. Try `/openui-gallery` without a model request. This defers model context, not extension
-  startup.
-- **Web search (`pi-web-access`):** Install and update default `toolActivation` to `"dynamic"` in
-  `~/.pi/agent/web-search.json`, preserving explicit choices, so only `web_enable` loads initially
-  even on models that normally load the full web tool set (set `"toolActivation": "auto"` to
-  restore model-dependent behavior).
-- **Subagents (`pi-subagents` 0.91+):** Infrequent tools use Pi's built-in tool search natively and
-  `toolActivation` was removed; install and update automatically strip any legacy `toolActivation`
-  key from `~/.pi/agent/extensions/subagent/config.json`.
-- **Lazy subagent stub (`resources/extensions/subagents-lazy.ts`):** Replaces the nine core
-  `pi-subagents` 0.91 tools with `subagents_enable` until first use. The tools become available on
-  the next model request. Partial tool sets (including wait-only children), `contact_supervisor`,
-  and native tool search are left alone.
+Static role profiles replace kit lazy-loader stubs (`lsp_enable`, `crg_enable`, `openui_enable`,
+`subagents_enable`) and conditional per-prompt routing so tool schemas stay stable across a session:
+
+- **Main session:** Registers `pi-lsp-adapter`, `pi-subagents`, and OpenUI plugins from session
+  start, while `workflow.ts` drops `lsp_document_symbols`, `lsp_workspace_symbols`,
+  `render_widget`, `kit_tasks`, the top-level `contact_supervisor` stub, `subagent_agents`, and
+  `subagent_workflow` from the baseline. Launch, status, wait, steer, resume, stop, and reply
+  remain available. Web search and CRG are not loaded. Try `/openui-gallery` without a model
+  request.
+- **Code children:** Static profiles give CRG only to `scout`, `reviewer`, and `oracle` (via
+  `crg-lazy.ts`, filename retained for compatibility, no `crg_enable` stub), not `worker` or
+  `delegate`. LSP is limited to `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`
+  plus `lsp_more` for result pages (`scout` omits `lsp_diagnostics`). `reviewer` stays read-only
+  with `grep`/`find`/`ls`; `scout`, `worker`, and `delegate` rely on shell search fallbacks. By
+  default `oracle` forks the parent conversation; inherited tool schemas support cache reuse
+  but are not necessarily callable. Use fresh context for a self-contained consultation.
+- **Research children (`researcher`, `evidence-auditor`):** Load `pi-web-access` eagerly from
+  session start with no Graphify skill (`skills: []`). These run outside
+  placed Herdr tabs because placed tabs require globally loaded plugins. Explicit `auto` or
+  deferred web settings can still defer web tools; use direct exposure and `toolActivation:
+  "eager"` for a static profile.
+- **Static routing:** Replaces conditional prompt-based routing. Delegation still distinguishes
+  Herdr Core (`hc`) when inside an `hc` terminal with a shell tool from `pi-subagents` elsewhere.
+- **Subagents (`pi-subagents` 0.91+):** Pi's built-in tool search finds natively deferred tools,
+  not inactive direct declarations. Install and update strip legacy `toolActivation` from
+  `~/.pi/agent/extensions/subagent/config.json`.
+
+### Measure first-request context
+
+From the checkout run `node scripts/initial-usage.mjs /path/to/main-session.jsonl` (omit the
+path inside a Pi shell that exports `PI_SESSION_FILE`). The report scans the first response of
+the main session and each retained child `run-*/session.jsonl`. It prints counts, not prompts.
+`inputTokens` includes input, cache reads and writes, including the initial user task. A missing
+usage report is not a zero. `systemChars` and `schemaChars` measure recorded text and tool JSON,
+not the final provider request: prompt overrides are not written back to the transcript.
+Pi may still receive the LSP adapter's stock guidance when the adapter's hook runs after
+the kit's prompt trim. Compare similar tasks on the same model.

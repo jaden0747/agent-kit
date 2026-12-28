@@ -4,10 +4,11 @@ import { registerHooks } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configureAgents, configureHerdrTabs } from "../kit.mjs";
 import parentCompaction from "../resources/extensions/parent-compaction.ts";
 import { graphifyInstructions, graphifyOverview, graphRoute } from "../resources/extensions/lib/graph-intent.ts";
+import { navigationPolicy, trimSystemPrompt } from "../resources/extensions/lib/navigation.ts";
 import { spawnSync } from "node:child_process";
+import { createMockPi } from "./pi-extension-harness.mjs";
 
 test("child sessions skip prefix compaction before importing the installed plugin", async t => {
   const flags = ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"];
@@ -41,156 +42,48 @@ const { default: lazyOpenUI } = await import("../resources/extensions/openui-laz
 const { default: lazySubagents } = await import("../resources/extensions/subagents-lazy.ts");
 stub.deregister();
 
-test("placed code agents can activate both navigation providers after Herdr reapplies tools", async () => {
-  const settings = {};
-  configureAgents(settings, new Set(["pi-subagents", "pi-lsp-adapter"]), "linux");
-  configureHerdrTabs(settings, "linux");
-  for (const role of ["scout", "reviewer", "worker", "delegate"]) {
-    const profile = settings.subagents.agentOverrides[role];
-    let active = [];
+test("static profile compatibility entries register no loaders or hooks", () => {
+  const original = process.env;
+  const crgTools = ["crg_search", "crg_callers", "crg_callees", "crg_impact", "crg_tests", "crg_architecture"];
+  const runExtension = (ext, env = {}) => {
     const hooks = {}, tools = {};
-    const pi = {
-      on(event, fn) { (hooks[event] ??= []).push(fn); },
-      registerTool(tool) { tools[tool.name] = tool; },
-      getActiveTools: () => active,
-      setActiveTools(next) { active = next; },
-    };
-    lazyLsp(pi);
-    lazyCrg(pi);
-    for (const hook of hooks.session_start) hook();
-    active = [...profile.tools];
-    for (const hook of hooks.before_agent_start) hook();
-    for (const loader of ["crg_enable", "lsp_enable"]) {
-      assert.ok(active.includes(loader));
-      await tools[loader].execute();
+    let active = ["read", "lsp_hover"];
+    process.env = { ...original };
+    delete process.env.PI_SUBAGENT_CHILD;
+    delete process.env.PI_SUBAGENTS_HERDR_BRIDGE;
+    delete process.env.KIT_HC_CHILD;
+    Object.assign(process.env, env);
+    try {
+      ext({
+        on(event, fn) { (hooks[event] ??= []).push(fn); },
+        registerTool(tool) { tools[tool.name] = tool; },
+        getActiveTools: () => active,
+        setActiveTools(next) { active = next; },
+      });
+    } finally {
+      process.env = original;
     }
-    assert.ok(active.includes("crg_callers") && active.includes("lsp_references"));
-    assert.equal(active.includes("bash"), role !== "reviewer");
+    return { hooks, tools, active };
+  };
+  for (const ext of [lazyLsp, lazyOpenUI, lazySubagents]) {
+    for (const env of [{}, { PI_SUBAGENT_CHILD: "1" }, { PI_SUBAGENTS_HERDR_BRIDGE: "1" }, { KIT_HC_CHILD: "1" }]) {
+      const session = runExtension(ext, env);
+      assert.deepEqual(Object.keys(session.tools), []);
+      assert.deepEqual(Object.keys(session.hooks), []);
+      assert.deepEqual(session.active, ["read", "lsp_hover"]);
+    }
   }
-});
-
-test("pi-subagents defers active tool subsets without escalating child restrictions", async () => {
-  const core = ["subagent", "subagent_agents", "subagent_status", "subagent_steer",
-    "subagent_resume", "subagent_stop", "subagent_wait", "subagent_reply", "subagent_workflow"];
-  const keep = ["read", "contact_supervisor", "tool_search"];
-  const hooks = {};
-  let active = [...keep, "subagents_enable", ...core], loader;
-  lazySubagents({
-    on(event, fn) { hooks[event] = fn; },
-    registerTool(tool) { loader = tool; },
-    getActiveTools: () => active,
-    setActiveTools(next) { active = next; },
-  });
-  hooks.session_start();
-  hooks.before_agent_start();
-  assert.deepEqual(active, [...keep, "subagents_enable"]);
-  active.push("subagent_schedule");
-  await loader.execute();
-  hooks.before_agent_start();
-  assert.deepEqual(active, [...keep, "subagent_schedule", ...core]);
-  hooks.session_start();
-  assert.deepEqual(active, [...keep, "subagent_schedule", "subagents_enable"]);
-  // Partial subset: defers only the present tool and never enables excluded tools.
-  active = [...keep, "subagents_enable", "subagent_wait"];
-  hooks.before_agent_start();
-  assert.deepEqual(active, [...keep, "subagents_enable"]);
-  const partialRes = await loader.execute();
-  assert.deepEqual(partialRes.details.enabled, ["subagent_wait"]);
-  assert.deepEqual(active, [...keep, "subagent_wait"]);
-  // All tools excluded: drops the loader and rejects activation.
-  active = [...keep, "subagents_enable"];
-  hooks.session_start();
-  hooks.before_agent_start();
-  assert.deepEqual(active, keep);
-  await assert.rejects(loader.execute(), /restricted/);
-  assert.deepEqual(active, keep);
-});
-
-test("OpenUI defers widget prompts until enabled and respects tool restrictions", async () => {
-  let active = ["read", "openui_enable", "render_widget"], loader;
-  const hooks = {};
-  lazyOpenUI({
-    on(event, fn) { hooks[event] = fn; },
-    registerTool(tool) { loader = tool; },
-    getActiveTools: () => active,
-    setActiveTools(next) { active = next; },
-  });
-  hooks.session_start();
-  hooks.before_agent_start();
-  assert.deepEqual(active, ["read", "openui_enable"]);
-  await loader.execute();
-  hooks.before_agent_start();
-  assert.deepEqual(active, ["read", "render_widget"]);
-  hooks.session_start();
-  assert.deepEqual(active, ["read", "openui_enable"]);
-  active = ["read"];
-  hooks.before_agent_start();
-  await assert.rejects(loader.execute(), /restricted/);
-  assert.deepEqual(active, ["read"]);
-});
-
-test("LSP loader defers active tools, resets and respects restricted subsets", async () => {
-  const names = ["lsp_diagnostics", "lsp_hover", "lsp_definition", "lsp_references",
-    "lsp_document_symbols", "lsp_workspace_symbols", "lsp_more"];
-  function init(selection) {
-    let active = selection, start, loader, before;
-    lazyLsp({
-      on(event, fn) {
-        if (event === "session_start") start = fn;
-        if (event === "before_agent_start") before = fn;
-      },
-      registerTool(tool) { loader = tool; },
-      getActiveTools: () => active,
-      setActiveTools(next) { active = next; },
-    });
-    start();
-    return { start, before, loader, active: () => active, select: names => active = names };
+  const mainCrg = runExtension(lazyCrg);
+  assert.deepEqual(Object.keys(mainCrg.tools), []);
+  assert.deepEqual(Object.keys(mainCrg.hooks), []);
+  assert.deepEqual(mainCrg.active, ["read", "lsp_hover"]);
+  for (const flag of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) {
+    const childCrg = runExtension(lazyCrg, { [flag]: "1" });
+    assert.deepEqual(Object.keys(childCrg.tools).sort(), [...crgTools].sort());
+    assert.equal(childCrg.tools.crg_enable, undefined);
+    assert.deepEqual(Object.keys(childCrg.hooks), []);
+    assert.deepEqual(childCrg.active, ["read", "lsp_hover"]);
   }
-  const session = init(["read", "lsp_enable", ...names]);
-  assert.deepEqual(session.active(), ["read", "lsp_enable"]);
-  await session.loader.execute();
-  assert.deepEqual(session.active(), ["read", ...names]);
-  const repeat = await session.loader.execute();
-  assert.equal(repeat.content[0].text, "LSP already enabled.");
-  assert.deepEqual(session.active(), ["read", ...names]);
-  session.start();
-  assert.deepEqual(session.active(), ["read", "lsp_enable"]);
-  // Restricted subset: deferred behind loader, only re-enables that exact subset, resets cleanly.
-  const restricted = init(["read", "lsp_enable", "lsp_hover"]);
-  assert.deepEqual(restricted.active(), ["read", "lsp_enable"]);
-  const restrictedRes = await restricted.loader.execute();
-  assert.deepEqual(restrictedRes.details.enabled, ["lsp_hover"]);
-  assert.deepEqual(restricted.active(), ["read", "lsp_hover"]);
-  const restrictedRepeat = await restricted.loader.execute();
-  assert.equal(restrictedRepeat.content[0].text, "LSP already enabled.");
-  assert.deepEqual(restrictedRepeat.details.enabled, ["lsp_hover"]);
-  restricted.start();
-  assert.deepEqual(restricted.active(), ["read", "lsp_enable"]);
-  for (const hook of ["before", "start"]) {
-    const child = init(["read", "lsp_enable", ...names]);
-    assert.deepEqual(child.active(), ["read", "lsp_enable"]);
-    child.select(["read", "lsp_enable", "lsp_hover"]);
-    child[hook]();
-    assert.deepEqual(child.active(), ["read", "lsp_enable"]);
-    const res = await child.loader.execute();
-    assert.deepEqual(res.details.enabled, ["lsp_hover"]);
-    assert.deepEqual(child.active(), ["read", "lsp_hover"]);
-  }
-  // Zero LSP tools available: loader is dropped and activation rejects.
-  const none = init(["read", "lsp_enable"]);
-  assert.deepEqual(none.active(), ["read"]);
-  await assert.rejects(none.loader.execute(), /restricted/);
-  const alreadyActive = init(names);
-  assert.deepEqual(alreadyActive.active(), names);
-  const alreadyRes = await alreadyActive.loader.execute();
-  assert.equal(alreadyRes.content[0].text, "LSP already enabled.");
-  assert.deepEqual(alreadyActive.active(), names);
-  alreadyActive.start();
-  assert.deepEqual(alreadyActive.active(), names);
-  const stale = init(["lsp_enable", ...names]);
-  stale.select(["read", "lsp_enable", "lsp_hover"]);
-  await assert.rejects(stale.loader.execute(), /restricted/);
-  assert.deepEqual(stale.active(), ["read", "lsp_enable", "lsp_hover"]);
 });
 
 function setup(t, dir = mkdtempSync(join(tmpdir(), "workflow-")), graphs) {
@@ -204,9 +97,15 @@ function setup(t, dir = mkdtempSync(join(tmpdir(), "workflow-")), graphs) {
   const branch = [], hooks = {}, tools = {}, commands = {};
   let level = "high";
   const ctx = { cwd: join(import.meta.dirname, ".."), hasUI: true,
-    ui: { confirm: async () => true, notify() {} }, sessionManager: { getBranch: () => branch } };
+    ui: { confirm: async () => true, notify() {} }, sessionManager: {
+      getBranch: () => branch,
+      buildContextEntries: () => branch.slice(branch.findLastIndex(e => e.type === "compaction") + 1),
+    } };
+  const mock = createMockPi();
   const pi = {
-    on: (n, f) => hooks[n] = f, registerCommand: (n, c) => commands[n] = c, registerTool: tool => tools[tool.name] = tool,
+    ...mock.pi,
+    on: (n, f) => { hooks[n] = f; return mock.pi.on(n, f); },
+    registerCommand: (n, c) => commands[n] = c, registerTool: tool => tools[tool.name] = tool,
     getActiveTools: () => [],
     appendEntry: (customType, data) => branch.push({ type: "custom", customType, data }),
     getThinkingLevel: () => level, setThinkingLevel: v => level = v,
@@ -214,74 +113,231 @@ function setup(t, dir = mkdtempSync(join(tmpdir(), "workflow-")), graphs) {
   if (graphs) registerWorkflow(pi, graphs);
   else workflow(pi);
   hooks.session_start({}, ctx);
-  return { hooks, tools, ctx, pi, branch, commands, dir };
+  async function startRun(prompt) {
+    // Pi records the starting user message, then each before_agent_start message.
+    const messages = [];
+    const event = { messageType: "user", prompt, systemPrompt: "" };
+    for (const handler of mock.eventHandlers.get("before_agent_start")) {
+      const result = await handler(event, ctx);
+      if (result?.systemPrompt !== undefined) event.systemPrompt = result.systemPrompt;
+      if (result?.message) {
+        const message = { role: "custom", ...result.message };
+        messages.push(message);
+      }
+    }
+    branch.push({ type: "message", message: { role: "user", content: prompt } });
+    for (const { role, ...message } of messages) branch.push({ type: "custom_message", ...message });
+    return messages;
+  }
+  function modelMessages() {
+    const messages = branch.flatMap(entry => {
+      if (entry.type === "message") return [entry.message];
+      if (entry.type === "custom_message") {
+        const { type: _, ...message } = entry;
+        return [{ role: "custom", ...message }];
+      }
+      return [];
+    });
+    return hooks.context?.({ messages }, ctx)?.messages ?? messages;
+  }
+  return { hooks, tools, ctx, pi, branch, commands, dir, startRun, modelMessages };
 }
 
 test("two sessions merge notes and never restore cleared project memory", async t => {
   const a = setup(t);
   const notes = (session, arg) => session.commands['project-memory'].handler(arg, session.ctx);
-  const injected = session => {
-    session.hooks.before_agent_start({ messageType: "user", prompt: "notes", systemPrompt: "" });
-    return session.hooks.context({ messages: [{ role: "user" }] })?.messages[0].content ?? "";
+  const injected = async session => {
+    assert.deepEqual(await session.startRun("notes"), [], "project notes must not be recorded");
+    return session.modelMessages().find(message => message.customType === "kit-context")?.content ?? "";
   };
   await notes(a, 'add obsolete');
   const b = setup(t, a.dir);
   await notes(a, 'clear');
-  assert.equal(injected(b), '');
+  assert.equal(await injected(b), '');
   await Promise.all([notes(b, 'add beta'), notes(a, 'add alpha')]);
   for (const session of [a, b]) {
-    const text = injected(session);
+    const text = await injected(session);
     assert.doesNotMatch(text, /obsolete/);
     assert.match(text, /alpha/);
     assert.match(text, /beta/);
   }
 });
 
-test("completed checklist markers are case insensitive in model context", async t => {
-  const { hooks, tools, ctx } = setup(t);
-  await tools.kit_tasks.execute("", { lines: ["[X] Build", "[x] Test"] }, null, null, ctx);
-  assert.equal(hooks.context({ messages: [{ role: "user" }] }), undefined);
+test("kit_tasks keeps model-bound history unchanged within and across user runs", async t => {
+  const { tools, ctx, branch, startRun, modelMessages } = setup(t);
+  const update = lines => tools.kit_tasks.execute("tasks", { lines }, null, null, ctx);
+  await update(["[ ] Build", "[X] Earlier"]);
+  const [snapshot] = await startRun("Finish the project");
+  assert.equal(snapshot.display, false);
+  assert.match(snapshot.content, /Open tasks .*:\n\[ \] Build/);
+  assert.doesNotMatch(snapshot.content, /Earlier/);
+  const before = structuredClone(modelMessages());
+
+  const result = await update(["[x] Build", "[>] Test"]);
+  branch.push(
+    { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "tasks", name: "kit_tasks", arguments: { lines: ["[x] Build", "[>] Test"] } }] } },
+    { type: "message", message: { role: "toolResult", toolCallId: "tasks", toolName: "kit_tasks", ...result } },
+  );
+  const after = structuredClone(modelMessages());
+  assert.deepEqual(after.slice(0, before.length), before);
+  assert.equal(after.length, before.length + 2);
+  const [next] = await startRun("Continue");
+  assert.match(next.content, /Open tasks .*:\n\[>\] Test/);
+  assert.doesNotMatch(next.content, /Build/);
+  assert.deepEqual(modelMessages().slice(0, after.length), after);
+  assert.deepEqual(await startRun("Continue again"), [], "unchanged checklist needs no new snapshot");
+
+  await update(["[X] Build", "[x] Test"]);
+  const [completed] = await startRun("Verify completion");
+  assert.match(completed.content, /Open tasks .*:\nNone$/);
+  assert.doesNotMatch(completed.content, /Build|Test/);
 });
 
-test("navigation completes modes and routes by intent and available tools", async t => {
+test("checklist snapshots restore open tasks after compaction without redundant empty notices", async t => {
+  const { tools, ctx, branch, startRun, commands } = setup(t);
+  const update = lines => tools.kit_tasks.execute("tasks", { lines }, null, null, ctx);
+  await startRun("Build");
+  await update(["[ ] Build"]);
+  await update(["[X] Build"]);
+  assert.deepEqual(await startRun("Done"), []);
+  await commands.checklist.handler("clear", ctx);
+  assert.deepEqual(await startRun("Continue"), []);
+  await update(["[ ] Test"]);
+  const [snapshot] = await startRun("Test");
+  assert.match(snapshot.content, /Test/);
+  branch.push({ type: "compaction" });
+  assert.deepEqual(await startRun("Resume"), [snapshot]);
+  await update(["[x] Test"]);
+  branch.push({ type: "compaction" });
+  assert.deepEqual(await startRun("Done"), []);
+});
+
+test("startup prunes optional main declarations but preserves subagent lifecycle and explicit child tools", t => {
+  const { hooks, ctx, pi } = setup(t);
+  const lifecycle = ["subagent", "subagent_status", "subagent_wait", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply"];
+  const optional = ["lsp_document_symbols", "lsp_workspace_symbols", "render_widget", "kit_tasks"];
+  let active = [...lifecycle, "contact_supervisor", "subagent_agents", "subagent_workflow", "lsp_more", ...optional];
+  pi.getActiveTools = () => active;
+  pi.setActiveTools = names => { active = names; };
+  const original = process.env;
+  process.env = { ...original };
+  t.after(() => { process.env = original; });
+  for (const name of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) delete process.env[name];
+  hooks.session_start({}, ctx);
+  assert.deepEqual(active, [...lifecycle, "lsp_more"]);
+  active.push("kit_tasks");
+  hooks.session_start({ reason: "reload" }, ctx);
+  assert.ok(active.includes("kit_tasks"));
+  process.env.PI_SUBAGENT_CHILD = "1";
+  active = ["read", "contact_supervisor", "lsp_more", ...optional];
+  hooks.session_start({}, ctx);
+  assert.deepEqual(active, ["read", "contact_supervisor", "lsp_more", ...optional]);
+});
+
+const LSP_ADAPTER_PARAGRAPH = "LSP integration: read-only LSP tools are available for diagnostics, hover/type info, definitions, references, document symbols, and workspace symbol search. Prefer these tools when semantic code understanding would reduce guesswork; they use 1-based line/column inputs and do not mutate files. For hover, definition, and references, place the column on the identifier token itself. When an LSP result says \"More available\" and includes a resultId, use lsp_more only if you need the next sequential page; re-run the original LSP query if the resultId is missing or expired.";
+const NATIVE_DOCS_PARAGRAPH = `<docs>
+Pi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):
+- Main documentation: /opt/pi/README.md
+- Additional docs: /opt/pi/docs
+- Examples: /opt/pi/examples (extensions, custom tools, SDK)
+- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.
+</docs>`;
+
+test("trimSystemPrompt strips only native docs and adapter LSP paragraphs, keeping other text byte-for-byte", () => {
+  const rules = "<rules>\n- Keep markdown examples:\n\n```md\n<docs>\nuser guide\n</docs>\n```\n\n\n- Be concise.\n</rules>";
+  const project = "Project-specific instructions and guidelines:\n\n<project_instructions path=\"AGENTS.md\">\nLSP integration: our team notes live in docs/lsp.md.\n\n\nKeep  spacing.\n</project_instructions>";
+  const prompt = ["You are a coding assistant.", rules, NATIVE_DOCS_PARAGRAPH, project, "<cwd>\n/repo\n</cwd>", LSP_ADAPTER_PARAGRAPH].join("\n\n");
+  const expected = ["You are a coding assistant.", rules, project, "<cwd>\n/repo\n</cwd>"].join("\n\n");
+  assert.equal(trimSystemPrompt(prompt), expected);
+});
+
+test("trimSystemPrompt returns the same string when no generated block is present", () => {
+  const lookalikes = [
+    "Team note:\n<docs>\nPi documentation (read only when asked)\n</docs>",
+    "Docs example: <docs>short</docs> stays inline.",
+    "LSP integration: our own rule. Do not remove this paragraph.",
+    "Mention LSP integration: read-only LSP tools are available for diagnostics in prose, not as a block.\n\nNext paragraph.",
+    "Spacing kept.\n\n\n\nAfter blank lines.\n",
+  ].join("\n\n");
+  assert.equal(trimSystemPrompt(lookalikes), lookalikes);
+  assert.equal(trimSystemPrompt(undefined), "");
+});
+
+test("trimSystemPrompt removes a generated block at the start or end without leaving stray separators", () => {
+  assert.equal(trimSystemPrompt(`${NATIVE_DOCS_PARAGRAPH}\n\nbody`), "body");
+  assert.equal(trimSystemPrompt(`body\n\n${LSP_ADAPTER_PARAGRAPH}`), "body");
+  assert.equal(trimSystemPrompt(`${NATIVE_DOCS_PARAGRAPH}\n\n${LSP_ADAPTER_PARAGRAPH}`), "");
+});
+
+test("navigation completes modes and emits static routing policy by session type", async t => {
   const { hooks, ctx, pi, commands: { navigation } } = setup(t);
   assert.equal(navigation.getArgumentCompletions("").length, 6);
   assert.deepEqual(navigation.getArgumentCompletions("se").map(x => x.value), ["semantic"]);
   assert.equal(navigation.getArgumentCompletions("bad"), null);
   const start = () => hooks.before_agent_start({ messageType: "user", prompt: "Locate foo", systemPrompt: "base" });
-  assert.match(start().systemPrompt, /Prefer text/);
+  const original = process.env;
+  t.after(() => { process.env = original; });
+  process.env = { ...original };
+  delete process.env.PI_SUBAGENT_CHILD;
+  delete process.env.PI_SUBAGENTS_HERDR_BRIDGE;
+  delete process.env.KIT_HC_CHILD;
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false, "auto")}`);
+  pi.getActiveTools = () => ["read", "subagent", "render_widget", "lsp_definition", "bash"];
+  const main = start().systemPrompt;
+  assert.match(main, /researcher.*scout.*worker.*reviewer/);
+  assert.doesNotMatch(main, /_enable/);
+  for (const prompt of ["Review the diff", "Explore this codebase", "Search the web"]) {
+    const result = await hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx);
+    assert.equal(result.systemPrompt, main);
+    assert.equal(result.message, undefined);
+  }
+  for (const prompt of ["/skill:call-graph", '<skill name="graphify">']) {
+    assert.equal(hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx), undefined);
+  }
+  await navigation.handler("off", ctx);
+  assert.equal(start(), undefined);
+  await navigation.handler("auto", ctx);
   pi.getActiveTools = () => ["watchdog_diff", "lsp_definition"];
-  assert.match(start().systemPrompt, /Review the diff.*LSP before grep/);
-  assert.match(hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" }).systemPrompt, /Find references/);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false, "auto")}`);
+  process.env.PI_SUBAGENT_CHILD = "1";
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "auto")}`);
   await navigation.handler("semantic", ctx);
-  assert.match(start().systemPrompt, /Prefer available LSP/);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "semantic")}`);
   await navigation.handler("text", ctx);
-  assert.match(start().systemPrompt, /Prefer text/);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "text")}`);
   await navigation.handler("off", ctx);
   assert.equal(start(), undefined);
 });
 
-test("navigation suggests only available graph routes for impact and dependency discovery", async t => {
+test("navigation stays static across tool selections and respects off mode", async t => {
+  const original = process.env;
+  process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
+  t.after(() => { process.env = original; });
   const { hooks, ctx, pi, commands: { navigation } } = setup(t);
   const start = (prompt = "Assess cross-module impact") =>
     hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" })?.systemPrompt;
   pi.getActiveTools = () => ["read"];
-  assert.doesNotMatch(start(), /crg/i);
-  pi.getActiveTools = () => ["read", "crg_enable"];
-  assert.match(start(), /Use crg_enable first.*source\/tests.*missing or stale/);
-  assert.match(start("Trace callers of configureAgents"), /Use crg_enable first/);
-  assert.doesNotMatch(start(), /lsp/i);
-  assert.doesNotMatch(start("Find a literal"), /crg/i);
-  pi.getActiveTools = () => ["crg_callers", "crg_enable", "lsp_definition"];
-  assert.match(start("Map dependencies"), /active CRG tools.*LSP for precise semantics/);
-  assert.doesNotMatch(start(), /crg_enable|crg_impact|lsp_enable/);
+  const baseline = start();
+  assert.match(baseline, /^base\n\nRouting:/);
+  pi.getActiveTools = () => ["read", "crg_callers", "lsp_definition"];
+  assert.equal(start("Map dependencies"), baseline);
   await navigation.handler("semantic", ctx);
-  pi.getActiveTools = () => ["crg_impact", "lsp_enable"];
-  assert.match(start(), /active CRG tools.*lsp_enable/);
+  assert.equal(start(), `base\n\n${navigationPolicy(true, "semantic")}`);
   await navigation.handler("text", ctx);
-  assert.doesNotMatch(start(), /crg|lsp/i);
+  assert.equal(start(), `base\n\n${navigationPolicy(true, "text")}`);
   await navigation.handler("off", ctx);
   assert.equal(start(), undefined);
+});
+
+test("web-only child does not receive code navigation or graph guidance", t => {
+  const original = process.env;
+  process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
+  t.after(() => { process.env = original; });
+  const { hooks, ctx, pi } = setup(t);
+  pi.getActiveTools = () => ["read", "web_search", "fetch_content", "source_check", "contact_supervisor"];
+  const start = systemPrompt => hooks.before_agent_start({ messageType: "user", prompt: "Review the evidence", systemPrompt }, ctx);
+  assert.equal(start("Web specialist"), undefined);
+  assert.deepEqual(start(`Web specialist\n\n${LSP_ADAPTER_PARAGRAPH}`), { systemPrompt: "Web specialist" });
 });
 
 test("discovery loads only the selected kit skill and requests read-only graph queries", t => {
@@ -341,70 +397,48 @@ test("shell review preflight and discovery honor graph order, opt-outs and tool 
     graphifyOverview: async () => { calls.push("overview"); return { status: "fresh", content: "map" }; },
   });
   const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "" }, { cwd: dir });
-  pi.getActiveTools = () => ["read", "powershell", "crg_enable", "lsp_enable"];
-  assert.match((await start("Review this")).systemPrompt, /lsp_enable.*targeted source/);
+  pi.getActiveTools = () => ["read", "powershell", "crg_impact"];
+  assert.match((await start("Review this")).systemPrompt, /No usable review graph\. Use targeted source search/);
   assert.deepEqual(calls.splice(0), ["crg"]);
   mkdirSync(join(dir, "graphify-out"));
   writeFileSync(join(dir, "graphify-out", "graph.json"), "{}");
   assert.equal((await start("Review this")).message.content, "map");
   assert.deepEqual(calls.splice(0), ["crg", "skill", "overview"]);
   result = { content: "impact", refresh: false };
-  assert.equal((await start("Review this")).message.content, "impact");
+  const crgReview = await start("Review this");
+  assert.equal(crgReview.message.content, "impact");
+  assert.match(crgReview.systemPrompt, /CRG results first.*targeted source search/);
+  assert.doesNotMatch(crgReview.systemPrompt, /Graphify/);
   assert.deepEqual(calls.splice(0), ["crg"]);
-  assert.equal((await start("Explore this codebase")).message.content, "map");
+  assert.match((await start("Explore this codebase")).message.content, /skill[\s\S]*\n\nmap$/i);
   assert.deepEqual(calls.splice(0), ["skill", "overview"]);
   assert.equal((await start("Review --no-crg --no-graphify")).message, undefined);
   assert.deepEqual(calls, []);
   assert.equal(start("/skill:graphify review foo.ts"), undefined);
   assert.equal(start('<skill name="graphify" location="x">\nExplore\n</skill>\nreview foo.ts'), undefined);
-  pi.getActiveTools = () => ["read", "crg_enable", "crg_callers"];
-  assert.match(start("Review this").systemPrompt, /active CRG tools/);
-  assert.doesNotMatch(start("Review this").systemPrompt, /crg_enable/);
-  pi.getActiveTools = () => ["read", "crg_enable"];
-  assert.doesNotMatch(start("Review --no-crg --no-graphify").systemPrompt, /crg|graphify|lsp/i);
+  pi.getActiveTools = () => ["read", "crg_callers"];
+  assert.match(start("Review this").systemPrompt, /Use CRG tools, then Graphify report, then targeted source search/);
   pi.getActiveTools = () => ["read"];
-  assert.doesNotMatch(start("Review this").systemPrompt, /crg|lsp/i);
+  assert.match(start("Review --no-crg --no-graphify").systemPrompt, /Use targeted source search/);
 });
 
-test("navigation separates Graphify context from CRG changes and leaves call-graph alone", async t => {
+test("restricted review keeps Graphify and CRG order and leaves call-graph alone", async t => {
   const { hooks, pi, ctx, commands: { navigation } } = setup(t);
   const cwd = mkdtempSync(join(tmpdir(), "graph-route-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, { cwd })?.systemPrompt;
-  pi.getActiveTools = () => ["read", "crg_enable", "lsp_definition"];
-  assert.doesNotMatch(start("Explain the architecture"), /Graphify|crg/i);
+  pi.getActiveTools = () => ["read", "crg_callers", "lsp_definition"];
+  assert.doesNotMatch(start("Explain the architecture"), /Graphify/i);
   mkdirSync(join(cwd, "graphify-out"));
   const file = join(cwd, "graphify-out", "graph.json");
-  writeFileSync(file, "");
-  assert.doesNotMatch(start("Onboarding"), /Graphify/);
   writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
-  pi.getActiveTools = () => ["read", "grep", "bash", "crg_enable", "lsp_enable"];
-  assert.match(start("Give an architecture overview and trace how configureAgents is defined and called"),
-    /Use crg_enable first.*GRAPH_REPORT\.md.*lsp_enable.*LSP before grep/);
-  pi.getActiveTools = () => ["read", "crg_enable", "lsp_definition"];
-  for (const prompt of ["Explain this codebase", "Architecture", "Onboarding", "Update docs"]) {
-    assert.match(start(prompt), /start by reading.*Graphify.*LSP.*source\/tests/);
-    assert.doesNotMatch(start(prompt), /crg/i);
-  }
-  assert.match(start("Review the diff"), /crg_enable.*Graphify report.*targeted source search.*Never refresh/);
-  assert.match(start("Plan a refactor"), /crg_enable/);
-  assert.doesNotMatch(start("Plan a refactor"), /Graphify/);
-  const mixed = "Explain the architecture and assess impact";
-  assert.match(start(mixed), /crg_enable.*Graphify.*both only/);
-  assert.doesNotMatch(start("Explain foo"), /Graphify|crg/i);
-  assert.doesNotMatch(start("Architecture --no-graphify"), /Graphify/);
-  assert.equal(start(`/skill:call-graph ${mixed}`), undefined);
-  assert.equal(start(`<skill name="call-graph" location="x">\n${mixed}\n</skill>`), undefined);
-  pi.getActiveTools = () => ["lsp_definition"];
-  assert.doesNotMatch(start(mixed), /Graphify|crg/i);
-  pi.getActiveTools = () => ["read"];
-  await navigation.handler("semantic", ctx);
-  assert.match(start(mixed), /Graphify/);
-  assert.doesNotMatch(start(mixed), /crg|lsp|both only/i);
+  assert.match(start("Review the diff"), /Use CRG tools, then Graphify report, then targeted source search\. Never refresh/);
+  assert.equal(start("/skill:call-graph Review the diff"), undefined);
+  assert.equal(start('<skill name="call-graph" location="x">\nReview the diff\n</skill>'), undefined);
   await navigation.handler("text", ctx);
-  assert.doesNotMatch(start(mixed), /Graphify/);
+  assert.doesNotMatch(start("Review the diff"), /Graphify/);
   await navigation.handler("off", ctx);
-  assert.equal(start(mixed), undefined);
+  assert.equal(start("Review the diff"), undefined);
 });
 
 test("navigation distinguishes deferred from active LSP and CRG", async t => {
@@ -455,9 +489,12 @@ test("worker navigation leaves thinking alone and registers no gate", async t =>
 });
 
 test("worker startup selects each mode before guidance and reports branch usage", async t => {
+  const original = process.env;
+  process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
+  t.after(() => { process.env = original; });
   const { hooks, ctx, tools, pi, branch } = setup(t);
   const start = mode => hooks.before_agent_start({ messageType: "user", prompt: `Task:\n[kit-navigation:${mode}]\nLocate foo`, systemPrompt: "base" });
-  assert.match(start("off").systemPrompt, /Navigation/);
+  assert.equal(start("off").systemPrompt, `base\n\n${navigationPolicy(true, "auto")}`);
   pi.getActiveTools = () => ["kit_worker_status", "lsp_definition"];
   branch.push({ type: "message", message: { role: "assistant", usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 1 } } });
   for (const mode of ["auto", "text", "semantic", "off"]) {
@@ -471,16 +508,37 @@ test("worker startup selects each mode before guidance and reports branch usage"
   }
 });
 
-test("notes survive reload; checklist follows branch; effort stays unchanged", async t => {
-  const { hooks, ctx, tools, pi, branch } = setup(t);
+test("checklist snapshots and widget restore the active branch on resume and tree navigation", async t => {
+  const { hooks, ctx, commands, pi, branch, startRun, modelMessages } = setup(t);
+  let widget;
+  ctx.mode = "tui";
+  ctx.ui.setWidget = (_, lines) => { widget = lines; };
   await hooks.input({ source: "interactive", text: "remember: use pnpm" }, ctx);
-  await tools.kit_tasks.execute("", { lines: ["[ ] build"] }, null, null, ctx);
-  hooks.session_start({}, ctx);
-  hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" });
+  const saved = { type: "custom", customType: "kit-tasks", data: ["[ ] Build", "[X] Setup"] };
+  const latest = { type: "custom", customType: "kit-tasks", data: ["[>] Test"] };
+  branch.push(saved, latest);
+  hooks.session_start({ reason: "resume" }, ctx);
+  assert.deepEqual(widget, latest.data);
+  const [resumed] = await startRun("Continue");
+  assert.match(resumed.content, /Open tasks .*:\n\[>\] Test/);
+  assert.doesNotMatch(resumed.content, /use pnpm/);
+  assert.match(modelMessages().find(message => message.customType === "kit-context").content, /use pnpm/);
   assert.equal(pi.getThinkingLevel(), "high");
-  const context = () => hooks.context({ messages: [{ role: "user" }] }).messages[0].content;
-  assert.match(context(), /use pnpm.*build/s);
-  branch.pop();
+
+  branch.splice(1);
   hooks.session_tree({}, ctx);
-  assert.doesNotMatch(context(), /build/);
+  assert.deepEqual(widget, saved.data);
+  const [rewound] = await startRun("Continue on this branch");
+  assert.match(rewound.content, /Open tasks .*:\n\[ \] Build/);
+  assert.doesNotMatch(rewound.content, /Setup|Test/);
+
+  await commands.checklist.handler("clear", ctx);
+  assert.equal(widget, undefined);
+  const [cleared] = await startRun("Check what is left");
+  assert.match(cleared.content, /Open tasks .*:\nNone$/);
+  assert.deepEqual(branch.findLast(entry => entry.customType === "kit-tasks").data, []);
+  branch.length = 0;
+  hooks.session_tree({}, ctx);
+  assert.equal(widget, undefined);
+  assert.deepEqual(await startRun("Before checklist"), []);
 });

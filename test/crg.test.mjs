@@ -87,28 +87,44 @@ function fmt(op, data, freshness, request) {
   return formatCrgResult(op, data, freshness, request, CWD);
 }
 
-function createLazySession(selection) {
-  let active = [...selection];
+function createCrgSession(env = {}, initialActive = ["read"]) {
+  const original = process.env;
   const hooks = {};
-  let loader;
-  crgLazy({
-    on(event, fn) { hooks[event] = fn; },
-    registerTool(tool) { if (tool.name === "crg_enable") loader = tool; },
-    getActiveTools: () => active,
-    setActiveTools(next) { active = next; },
-  });
-  return { hooks, loader: () => loader, active: () => active };
+  const tools = new Map();
+  let active = [...initialActive];
+  process.env = { ...original };
+  delete process.env.PI_SUBAGENT_CHILD;
+  delete process.env.PI_SUBAGENTS_HERDR_BRIDGE;
+  delete process.env.KIT_HC_CHILD;
+  Object.assign(process.env, env);
+  try {
+    crgLazy({
+      on(event, fn) { hooks[event] = fn; },
+      registerTool(tool) { tools.set(tool.name, tool); },
+      getActiveTools: () => active,
+      setActiveTools(next) { active = next; },
+    });
+  } finally {
+    process.env = original;
+  }
+  return { hooks, tools, active: () => active };
 }
 
-// Mock pi that captures registered tools by name, for direct execute() calls.
+// Mock pi that captures registered tools by name in a child session, for direct execute() calls.
 function loadTools(run) {
+  const original = process.env;
   const tools = new Map();
-  createCrgExtension({ run })({
-    on() {},
-    registerTool(tool) { tools.set(tool.name, tool); },
-    getActiveTools: () => [],
-    setActiveTools() {},
-  });
+  process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
+  try {
+    createCrgExtension({ run })({
+      on() {},
+      registerTool(tool) { tools.set(tool.name, tool); },
+      getActiveTools: () => [],
+      setActiveTools() {},
+    });
+  } finally {
+    process.env = original;
+  }
   return tools;
 }
 
@@ -137,53 +153,26 @@ async function exec(tools, name, params, cwd) {
   return res.content[0].text;
 }
 
-// ---- lazy registration ----
+// ---- static profile registration ----
 
-test("crg_enable registers as a lazy loader and defers all crg tools", () => {
-  const session = createLazySession(["read", "crg_enable", ...CRG_TOOLS]);
-  session.hooks.session_start();
-  assert.deepEqual(session.active(), ["read", "crg_enable"]);
-  session.hooks.before_agent_start();
-  assert.deepEqual(session.active(), ["read", "crg_enable"]);
-  assert.ok(session.loader(), "crg_enable tool must be registered");
+test("main session skips CRG registration and hooks", () => {
+  for (const env of [{}, { PI_SUBAGENT_CHILD: "0" }, { KIT_HC_CHILD: "false" }]) {
+    const session = createCrgSession(env, ["read"]);
+    assert.deepEqual([...session.tools.keys()], []);
+    assert.deepEqual(Object.keys(session.hooks), []);
+    assert.deepEqual(session.active(), ["read"]);
+  }
 });
 
-test("crg_enable activates the deferred crg subset and reports already-enabled on repeat", async () => {
-  const session = createLazySession(["read", "crg_enable", ...CRG_TOOLS]);
-  session.hooks.session_start();
-  const first = await session.loader().execute();
-  assert.deepEqual([...session.active()].sort(), ["read", ...CRG_TOOLS].sort());
-  assert.equal(typeof first.content[0].text, "string");
-  const repeat = await session.loader().execute();
-  assert.match(repeat.content[0].text, /already enabled/i);
-  assert.deepEqual([...session.active()].sort(), ["read", ...CRG_TOOLS].sort());
-});
-
-test("crg_enable never escalates a restricted child tool set", async () => {
-  const session = createLazySession(["read", "crg_enable", "crg_search"]);
-  session.hooks.session_start();
-  session.hooks.before_agent_start();
-  const res = await session.loader().execute();
-  assert.deepEqual(res.details.enabled, ["crg_search"]);
-  assert.deepEqual([...session.active()].sort(), ["crg_search", "read"]);
-  assert.ok(!session.active().includes("crg_callers"));
-});
-
-test("crg_enable rejects when no crg tools are allowed and drops the loader", async () => {
-  const session = createLazySession(["read", "crg_enable"]);
-  session.hooks.session_start();
-  session.hooks.before_agent_start();
-  assert.deepEqual(session.active(), ["read"]);
-  await assert.rejects(session.loader().execute(), /restricted|unavailable/);
-  assert.deepEqual(session.active(), ["read"]);
-});
-
-test("session_start resets enabled crg tools back to the lazy loader", async () => {
-  const session = createLazySession(["read", "crg_enable", ...CRG_TOOLS]);
-  session.hooks.session_start();
-  await session.loader().execute();
-  session.hooks.session_start();
-  assert.deepEqual(session.active(), ["read", "crg_enable"]);
+test("child sessions register CRG tools statically without crg_enable, hooks or allowlist mutation", () => {
+  for (const flag of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) {
+    const restricted = ["read", "crg_search"];
+    const session = createCrgSession({ [flag]: "1" }, restricted);
+    assert.deepEqual([...session.tools.keys()].sort(), [...CRG_TOOLS].sort());
+    assert.ok(!session.tools.has("crg_enable"));
+    assert.deepEqual(Object.keys(session.hooks), []);
+    assert.deepEqual(session.active(), restricted);
+  }
 });
 
 // ---- no indexing / load-time behavior ----

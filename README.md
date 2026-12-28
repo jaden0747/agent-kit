@@ -69,7 +69,8 @@ Ensure the CLI is on PATH and restart Pi. `doctor` checks its version without fa
 Normal `install` and `update` never install CRG, even online. Skip `install-crg` when offline.
 
 Run `code-review-graph build` manually from the repository root to create or refresh the local index.
-From that root, Pi's `crg_enable` lazily exposes read-only search, callers, callees, impact, tests and architecture tools.
+From that root, `crg-lazy.ts` exposes read-only search, callers, callees, impact, tests and
+architecture tools directly to code-child profiles that allow them (not loaded on the main session).
 Review and blast-radius prompts in auto/semantic navigation check an existing local CRG index
 and incrementally update it if stale or the tree is dirty. They supply compact review context
 before the model starts. No initial build or background watcher. Use `--no-crg-update` to prevent
@@ -106,8 +107,8 @@ dependencies and run without `npm install`. See [`AGENTS.md`](AGENTS.md) and
 
 - [Installer, backups, drift & capture](docs/installer.md) — install/update contract, `--dry-run`,
   `status`, `doctor`, `kit.json` schema, Windows tips, Ponytail, and Codex `imageGeneration`.
-- [Coding workflow (Pi 1.10)](docs/workflow.md) — LSP servers, lazy tools, `/project-memory`,
-  `/checklist`, `/taskbox`, `/navigation`, and native/external subagents.
+- [Coding workflow (Pi 1.10)](docs/workflow.md) — LSP servers, static tool profiles,
+  `/project-memory`, `/checklist`, `/taskbox`, `/navigation`, and native/external subagents.
 - [Statusline, dashboard & notifications](docs/statusline-and-dashboard.md) — live footer, quotas,
   idle compaction, `/dashboard` estimates, and `PI_KIT_NOTIFY_AFTER`.
 - [Herdr TUI & Herdr Core](docs/herdr.md) — `repair-herdr`, tab placement, `config.toml` sync, and

@@ -14,7 +14,6 @@
 
 - **Herdr TUI (`herdr`)**: Needs `pi-subagents >= 0.91.0` and mode `0700` on `~/.pi/agent` and `~/.pi/agent/pi-subagents` (allocation locks). Strip legacy `toolActivation` from `~/.pi/agent/extensions/subagent/config.json`.
 - **Herdr Core (`hc`)**: Templates live in `resources/herdrTemplates/*.md`; pass `--no-session` and `--exclude-tools ...` to prevent nested subagents or unintended edits.
-- **`subagent-routing.ts`**: Keep strictly advisory (never activate tools or launch subagents); routes to `hc` only when `HC_TERMINAL_ID` + a shell tool exist, otherwise `pi-subagents`.
-- **`subagents-lazy.ts`**: Defers whichever subset of core tools is active via `lib/lazy-tools.ts` (re-enabling only that exact subset, or dropping the loader when none remain); leaves `contact_supervisor` and native tool search untouched.
+- **Static routing (replaces conditional routing)**: Keep delegation guidance static and strictly advisory (never launch subagents automatically); routes to `hc` when `HC_TERMINAL_ID` + a shell tool exist, otherwise `pi-subagents`.
+- **Static tool profiles**: See [role profiles and inactive baseline tools](../docs/workflow.md#static-tool-profiles). Keep the parent lifecycle controls (`steer`, `stop`, `resume`, `reply`) and child `contact_supervisor` available. The top-level `contact_supervisor` stub is not needed to reply. Forks can inherit visible schemas that the child cannot call.
 - **`herdr-subagent-title.ts`**: Runs only inside placed `pi-subagents` Herdr tabs (`PI_SUBAGENTS_HERDR_BRIDGE=1` + `HERDR_ENV=1`) to rename unreadable `subagent-<hex>` tabs to `<kind>: <summary>`, set `pi:<kind>` pane metadata, and update the terminal title while preserving manual user renames.
-

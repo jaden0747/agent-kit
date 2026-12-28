@@ -3,9 +3,9 @@ title: Agent Kit — Complete User Guide
 archetype: feature-map
 register: blueprint
 eyebrow: Pi Harness · Cross-Platform Setup & Feature Walkthrough
-lead: Everything Agent Kit installs for Pi across macOS, Linux/WSL, and Windows—from one-command setup and live quota telemetry to lazy LSP/OpenUI/subagent activation, custom skills, and Herdr orchestration.
+lead: Everything Agent Kit installs for Pi across macOS, Linux/WSL, and Windows—from one-command setup and live quota telemetry to static LSP/OpenUI/subagent/web profiles, custom skills, and Herdr orchestration.
 meta: Pi 1.10+ · 10 Pinned Plugins · 16 Extensions · 16 Skills · 3 Custom Agents · Offline & Print-Ready
-tldr: Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, lazy-loaded LSP/web/OpenUI/subagent tools, 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.
+tldr: Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, static tool profiles (main: LSP/subagents/OpenUI, code children: LSP/CRG, research: eager web), 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.
 toc: auto
 ---
 
@@ -154,39 +154,14 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 :::
 :::
 
-## 05 · Token Economy | Lazy Tool Activation & Caching {#sec-lazy}
+## 05 · Token Economy | Static Tool Profiles & Caching {#sec-lazy}
 
-Heavy tool suites bloat every prompt if loaded eagerly. Agent Kit keeps five major capabilities dormant behind tiny single-tool stubs until a task actually needs them, as illustrated in [Fig. 3](#fig-lazy). Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
+Static role profiles replace kit lazy-loader stubs (`lsp_enable`, `crg_enable`, `openui_enable`, `subagents_enable`) and conditional per-prompt routing so tool schemas stay stable across a session. Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
 
-```hd-flow id="fig-lazy" dir="LR" label="Five lazy-activation stubs deferring heavy tool schemas until called" caption="Tiny single-tool stubs keep startup prompts lean while letting Pi load LSP, OpenUI, subagent, web, and manual skill suites on demand."
-turn: Every Turn | Minimal stub schemas
-lsp [key]: lsp-lazy.ts | lsp_enable
-ui [key]: openui-lazy.ts | openui_enable
-sub [key]: subagents-lazy.ts | subagents_enable
-web [key]: web-search.json | web_enable
-skl [key]: manual-skills.ts | /skill:name only
-lsp_full [store]: 7 LSP tools | + lsp_more
-ui_full [store]: render_widget | + OpenUI Lang rules
-sub_full [store]: 9 core tools | pi-subagents suite
-web_full [store]: Web search & fetch | pi-web-access
-skl_full [store]: Full skill body | Loaded on invoke
-turn -> lsp
-turn -> ui
-turn -> sub
-turn -> web
-turn -> skl
-lsp --> lsp_full: On demand
-ui --> ui_full: On demand
-sub --> sub_full: On demand
-web --> web_full: On demand
-skl --> skl_full: On /skill:*
-```
-
-- **`lsp-lazy.ts` → `lsp_enable`:** Loads the 7 LSP tools on demand only when semantic code navigation or diagnostics are needed.
-- **`openui-lazy.ts` → `openui_enable`:** Loads `render_widget` plus OpenUI Lang formatting rules on demand. Preview built-in widgets anytime at zero LLM cost with `/openui-gallery`.
-- **`subagents-lazy.ts` → `subagents_enable`:** Defers the 9 core `pi-subagents` tools until delegation is requested.
-- **`web-search.json` (`toolActivation: "dynamic"`) → `web_enable`:** Loads `pi-web-access` search and page-fetch tools only when web access is invoked.
-- **`manual-skills.ts`:** Keeps all 12 manual `/skill:name` commands callable without injecting their descriptions into every turn.
+- **Main session:** Loads LSP (`pi-lsp-adapter`), `pi-subagents`, and OpenUI (`render_widget`) directly from session start. Web search and CRG are not loaded on the main session. Preview built-in widgets anytime at zero LLM cost with `/openui-gallery`.
+- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** Allowed LSP tools (including `lsp_more` pagination) directly via static profiles. CRG read-only tools are direct only on `scout`, `reviewer`, and `oracle`; `worker` and `delegate` get none. `crg-lazy.ts` retains its filename for compatibility, with no `crg_enable` stub.
+- **Research children (`researcher`, `evidence-auditor`):** Load `pi-web-access` eagerly from session start for web search and page fetching.
+- **`manual-skills.ts`:** Keeps manual `/skill:name` commands callable without injecting their descriptions into every turn.
 - **Additional savings:** `pi-cachepoint@0.1.1` manages prompt cachepoints, `pi-prefix-cache-compaction@0.6.1` keeps compaction prefix-cache friendly, and `~/.pi/agent/openai-codex-compat.json` defaults `imageGeneration: false`.
 
 ## 06 · Delegation | Subagents, Custom Agents & Herdr {#sec-subagents}
@@ -199,10 +174,10 @@ When no custom override already exists, the installer seeds least-privilege tool
 
 | Built-In Role | Tool Scope |
 | :--- | :--- |
-| `worker` | Shell (bash / PowerShell), edit/write, LSP (`lsp_enable`), `kit_tasks`, Codex `apply_patch`, `kit_worker_status` |
-| `scout` | Read-only recon + shell + LSP |
-| `reviewer` | Read-only + LSP (no shell, no edits) |
-| `researcher` & `evidence-auditor` | Explicitly load the web provider for foreground runs |
+| `worker` | Shell (bash / PowerShell), edit/write, LSP (direct, incl. `lsp_more`), Codex `apply_patch`, `kit_worker_status` (no CRG) |
+| `scout` | Read-only recon + shell + LSP (hover/definition/references, incl. `lsp_more`) + CRG (direct) |
+| `reviewer` | Read-only + LSP (incl. `lsp_more`) + CRG (no shell, no edits) |
+| `researcher` & `evidence-auditor` | Load `pi-web-access` eagerly for foreground runs |
 
 ### Custom Installed Agents (`resources/agents/` → `~/.pi/agent/agents/`)
 
@@ -226,8 +201,8 @@ On macOS, Linux, and WSL, run `AGENT_KIT_HERDR_TABS=1 ./setup.sh` (or run `node 
 
 Native Windows installs Herdr TUI + Pi state integration only (no `machine: local` tabs).
 :::
-:::card Herdr Core (`hc`) & `subagent-routing.ts`
-When running inside Herdr Desktop App (`HC_TERMINAL_ID` is set), `subagent-routing.ts` routes delegation through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) using the 3 templates installed from `resources/herdrTemplates/` (`worker.md`, `scout.md`, `reviewer.md`). Child sessions appear directly in the Herdr side panel. Outside Herdr Core, routing falls back automatically to `pi-subagents`.
+:::card Herdr Core (`hc`) vs `pi-subagents`
+Static delegation routing replaces conditional per-prompt routing. When running inside Herdr Desktop App (`HC_TERMINAL_ID` is set with a shell tool), delegate through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) using the 3 templates installed from `resources/herdrTemplates/` (`worker.md`, `scout.md`, `reviewer.md`). Child sessions appear directly in the Herdr side panel. Outside Herdr Core, use `pi-subagents`.
 :::
 :::
 
@@ -270,10 +245,10 @@ Every npm plugin in `kit.json` is pinned to an exact version so machines stay co
 | 4 | `pi-prefix-cache-compaction` | `0.6.1` | Prefix-cache-friendly compaction |
 | 5 | `pi-openai-codex-compat` | `0.0.44` | OpenAI Codex compatibility & `imageGeneration` toggle |
 | 6 | `pi-antigravity-acp-provider` | `0.1.26` | Antigravity ACP provider & quota bus |
-| 7 | `pi-web-access` | `0.48.0` | Dynamic web search & page fetching (`web_enable`) |
-| 8 | `pi-lsp-adapter` | `0.2.1` | Multi-language LSP bridge (`lsp_enable`, `lsp_more`) |
+| 7 | `pi-web-access` | `0.48.0` | Eager web search & page fetching for research children |
+| 8 | `pi-lsp-adapter` | `0.2.1` | Multi-language LSP bridge (`lsp_more`) loaded directly on main & code children |
 | 9 | `pi-vimify` | `0.10.0` | Vim modal editing in the Pi TUI |
-| 10 | `pi-openui` | `0.5.0` | Interactive terminal widgets, charts, diagrams & choices (`openui_enable`, `/openui-gallery`) |
+| 10 | `pi-openui` | `0.5.0` | Interactive terminal widgets, charts, diagrams & choices (`render_widget`, `/openui-gallery`) |
 
 ### Day-2 Update & Capture Workflow
 
@@ -312,7 +287,7 @@ Run `/login` and `/model` inside Pi, or authenticate directly with `pi.cmd auth 
 - Installer, sync, ownership tracking, backup & Herdr repair logic: `kit.mjs`, `setup.sh`, `setup.ps1`
 - Environment, plugin & key-input diagnostics: `doctor.mjs`
 - Update & manual capture CLI: `update.mjs`
-- Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `lsp-lazy.ts`, `openui-lazy.ts`, `subagents-lazy.ts`, `manual-skills.ts`, `subagent-routing.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
+- Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `crg-lazy.ts`, `manual-skills.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
 - Bundled shared skills (16 skills): `resources/skills/`
 - Custom subagent definitions (`html-doc-writer`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
 - Herdr Core templates (`worker.md`, `scout.md`, `reviewer.md`): `resources/herdrTemplates/`

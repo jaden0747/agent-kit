@@ -20,8 +20,10 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     const roles = settings.subagents.agentOverrides;
     assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
     assert.equal(roles['html-doc-writer'].machine, 'local');
-    for (const name of ['worker', 'scout', 'reviewer', 'delegate', 'researcher', 'evidence-auditor'])
+    for (const name of ['worker', 'scout', 'reviewer', 'delegate'])
       assert.deepEqual(roles[name].skills, ['graphify']);
+    for (const name of ['researcher', 'evidence-auditor'])
+      assert.deepEqual(roles[name].skills, []);
     assert.equal(roles['antigravity-agent'], undefined);
     assert.equal(roles['antigravity-agent-writer'], undefined);
     assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-lsp-adapter', 'npm:pi-openai-codex-compat']);
@@ -29,16 +31,45 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     assert.ok(!roles.scout.tools.some(t => t.includes('/')));
     const snapshot = structuredClone(settings);
     for (const name of ['worker', 'scout', 'reviewer', 'delegate', 'oracle']) {
-      assert.ok(roles[name].tools.includes('crg_enable'));
-      assert.ok(roles[name].tools.includes('crg_callers'));
-      assert.ok(roles[name].tools.includes('lsp_enable'));
+      assert.ok(!roles[name].tools.includes('crg_enable'));
+      assert.ok(!roles[name].tools.includes('lsp_enable'));
     }
+    for (const name of ['scout', 'reviewer', 'oracle'])
+      assert.ok(roles[name].tools.includes('crg_callers'));
+    for (const name of ['worker', 'delegate'])
+      assert.ok(!roles[name].tools.includes('crg_callers'));
+    for (const name of ['worker', 'reviewer', 'delegate', 'oracle'])
+      assert.ok(roles[name].tools.includes('lsp_diagnostics'));
+    assert.ok(!roles.scout.tools.includes('lsp_diagnostics'));
     for (const name of ['worker', 'scout', 'reviewer'])
       roles[name].tools = roles[name].tools.filter(tool => !tool.startsWith('crg_'));
+    const restrictedSnapshot = structuredClone(settings);
+    configureAgents(settings, managed, platform);
+    configureHerdrTabs(settings, platform);
+    assert.deepEqual(settings, restrictedSnapshot);
+    // Explicit pre-CRG kit signature (with legacy lsp_enable) upgrades to eager LSP + CRG.
+    for (const name of ['worker', 'scout', 'reviewer'])
+      roles[name].tools.push('lsp_enable');
     configureAgents(settings, managed, platform);
     configureHerdrTabs(settings, platform);
     assert.deepEqual(settings, snapshot);
   }
+  // Filtered packages (extensions: []) must not get machine: 'local' because pi-subagents rejects placed tabs for them.
+  const filteredSettings = {
+    packages: [{ source: 'npm:pi-web-access@0.48.0', extensions: [] }],
+    subagents: { agentOverrides: { researcher: { machine: 'local', subagentOnlyExtensions: ['npm:pi-web-access'] } } },
+  };
+  configureAgents(filteredSettings, managed, 'linux');
+  assert.equal(filteredSettings.subagents.agentOverrides.researcher.machine, undefined);
+  configureHerdrTabs(filteredSettings, 'linux');
+  const offline = structuredClone(filteredSettings);
+  configureAgents(offline, managed, 'linux');
+  assert.deepEqual(offline, filteredSettings, 'offline update keeps placed profiles portable');
+  assert.equal(filteredSettings.subagents.agentOverrides.researcher.machine, undefined);
+  assert.match(filteredSettings.subagents.agentOverrides.researcher.subagentOnlyExtensions[0], /pi-web-access[\\/]dist[\\/]index\.js$/);
+  assert.equal(filteredSettings.subagents.agentOverrides['evidence-auditor'].machine, undefined);
+  assert.equal(filteredSettings.subagents.agentOverrides.worker.machine, 'local');
+
   const roles = {
     scout: { machine: false },
     worker: { machine: 'remote' },
@@ -58,7 +89,7 @@ test('all built-ins get Graphify without tool providers and keep explicit skill 
   assert.deepEqual(settings.subagents.agentOverrides, {
     delegate: { skills: ['graphify'] }, worker: { skills: ['graphify'] },
     scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: ['graphify'] },
-    researcher: { skills: ['graphify'] }, 'evidence-auditor': { skills: ['graphify'] },
+    researcher: { skills: [] }, 'evidence-auditor': { skills: [] },
     'claude-code': { skills: ['graphify'] }, 'claude-code-writer': { skills: ['graphify'] },
     'codex-exec': { skills: ['graphify'] }, 'codex-exec-writer': { skills: ['graphify'] },
     'cursor-agent': { skills: ['graphify'] }, 'cursor-agent-writer': { skills: ['graphify'] },
@@ -94,12 +125,18 @@ test('role defaults preserve model, thinking, custom restrictions and reviewer i
   assert.deepEqual(settings, snapshot);
   assert.equal(roles.worker.model, 'custom');
   assert.equal(roles.worker.thinking, 'low');
-  for (const name of ['powershell', 'apply_patch', 'kit_tasks', 'kit_worker_status', 'lsp_definition'])
+  for (const name of ['powershell', 'apply_patch', 'kit_worker_status', 'lsp_definition'])
     assert.ok(roles.worker.tools.includes(name));
+  assert.ok(!roles.worker.tools.includes('kit_tasks'));
+  assert.ok(!roles.worker.tools.includes('grep'));
+  assert.ok(!roles.worker.tools.includes('crg_search'));
   assert.deepEqual(roles.scout.tools, ['read']);
   assert.ok(roles.reviewer.tools.includes('lsp_references'));
   assert.ok(roles.worker.tools.includes('lsp_more'));
-  assert.ok(roles.reviewer.tools.includes('lsp_document_symbols'));
+  assert.ok(roles.reviewer.tools.includes('lsp_more'));
+  assert.ok(!roles.worker.tools.includes('lsp_document_symbols'));
+  assert.ok(!roles.reviewer.tools.includes('lsp_document_symbols'));
+  assert.ok(!roles.reviewer.tools.includes('lsp_workspace_symbols'));
   assert.ok(!roles.reviewer.tools.some(name => ['powershell', 'bash', 'edit', 'write', 'apply_patch'].includes(name)));
 });
 
@@ -112,7 +149,7 @@ test('restores missing Windows kit providers without modifying custom or restric
   for (const role of Object.values(roles)) {
     if (!role.tools) continue;
     delete role.subagentOnlyExtensions;
-    role.tools.pop();
+    role.tools.push('lsp_enable');
   }
   const broken = structuredClone(settings);
   configureAgents(settings, managed, 'win32');
@@ -124,23 +161,39 @@ test('restores missing Windows kit providers without modifying custom or restric
   custom.reviewer.subagentOnlyExtensions = [];
   custom.delegate.excludeTools = ['crg_enable'];
   custom.oracle.extensions = [];
-  const before = structuredClone(broken);
   configureAgents(broken, managed, 'win32');
-  assert.deepEqual(broken, before);
+  assert.deepEqual(custom.scout.excludeTools, ['lsp_hover']);
+  assert.equal(custom.scout.subagentOnlyExtensions, undefined);
+  assert.ok(!custom.worker.tools.includes('read'));
+  assert.equal(custom.worker.subagentOnlyExtensions, undefined);
+  assert.deepEqual(custom.reviewer.subagentOnlyExtensions, []);
+  assert.deepEqual(custom.delegate.excludeTools, ['crg_enable']);
+  assert.deepEqual(custom.oracle.extensions, []);
+  assert.ok(!custom.worker.tools.includes('lsp_enable'));
+  assert.ok(!custom.reviewer.tools.includes('lsp_enable'));
+  assert.ok(!custom.oracle.tools.includes('lsp_enable'));
+  assert.ok(custom.delegate.tools.includes('lsp_enable'));
 });
 
-test('lazy LSP migrates kit roles but not restricted profiles', () => {
+test('migrates legacy lazy LSP and CRG loaders on kit roles without modifying restricted profiles', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
   const expected = structuredClone(roles);
   for (const role of ['worker', 'scout', 'reviewer']) {
-    const path = roles[role].tools.pop();
-    assert.match(path, /lsp-lazy\.ts$/);
-    assert.equal(roles[role].tools.at(-1), 'lsp_enable');
-    roles[role].subagentOnlyExtensions.push(path);
+    roles[role].tools.push('crg_enable', 'lsp_enable');
+    assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('lsp-lazy.ts')));
+    if (role === 'worker') assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg-lazy.ts')));
+    else assert.ok(roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg-lazy.ts')));
   }
+  // Simulate previous kit signature with crg_enable inside graph list + lsp_enable + lsp-lazy.ts.
+  const graphWithLoader = ['crg_enable', 'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'];
+  roles.worker.tools = [...roles.worker.tools.filter(t => t !== 'crg_enable' && t !== 'lsp_enable'), 'lsp_enable'];
+  const scoutBase = roles.scout.tools.filter(t => !t.startsWith('crg_') && t !== 'lsp_enable');
+  roles.scout.tools = [...scoutBase, ...graphWithLoader, 'lsp_enable'];
+  const reviewerBase = roles.reviewer.tools.filter(t => !t.startsWith('crg_') && t !== 'lsp_enable');
+  roles.reviewer.tools = [...reviewerBase, ...graphWithLoader];
   configureAgents(settings, managed);
   assert.deepEqual(roles, expected);
   roles.scout.tools = ['read', 'lsp_hover'];
@@ -150,30 +203,143 @@ test('lazy LSP migrates kit roles but not restricted profiles', () => {
   assert.deepEqual(roles.scout, restricted);
 });
 
-test('lazy LSP follows custom profile capabilities without granting access', () => {
+test('strips legacy loaders from custom profiles without adding or escalating access', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
-  const tools = roles.worker.tools.slice(0, -2).filter(name => !name.startsWith('crg_'));
+  const tools = roles.worker.tools.filter(name => !name.startsWith('crg_'));
   const adapter = roles.worker.subagentOnlyExtensions.find(path => path.includes('pi-lsp-adapter'));
-  roles.architect = { tools: [...tools], extensions: [adapter], excludeTools: false };
-  roles.mapper = { tools: [...tools], subagentOnlyExtensions: [adapter] };
+  const lazyLspPath = adapter.replace(/npm[\\/]node_modules[\\/].*/, 'extensions/lsp-lazy.ts');
+  roles.architect = { tools: [...tools, 'lsp_enable', 'crg_enable'], extensions: [adapter, lazyLspPath], excludeTools: false };
+  roles.mapper = { tools: [...tools, 'lsp_enable', lazyLspPath], subagentOnlyExtensions: [adapter] };
   roles.partial = { tools: tools.slice(0, -1), extensions: [adapter] };
-  roles.blocked = { tools, excludeTools: [' lsp_hover '], extensions: [adapter] };
+  roles.blocked = { tools: [...tools, 'lsp_enable'], excludeTools: [' lsp_enable '], extensions: [adapter] };
   roles.plain = { tools, extensions: [] };
   const before = structuredClone(roles);
   configureAgents(settings, managed);
   configureAgents(settings, managed);
   for (const key of ['partial', 'blocked', 'plain']) assert.deepEqual(roles[key], before[key]);
   for (const key of ['architect', 'mapper']) {
-    assert.deepEqual(roles[key].tools.slice(0, -2), tools);
-    const project = { ...roles[key], extensions: [adapter], subagentOnlyExtensions: [] };
-    assert.ok(project.tools.includes('lsp_enable'));
-    assert.match(project.tools.at(-1), /lsp-lazy\.ts$/);
+    assert.deepEqual(roles[key].tools, tools);
+    assert.ok(!roles[key].tools.includes('lsp_enable'));
+    assert.ok(!roles[key].tools.includes('crg_enable'));
     const paths = roles[key].extensions ?? roles[key].subagentOnlyExtensions;
     assert.deepEqual(paths, [adapter]);
   }
+});
+
+test('filtered pi-web-access research roles unplace offline and keep other sources', () => {
+  const managed = new Set(['pi-subagents', 'pi-web-access']);
+  const fresh = {};
+  configureAgents(fresh, managed, 'linux');
+  const web = fresh.subagents.agentOverrides.researcher.subagentOnlyExtensions[0];
+  const settings = {
+    packages: [{ source: 'npm:pi-web-access', autoload: false }],
+    subagents: {
+      defaultSubagentOnlyExtensions: ['npm:pi-extra'],
+      agentOverrides: {
+        researcher: { machine: 'local', subagentOnlyExtensions: ['npm:pi-web-access', 'npm:pi-extra'] },
+        'evidence-auditor': { machine: 'local', tools: ['read'], subagentOnlyExtensions: ['npm:pi-web-access'] },
+      },
+    },
+  };
+  configureAgents(settings, managed, 'linux');
+  const roles = settings.subagents.agentOverrides;
+  assert.equal(roles.researcher.machine, undefined);
+  assert.deepEqual(roles.researcher.subagentOnlyExtensions, [web, 'npm:pi-extra']);
+  assert.equal(roles['evidence-auditor'].machine, undefined);
+  assert.deepEqual(roles['evidence-auditor'].subagentOnlyExtensions, [web]);
+  assert.deepEqual(roles['evidence-auditor'].tools, ['read']);
+  configureHerdrTabs(settings, 'linux');
+  const research = ['researcher', 'evidence-auditor'].map(role => structuredClone(roles[role]));
+  configureAgents(settings, managed, 'linux');
+  configureHerdrTabs(settings, 'linux');
+  assert.deepEqual(['researcher', 'evidence-auditor'].map(role => roles[role]), research, 'repeated passes are stable');
+  roles.researcher = { machine: 'local' };
+  configureAgents(settings, managed, 'linux');
+  assert.equal(roles.researcher.machine, undefined);
+  assert.deepEqual(roles.researcher.subagentOnlyExtensions, ['npm:pi-extra', web]);
+});
+
+test('Herdr repair maps only the filtered web provider for research roles', () => {
+  const managed = new Set(['pi-subagents', 'pi-web-access']);
+  const fresh = {};
+  configureAgents(fresh, managed, 'linux');
+  const web = fresh.subagents.agentOverrides.researcher.subagentOnlyExtensions[0];
+  const settings = {
+    packages: [{ source: 'npm:pi-web-access@0.48.0', extensions: [] }],
+    subagents: {
+      agentOverrides: {
+        researcher: { machine: 'local', subagentOnlyExtensions: ['npm:pi-web-access', 'npm:pi-extra'] },
+        worker: { machine: 'local', subagentOnlyExtensions: ['npm:pi-web-access'] },
+      },
+    },
+  };
+  configureHerdrTabs(settings, 'linux');
+  const roles = settings.subagents.agentOverrides;
+  assert.equal(roles.researcher.machine, undefined);
+  assert.deepEqual(roles.researcher.subagentOnlyExtensions, [web, 'npm:pi-extra']);
+  assert.equal(roles.worker.machine, undefined);
+  assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-web-access']);
+});
+
+test('migrates real pre-debloat and shipped kit profiles to current role tools', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
+  const fresh = {};
+  configureAgents(fresh, managed, 'linux');
+  const expected = fresh.subagents.agentOverrides;
+  const [lsp, workflow, rtk] = expected.worker.subagentOnlyExtensions;
+  const lazyCrg = expected.scout.subagentOnlyExtensions[3];
+  const read = ['read', 'grep', 'find', 'ls'];
+  const legacyNavigation = ['lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references',
+    'lsp_document_symbols', 'lsp_workspace_symbols', 'lsp_more'];
+  const graphWithLoader = ['crg_enable', 'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'];
+  const cases = [
+    ['worker unplaced pre-debloat', { worker: {
+      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation, 'lsp_enable'],
+      subagentOnlyExtensions: [lsp, workflow, rtk],
+    } }],
+    ['worker placed pre-debloat', { worker: {
+      machine: 'local',
+      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation, 'lsp_enable'],
+      subagentOnlyExtensions: ['npm:pi-lsp-adapter'],
+    } }],
+    ['scout unplaced pre-debloat with CRG loader', { scout: {
+      tools: [...read, 'bash', 'write', 'contact_supervisor', ...legacyNavigation, ...graphWithLoader, 'lsp_enable'],
+      subagentOnlyExtensions: [lsp, workflow, rtk, lazyCrg],
+    } }],
+    ['reviewer shipped without lsp_more', { reviewer: {
+      tools: [...read, 'watchdog_diff', 'contact_supervisor', 'lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references',
+        'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'],
+      subagentOnlyExtensions: [lsp, workflow, lazyCrg],
+    } }],
+  ];
+  for (const [name, overrides] of cases) {
+    const roleNames = Object.keys(overrides);
+    const settings = { subagents: { agentOverrides: overrides } };
+    configureAgents(settings, managed, 'linux');
+    const roles = settings.subagents.agentOverrides;
+    for (const role of roleNames) {
+      if (name.startsWith('worker placed')) {
+        assert.deepEqual(roles[role].tools, expected[role].tools, `${name}: tools`);
+        assert.deepEqual(roles[role].subagentOnlyExtensions, ['npm:pi-lsp-adapter'], `${name}: placed providers`);
+        continue;
+      }
+      assert.deepEqual(roles[role], expected[role], name);
+    }
+  }
+});
+
+test('migrates research graphify skills while preserving custom skills', () => {
+  const settings = { subagents: { agentOverrides: {
+    researcher: { skills: ['graphify'] },
+    'evidence-auditor': { skills: ['custom'] },
+  } } };
+  configureAgents(settings, new Set(['pi-subagents']));
+  const roles = settings.subagents.agentOverrides;
+  assert.deepEqual(roles.researcher.skills, []);
+  assert.deepEqual(roles['evidence-auditor'].skills, ['custom']);
 });
 
 function makeTempDir(t) {
@@ -189,7 +355,7 @@ function copyKit(dest) {
   return kit;
 }
 
-test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy subagent toolActivation without capturing private settings', t => {
+test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-search to eager, and strips legacy subagent toolActivation without capturing private settings', t => {
   const home = makeTempDir(t);
   const kit = copyKit(home);
   const manifest = join(home, 'kit.json');
@@ -200,6 +366,7 @@ test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy s
   const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
   const read = path => JSON.parse(readFileSync(path, 'utf8'));
   const agent = join(home, '.pi/agent');
+  const settingsPath = join(agent, 'settings.json');
   const web = join(agent, 'web-search.json');
   const sub = join(agent, 'extensions/subagent/config.json');
   const packages = ['pi-web-access', 'pi-subagents'].map(name => {
@@ -208,11 +375,22 @@ test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy s
     writeFileSync(join(dir, 'package.json'), '{"version":"1.0.0"}');
     return `npm:${name}@1.0.0`;
   });
-  writeFileSync(web, '{"localOnly":true}');
+  writeFileSync(web, '{"localOnly":true,"toolActivation":"dynamic"}');
   writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', imageGeneration: false, settings: { packages } }));
   run('install');
-  assert.deepEqual(read(web), { localOnly: true, toolActivation: 'dynamic' });
+  assert.deepEqual(read(web), { localOnly: true, toolActivation: 'eager' });
+  assert.deepEqual(read(settingsPath).packages, [
+    { source: 'npm:pi-web-access@1.0.0', extensions: [] },
+    'npm:pi-subagents@1.0.0',
+  ]);
   assert.equal(existsSync(sub), false);
+  // Respect explicit toolExposure: 'deferred' to avoid pi-web-access startup error.
+  writeFileSync(web, '{"localOnly":true,"toolExposure":"deferred","toolActivation":"dynamic"}');
+  run('install', '--offline');
+  assert.deepEqual(read(web), { localOnly: true, toolExposure: 'deferred', toolActivation: 'dynamic' });
+  writeFileSync(web, '{"localOnly":true,"toolActivation":"auto"}');
+  run('install', '--offline');
+  assert.deepEqual(read(web), { localOnly: true, toolActivation: 'auto' });
   mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
   writeFileSync(sub, '{"toolActivation":"dynamic","localOnly":true}');
   assert.deepEqual(read(codex), { imageGeneration: false });
@@ -223,6 +401,7 @@ test('syncs imageGeneration, defaults web-search to dynamic, and strips legacy s
   run('capture');
   assert.deepEqual([...files(join(home, 'resources/extensions'))], []);
   assert.equal(read(manifest).imageGeneration, false);
+  assert.deepEqual(read(manifest).settings.packages, packages);
   assert.ok(!readFileSync(manifest, 'utf8').includes('fast'));
 });
 
