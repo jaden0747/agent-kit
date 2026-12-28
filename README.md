@@ -70,7 +70,10 @@ Normal `install` and `update` never install CRG, even online. Skip `install-crg`
 
 Run `code-review-graph build` manually from the repository root to create or refresh the local index.
 From that root, Pi's `crg_enable` lazily exposes read-only search, callers, callees, impact, tests and architecture tools.
-They can query an existing index offline. The kit never indexes automatically or starts a background watcher.
+Review and blast-radius prompts in auto/semantic navigation check an existing local CRG index
+and incrementally update it if stale or the tree is dirty. They supply compact review context
+before the model starts. No initial build or background watcher. Use `--no-crg-update` to prevent
+refreshes or `--no-crg` to skip CRG. Fallback order: Graphify, then targeted source search.
 
 In `/navigation auto` or `semantic`, use an existing, usable Graphify `graphify-out/graph.json`
 for architecture, onboarding, broad explanations and docs. Prefer CRG for impact, dependencies,

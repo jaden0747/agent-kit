@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { reviewGraph, reviewRequest } from "../resources/extensions/lib/review-graph.ts";
 
 const stub = registerHooks({
   resolve(name, ctx, next) {
@@ -18,6 +19,69 @@ stub.deregister();
 
 const CRG_TOOLS = ["crg_search", "crg_callers", "crg_callees", "crg_impact", "crg_tests", "crg_architecture"];
 const CWD = "/tmp/project";
+
+test("review intent ignores skill examples but recognizes expanded blast-radius", () => {
+  assert.equal(reviewRequest("Review this PR"), "Review this PR");
+  assert.equal(reviewRequest("Explain code-review-graph"), undefined);
+  assert.equal(reviewRequest('<skill name="other">\nreview\n</skill>\nexplain'), undefined);
+  assert.equal(reviewRequest('<skill name="blast-radius" location="x">\nread only\n</skill>\nlatest commit'), "latest commit");
+});
+
+test("reviews refresh stale or dirty CRG before compact impact; clean and restricted reviews never write", async t => {
+  const cwd = makeProject();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "a.ts"), "");
+  const calls = [];
+  let stale = true, dirty = false;
+  const run = async args => {
+    calls.push(args[0]);
+    assert.deepEqual(args.slice(1, 3), ["--repo", cwd]);
+    if (args[0] === "status") return JSON.stringify({ built_at_commit: stale ? "old" : "new", current_sha: "new" });
+    if (args[0] === "update") {
+      assert.ok(args.includes("--no-follow-symlinks"));
+      stale = false;
+      return "";
+    }
+    assert.equal(args.at(-1), "a.ts");
+    return JSON.stringify({ status: "ok", summary: "impact", key_entities: ["a"] });
+  };
+  const vcs = async args => args[0] === "show" ? "a.ts\0" : dirty ? " M a.ts\0" : "";
+  const check = task => reviewGraph(cwd, task, run, vcs);
+  assert.match((await check("review latest commit")).content, /updated.*a.ts/);
+  assert.deepEqual(calls.splice(0), ["status", "update", "status", "impact"]);
+  assert.equal((await check("review a.ts")).refresh, false);
+  assert.deepEqual(calls.splice(0), ["status", "impact"]);
+  dirty = true;
+  assert.equal(await check("review --no-crg-update"), undefined);
+  assert.deepEqual(calls.splice(0), ["status"]);
+  assert.equal((await check("review this diff")).refresh, true);
+  assert.deepEqual(calls.splice(0), ["status", "update", "status", "impact"]);
+  assert.equal(await reviewGraph(cwd, "review", async () => { throw Error("no CLI"); }, vcs), undefined);
+});
+
+test("review scope keeps multi-dot paths and distinguishes HEAD from diff bases and prose", async t => {
+  const cwd = makeProject();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "kit.schema.json"), "{}");
+  const { run, calls } = fakeRun({ data: { status: "ok", key_entities: ["example"] } });
+  const vcs = async args => args[0] === "show" ? `${args.at(-2)}.ts\0` : " M dirty.ts\0";
+  const paths = async task => {
+    await reviewGraph(cwd, task, run, vcs);
+    const args = calls.at(-1).args;
+    return args[0] === "architecture" ? "overview" : args.at(-1);
+  };
+  assert.equal(await paths("Review `kit.schema.json` and ctx.cwd."), "kit.schema.json");
+  for (const task of ["Review changes against HEAD", "Review diff against head", "Review diff vs HEAD", "Review the head pointer", "Review process.env -foo.ts e.g. github.com"])
+    assert.equal(await paths(task), "dirty.ts");
+  assert.equal(await paths("Review PR #12 touching kit.schema.json"), "kit.schema.json");
+  for (const task of ["Review HEAD", "Review the HEAD commit", "Review this commit"])
+    assert.equal(await paths(task), "HEAD.ts");
+  assert.equal(await paths("Review HEAD~1"), "HEAD~1.ts");
+  assert.equal(await paths("Review `HEAD^2`"), "HEAD^2.ts");
+  for (const task of ["Review HEAD..main", "Review the previous commit", "Review PR #12",
+    "Review changes vs HEAD^", "Review diff against HEAD~1"])
+    assert.equal(await paths(task), "overview");
+});
 
 function fmt(op, data, freshness, request) {
   return formatCrgResult(op, data, freshness, request, CWD);

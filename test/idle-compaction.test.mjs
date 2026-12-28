@@ -9,6 +9,21 @@ function context(t, tokens = 30_000) {
   };
 }
 
+test('child sessions cannot schedule idle compaction even with a large context', t => {
+  const original = process.env;
+  t.after(() => { process.env = original; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const flag of ['PI_SUBAGENT_CHILD', 'PI_SUBAGENTS_HERDR_BRIDGE', 'KIT_HC_CHILD']) {
+    process.env = { ...original, [flag]: '1' };
+    const idle = new IdleCompaction();
+    const ctx = context(t);
+    idle.schedule(ctx, () => true, 10_000);
+    assert.equal(idle.deadline, undefined);
+    t.mock.timers.tick(300_000);
+    assert.equal(ctx.compact.mock.callCount(), 0);
+  }
+});
+
 test('small sessions skip the timer until there is older history to summarize', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const idle = new IdleCompaction();

@@ -1,7 +1,21 @@
 import { existsSync } from "node:fs";
+import { execFile } from "node:child_process";
 import { isAbsolute, join, relative } from "node:path";
 
 export type CrgRun = (args: string[], cwd: string) => Promise<string>;
+
+export const runCodeReviewGraph: CrgRun = (args, cwd) =>
+  new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.CRG_DATA_DIR;
+    const timeout = args[0] === "update" ? 60_000 : 15_000;
+    execFile("code-review-graph", args, { cwd, env, timeout, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return reject(new Error("code-review-graph CLI not found on PATH. Install code-review-graph, make sure it is on PATH, then restart Pi."));
+      reject(new Error(String(stderr || error.message).trim().slice(0, 300) || "code-review-graph failed."));
+    });
+  });
 
 export type CrgOperation = "search" | "callers" | "callees" | "impact" | "tests" | "architecture";
 

@@ -1,31 +1,8 @@
-import { execFile } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { lazyTools } from "./lib/lazy-tools.ts";
-import { runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
-
-const CRG_TIMEOUT_MS = 15_000;
-const CRG_MAX_BUFFER = 2 * 1024 * 1024;
-
-// execFile without a shell: arguments are passed as an argv array, so no quoting or injection.
-export const runCodeReviewGraph: CrgRun = (args, cwd) =>
-  new Promise((resolve, reject) => {
-    // CRG_DATA_DIR is removed so the CLI cannot redirect to a different index than the checked cwd.
-    const env = { ...process.env };
-    delete env.CRG_DATA_DIR;
-    execFile("code-review-graph", args, { cwd, env, timeout: CRG_TIMEOUT_MS, maxBuffer: CRG_MAX_BUFFER, windowsHide: true }, (error, stdout, stderr) => {
-      if (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-          reject(new Error("code-review-graph CLI not found on PATH. Install code-review-graph, make sure it is on PATH, then restart Pi."));
-          return;
-        }
-        const detail = String(stderr || error.message).trim().slice(0, 300);
-        reject(new Error(detail || "code-review-graph failed."));
-        return;
-      }
-      resolve(stdout);
-    });
-  });
+import { runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
+export { runCodeReviewGraph };
 
 const LIMIT = Type.Optional(Type.Number({ minimum: 1, maximum: 50, description: "Max compact items (default 10)." }));
 const MAX_CHARS = Type.Optional(Type.Number({ minimum: 500, maximum: 20000, description: "Output character budget (default 4000)." }));

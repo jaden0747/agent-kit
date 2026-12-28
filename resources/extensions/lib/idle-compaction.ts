@@ -1,4 +1,5 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isChildSession } from "./child-compaction.ts";
 
 const SUPPORTED_PROVIDERS = new Set(["openai", "openai-codex", "anthropic", "kimi-coding"]);
 const IDLE_MS = 5 * 60_000;
@@ -30,7 +31,7 @@ export class IdleCompaction {
   schedule(ctx: ExtensionContext, canCompact: () => boolean, keepRecentTokens: number) {
     this.cancel();
     const provider = ctx.model?.provider;
-    if (!this.enabled || !provider || isCachepointProvider(provider) || !canCompact()) return;
+    if (isChildSession() || !this.enabled || !provider || isCachepointProvider(provider) || !canCompact()) return;
     const tokens = ctx.getContextUsage()?.tokens;
     if (tokens == null) return;
     if (tokens <= keepRecentTokens) {
