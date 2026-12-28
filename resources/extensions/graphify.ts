@@ -1,6 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { isChildSession } from "./lib/child-compaction.ts";
 import {
   isGraphifyWriteDisabled,
   runGraphifyCli,
@@ -17,8 +16,6 @@ const EXPAND = Type.Optional(Type.Boolean({ description: "Full JSON instead of c
 
 export function createGraphifyExtension(options: { run: GraphifyRun }) {
   return function graphify(pi: ExtensionAPI) {
-    if (!isChildSession()) return;
-
     let readOnly = false;
     pi.on("session_start", () => {
       readOnly = false;

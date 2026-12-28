@@ -32,8 +32,8 @@ installing.
 ### Static LSP and CRG for subagents
 
 Install and update configure user `subagents.agentOverrides` profiles with static tool sets.
-Only `scout`, `reviewer`, and `oracle` receive CRG read-only tools via `crg.ts`; `worker` and
-`delegate` do not get CRG. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
+Only `scout` receives Graphify tools and its automatic skill. Only `reviewer` receives
+CRG callers, callees, impact and tests. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
 `lsp_references`, and `lsp_more` pagination (`scout` omits `lsp_diagnostics`; document/workspace
 symbol tools are excluded). Partial
 permissions and explicit exclusions are respected. After adding a profile, run
@@ -75,8 +75,8 @@ or extension selection exists:
 
 - Code children use static profiles. `worker` and
   `delegate` get `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and
-  **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and CRG.
-  `oracle` gets the four LSP navigation tools, `lsp_more`, and CRG; as a `defaultContext: fork` agent, `pi-subagents` also declares its
+  **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and Graphify.
+  `oracle` gets the four LSP navigation tools and `lsp_more`; as a `defaultContext: fork` agent, `pi-subagents` also declares its
   parent's tool schemas to reuse prompt cache, so those inherited schemas are not necessarily
   callable.
 - `scout`, `worker`, and `delegate` drop `grep`, `find`, and `ls` and use PowerShell on Windows or
@@ -110,12 +110,16 @@ Static role profiles keep tool schemas stable across a session:
 - **Main session:** Registers `pi-lsp-adapter`, `pi-subagents`, and OpenUI plugins from session
   start. `render_widget` is active immediately; its first `reference: true` call fetches
   documentation, not a tool schema. Children exclude both `render_widget` and `openui_draw`.
-  `workflow.ts` leaves Pi's main tool selection and order untouched on startup, reload,
-  resume, and fork. Web search and CRG are not loaded. Try `/openui-gallery` without a model
+  At startup and again before the first user request, `workflow.ts` removes LSP and graph
+  tools from the active parent set, along with the parent
+  supervisor stub and administrative tools (schedules, missions, lanes, watchdog, agent
+  editing/refinement, worktrees, inspector, projects, spawn budgets and pane dismissal).
+  Remaining tools keep Pi order; there is no prompt-based activation or lazy loading.
+  Child supervisor contact and parent lifecycle controls remain available.
+  Web search and CRG are not loaded. Try `/openui-gallery` without a model
   request.
-- **Code children:** Static profiles give CRG only to `scout`, `reviewer`, and `oracle` (via
-  `crg.ts`), not `worker` or
-  `delegate`. LSP is limited to `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`
+- **Code children:** Delegate discovery to `scout`, implementation to `worker` and impact
+  analysis to `reviewer`. LSP is limited to `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`
   plus `lsp_more` for result pages (`scout` omits `lsp_diagnostics`). `reviewer` stays read-only
   with `grep`/`find`/`ls`; `scout`, `worker`, and `delegate` rely on shell search fallbacks. By
   default `oracle` forks the parent conversation; inherited tool schemas support cache reuse

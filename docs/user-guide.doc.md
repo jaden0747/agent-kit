@@ -5,7 +5,7 @@ register: blueprint
 eyebrow: Pi Harness · Cross-Platform Setup & Feature Walkthrough
 lead: Everything Agent Kit installs for Pi across macOS, Linux/WSL, and Windows—from one-command setup and live quota telemetry to static LSP/OpenUI/subagent/web profiles, custom skills, and Herdr orchestration.
 meta: Pi 1.10+ · 10 Pinned Plugins · 16 Extensions · 16 Skills · 3 Custom Agents · Offline & Print-Ready
-tldr: Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, static tool profiles (main: LSP/subagents/OpenUI, code children: LSP/CRG, research: eager web), 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.
+tldr: Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, static tool profiles (main: subagents/OpenUI, code children: LSP, scout: Graphify, reviewer: CRG, research: eager web), 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.
 toc: auto
 ---
 
@@ -158,8 +158,8 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 
 Static role profiles keep tool schemas stable across a session. Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
 
-- **Main session:** Loads LSP (`pi-lsp-adapter`), `pi-subagents`, and OpenUI (`render_widget`) directly from session start. Web search and CRG are not loaded on the main session. Preview built-in widgets anytime at zero LLM cost with `/openui-gallery`.
-- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** Allowed LSP tools (including `lsp_more` pagination) directly via static profiles. CRG read-only tools are direct only on `scout`, `reviewer`, and `oracle`; `worker` and `delegate` get none (`crg.ts`).
+- **Main session:** Uses `pi-subagents` and OpenUI (`render_widget`) directly. It delegates LSP checks, graph queries, and web searches. Preview built-in widgets at zero LLM cost with `/openui-gallery`.
+- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** All have LSP tools, including `lsp_more` pagination. Only `scout` gets Graphify for discovery, and only `reviewer` gets CRG for impact analysis.
 - **Research children (`researcher`, `evidence-auditor`):** Load `pi-web-access` eagerly from session start for web search and page fetching.
 - **`manual-skills.ts`:** Keeps manual `/skill:name` commands callable without injecting their descriptions into every turn.
 - **Additional savings:** `pi-cachepoint@0.1.1` manages prompt cachepoints, `pi-prefix-cache-compaction@0.6.1` keeps compaction prefix-cache friendly, and `~/.pi/agent/openai-codex-compat.json` defaults `imageGeneration: false`.
@@ -175,7 +175,7 @@ When no custom override already exists, the installer seeds least-privilege tool
 | Built-In Role | Tool Scope |
 | :--- | :--- |
 | `worker` | Shell (bash / PowerShell), edit/write, LSP (direct, incl. `lsp_more`), Codex `apply_patch`, `kit_worker_status` (no CRG) |
-| `scout` | Read-only recon + shell + LSP (hover/definition/references, incl. `lsp_more`) + CRG (direct) |
+| `scout` | Read-only recon + shell + LSP (hover/definition/references, incl. `lsp_more`) + Graphify |
 | `reviewer` | Read-only + LSP (incl. `lsp_more`) + CRG (no shell, no edits) |
 | `researcher` & `evidence-auditor` | Load `pi-web-access` eagerly for foreground runs |
 
@@ -183,7 +183,7 @@ When no custom override already exists, the installer seeds least-privilege tool
 
 | Agent | Mode & Isolation | Purpose & Requirements |
 | :--- | :--- | :--- |
-| `html-doc-writer` | `defaultContext: fresh`, `inheritSkills: false` | Low-cost offline HTML doc writer/updater (`.doc.md`/`.src.html` → standalone `.html`) |
+| `reporter` | `defaultContext: fresh`, `inheritSkills: false` | Low-cost offline HTML doc writer/updater (`.doc.md`/`.src.html` → standalone `.html`) |
 | `antigravity-agent` | Read-only via `external-cli` | Runs `agy --mode plan --model gemini-4-neon-high`; requires authenticated local `agy` CLI |
 | `antigravity-agent-writer` | Explicit edits via `external-cli` | Runs `agy --mode accept-edits --model gemini-4-hydrogen-high`; requires authenticated local `agy` CLI |
 
@@ -217,7 +217,7 @@ All 16 skills are installed into `~/.agents/skills/`. Four core skills auto-invo
 | Skill | Invocation | Group | When to Use |
 | :--- | :--- | :--- | :--- |
 | `clean-code` | {ok:Auto} | Core | SOLID, design patterns, module boundaries, refactoring, and compressing instruction files |
-| `html-doc` | {ok:Auto} | Core | 100% offline single-file HTML docs across 6 archetypes (`lecture-notes`, `cheatsheet`, `definition`, `explanation`, `cookbook`, `feature-map`) via `.doc.md` + `render.mjs` or `html-doc-writer` |
+| `html-doc` | {ok:Auto} | Core | 100% offline single-file HTML docs across 6 archetypes (`lecture-notes`, `cheatsheet`, `definition`, `explanation`, `cookbook`, `feature-map`) via `.doc.md` + `render.mjs` or `reporter` |
 | `gemini-delegate` | {ok:Auto} | Core | Delegate coding, review, or planning to Antigravity CLI (`agy`) with model/effort selection and quota checks |
 | `herdr-subagents` | {ok:Auto} | Core | Orchestrate live child Pi sessions inside Herdr Desktop App / Herdr Core (`hc`) |
 | `/skill:how` | {info:Manual} | Explore & Verify | Architecture, runtime flow, ownership, and layering walkthroughs |
@@ -246,7 +246,7 @@ Every npm plugin in `kit.json` is pinned to an exact version so machines stay co
 | 5 | `pi-openai-codex-compat` | `0.0.44` | OpenAI Codex compatibility & `imageGeneration` toggle |
 | 6 | `pi-antigravity-acp-provider` | `0.1.26` | Antigravity ACP provider & quota bus |
 | 7 | `pi-web-access` | `0.48.0` | Eager web search & page fetching for research children |
-| 8 | `pi-lsp-adapter` | `0.2.1` | Multi-language LSP bridge (`lsp_more`) loaded directly on main & code children |
+| 8 | `pi-lsp-adapter` | `0.2.1` | Multi-language LSP bridge (`lsp_more`) for code children |
 | 9 | `pi-vimify` | `0.10.0` | Vim modal editing in the Pi TUI |
 | 10 | `pi-openui` | `0.5.0` | Interactive terminal widgets, charts, diagrams & choices (`render_widget`, `/openui-gallery`) |
 
@@ -289,5 +289,5 @@ Run `/login` and `/model` inside Pi, or authenticate directly with `pi.cmd auth 
 - Update & manual capture CLI: `update.mjs`
 - Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `crg.ts`, `manual-skills.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
 - Bundled shared skills (16 skills): `resources/skills/`
-- Custom subagent definitions (`html-doc-writer`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
+- Custom subagent definitions (`reporter`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
 - Herdr Core templates (`worker.md`, `scout.md`, `reviewer.md`): `resources/herdrTemplates/`

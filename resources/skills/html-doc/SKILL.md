@@ -14,9 +14,9 @@ Turn technical knowledge into a single, portable, print-ready HTML file that wor
 
 ## Fast / Low-Cost Delegation (Recommended in Pi)
 
-HTML typesetting is mechanical formatting. If the `html-doc-writer` subagent is available (runs on a lightweight model with low thinking, fresh context, and bundled `.doc.md` rules):
-- **Create:** Gather the accurate facts, code snippets, metrics, and target output path in your main session, then delegate writing + compiling `<name>.doc.md` -> `<name>.html` to `html-doc-writer` with a concise structured brief.
-- **Update:** Delegate the requested edits + target file path directly to `html-doc-writer` (it runs `--outline`, reads only the target line windows, edits, and recompiles).
+HTML typesetting is mechanical formatting. If the `reporter` subagent is available (runs on a lightweight model with low thinking, fresh context, and bundled `.doc.md` rules):
+- **Create:** Gather the accurate facts, code snippets, metrics, and target output path in your main session, then delegate writing + compiling `<name>.doc.md` -> `<name>.html` to `reporter` with a concise structured brief.
+- **Update:** Delegate the requested edits + target file path directly to `reporter` (it runs `--outline`, reads only the target line windows, edits, and recompiles).
 
 ## Direct Authoring Workflow (When Authoring Inline)
 

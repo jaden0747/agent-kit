@@ -67,8 +67,8 @@ test("parseActiveAgentFromSystemPrompt extracts built-in and user subagent kinds
     "evidence-auditor",
   );
   assert.equal(
-    parseActiveAgentFromSystemPrompt('<active_agent name="html-doc-writer" />'),
-    "html-doc-writer",
+    parseActiveAgentFromSystemPrompt('<active_agent name="reporter" />'),
+    "reporter",
   );
   assert.equal(parseActiveAgentFromSystemPrompt("No tag here"), undefined);
   assert.equal(parseActiveAgentFromSystemPrompt('<active_agent name="../bad"/>'), undefined);
@@ -165,7 +165,7 @@ test("extractTaskSummary cleans Task prefixes, wrapper lines, markdown, and redu
     "Fix auth timeout in login flow",
   );
   assert.equal(
-    extractTaskSummary("[Read from: README.md]\n\nTask:\n# Architecture Overview\nDetails", "html-doc-writer"),
+    extractTaskSummary("[Read from: README.md]\n\nTask:\n# Architecture Overview\nDetails", "reporter"),
     "Architecture Overview",
   );
   assert.equal(

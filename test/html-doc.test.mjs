@@ -479,11 +479,11 @@ test("explanation warns once per 100+ word prose run, excluding folded notes", (
   assert.equal(check(`${paragraph}\n\n### Retry\n\n${paragraph}\n\n:::fold Details\n${paragraph.repeat(3)}\n:::`).length, 0);
 });
 
-test("html-doc-writer subagent definition is synced by kit.mjs with lean isolated frontmatter", () => {
+test("reporter subagent definition is synced by kit.mjs with lean isolated frontmatter", () => {
   const agents = [...files(resolve("resources/agents"), ".pi/agent/agents")].map((p) => p.replaceAll("\\", "/"));
-  assert.ok(agents.includes("html-doc-writer.md"));
-  const body = readFileSync(resolve("resources/agents/html-doc-writer.md"), "utf8");
-  assert.match(body, /^name:\s*html-doc-writer$/m);
+  assert.ok(agents.includes("reporter.md"));
+  const body = readFileSync(resolve("resources/agents/reporter.md"), "utf8");
+  assert.match(body, /^name:\s*reporter$/m);
   assert.match(body, /^model:\s*antigravity-acp\/gemini-helium$/m);
   assert.match(body, /^thinking:\s*low$/m);
   assert.match(body, /^systemPromptMode:\s*replace$/m);

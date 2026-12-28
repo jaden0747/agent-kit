@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import manualSkills from '../resources/extensions/manual-skills.ts';
 
-function start(prompt, messageType = 'user', skills = [{ name: 'teach' }]) {
+function start(prompt, messageType = 'user', skills = [{ name: 'teach' }], tools = []) {
   const systemPromptOptions = { skills, sections: {} };
-  manualSkills({ on(event, handler) {
+  manualSkills({ getActiveTools: () => tools, on(event, handler) {
     assert.equal(event, 'before_agent_start');
     handler({ prompt, messageType, systemPromptOptions });
   } });
@@ -25,8 +25,13 @@ test('ordinary prompts and custom messages get no skill reminder', () => {
   assert.deepEqual(start(undefined, 'custom').sections, {});
 });
 
-test('only the discovered Graphify skill is advertised for automatic selection', () => {
+test('only graph-enabled children advertise Graphify', t => {
   const graphify = { name: 'graphify', description: 'Explore a codebase', filePath: '/skills/graphify/SKILL.md' };
-  assert.deepEqual(start('Find callers', 'user', [graphify, { name: 'call-graph' }]).skills, [graphify]);
+  assert.deepEqual(start('Find callers', 'user', [graphify, { name: 'call-graph' }]).skills, []);
   assert.deepEqual(start('Find callers').skills, []);
+  const env = process.env;
+  t.after(() => { process.env = env; });
+  process.env = { ...env, PI_SUBAGENT_CHILD: '1' };
+  assert.deepEqual(start('Find callers', 'user', [graphify], ['crg_tests']).skills, []);
+  assert.deepEqual(start('Find callers', 'user', [graphify], ['graphify_overview']).skills, [graphify]);
 });

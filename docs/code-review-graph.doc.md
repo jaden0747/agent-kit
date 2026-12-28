@@ -5,7 +5,7 @@ register: blueprint
 eyebrow: Agent Kit · Optional Local Graph Navigation
 lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, scoped auto-indexing inside git repos, and an exploratory single-snapshot benchmark.
 meta: CRG 2.4.0.1 · Graphify Routing · 6 Bounded Tools · Scoped Auto-Indexing · Offline & Print-Ready
-tldr: Online install/update installs CRG automatically when uv is on PATH (or run node kit.mjs install-crg manually); inside git repos, crg_* and review preflight auto-build missing indexes and auto-update stale/incomplete ones unless read-only or opted out. Static profiles expose CRG on code children (not main), and /navigation guides consulting Graphify or CRG—always verifying against LSP, source, and tests.
+tldr: Online install/update installs CRG automatically when uv is on PATH (or run node kit.mjs install-crg manually); inside git repos, crg_* and review preflight auto-build missing indexes and auto-update stale/incomplete ones unless read-only or opted out. Delegate discovery to scout (Graphify) and impact analysis to reviewer (CRG). Verify results against LSP, source, and tests.
 toc: auto
 ---
 
@@ -92,7 +92,7 @@ code-review-graph status --repo . --json
 
 ## 03 · Static Profiles & Navigation | Role Scoping, Modes & Stats {#sec-lazy-nav}
 
-Static role profiles expose CRG tools from `resources/extensions/crg.ts` directly to code-child profiles that allow them: `scout`, `reviewer`, and `oracle` by default. `worker` and `delegate` get no CRG tools. The main session loads LSP, `pi-subagents`, and OpenUI directly without CRG or web tools; research children (`researcher`, `evidence-auditor`) load `pi-web-access` eagerly.
+Only `reviewer` gets CRG by default: callers, callees, impact, and tests. `scout` gets Graphify instead. The main session uses `pi-subagents` and OpenUI directly and delegates LSP, graph, and web queries. Research children (`researcher`, `evidence-auditor`) load `pi-web-access` eagerly.
 
 ### Allowlist Behavior
 
@@ -259,7 +259,7 @@ New users sometimes confuse CRG, Graphify, LSP, and RTK because all relate to ag
 :::card Quick Rule of Thumb
 - **Architecture, onboarding, broad explanation, or docs?** Consult existing `graphify-out/graph.json` when usable (add `--no-graphify` to suppress routing).
 - **Impact, dependencies, refactor, or review?** Use active CRG tools on code-child profiles, then verify.
-- **Types, definitions, or diagnostics?** Use LSP directly (loaded on main and code children).
+- **Types, definitions, or diagnostics?** Ask `worker` to run LSP checks.
 - **Exact text or file path?** Use `grep` / `find`.
 - **Noisy shell output?** RTK runs automatically in the background—no navigation tool call needed.
 :::
@@ -283,7 +283,7 @@ Static delegation routing replaces conditional per-prompt routing. When delegati
 
 - **No launch delay or escalation:** Do not run CRG solely before launching children or widen child permissions.
 - **Permission-respecting children:** Children verify leads in current source/tests without repeating discovery, and use CRG **only for gaps if their own tool set permits it** (otherwise fall back to search).
-- **Static role scoping:** Built-in code-child overrides (`worker`, `scout`, `reviewer`, `delegate`, `oracle`) allow LSP directly (including `lsp_more` pages); only `scout`, `reviewer`, and `oracle` allow CRG; main omits CRG and web; research children load web eagerly.
+- **Static role scoping:** `worker`, `scout`, `reviewer`, `delegate`, and `oracle` have LSP access, including `lsp_more`. Only `reviewer` gets CRG and only `scout` gets Graphify.
 
 ## 08 · Limits, Freshness & Privacy | What CRG Guarantees — and Misses {#sec-limits}
 
@@ -383,7 +383,7 @@ This is a non-failing warning. Re-run `node kit.mjs install-crg` to install the 
 :::
 
 :::fold `CRG tools are unavailable or restricted.`
-The current agent profile or tool allowlist excludes the six `crg_*` tools (for example, the main session omits CRG). Use a code-child profile with CRG allowed, or fall back to LSP and `grep`.
+Check the current tool allowlist. Main has no `crg_*` tools, and `reviewer` has four of the six. Delegate impact analysis to `reviewer` or use source search and LSP checks through `worker`.
 :::
 
 :::fold `CRG <op> failed: ...` (timeout, non-JSON output, or buffer limit)

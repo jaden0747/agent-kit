@@ -147,13 +147,14 @@ function createSession(env = {}, ext = graphifyExtension) {
   return { hooks, tools };
 }
 
-test("load-time inertness and child-session gating", () => {
+test("registers graphify tools in both parent and child sessions", () => {
   const parent = createSession();
-  assert.equal(parent.tools.size, 0);
-  assert.deepEqual(Object.keys(parent.hooks), []);
+  assert.deepEqual([...parent.tools.keys()].sort(), [...GRAPHIFY_TOOLS].sort());
+  assert.deepEqual(Object.keys(parent.hooks).sort(), ["before_agent_start", "session_start"]);
 
   const child = createSession({ PI_SUBAGENT_CHILD: "1" });
   assert.deepEqual([...child.tools.keys()].sort(), [...GRAPHIFY_TOOLS].sort());
+  assert.deepEqual(Object.keys(child.hooks).sort(), ["before_agent_start", "session_start"]);
 });
 
 test("isGraphifyWriteDisabled matches opt-out flags and read-only wording", () => {

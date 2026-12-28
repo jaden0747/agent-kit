@@ -1,5 +1,5 @@
 ---
-name: html-doc-writer
+name: reporter
 description: Low-cost offline HTML knowledge-doc writer and updater (.doc.md / .src.html -> standalone .html via html-doc kit)
 tools: read, write, edit, bash
 model: antigravity-acp/gemini-helium

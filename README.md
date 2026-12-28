@@ -73,11 +73,9 @@ Offline installs skip CRG installation; existing indexes stay queryable offline.
 Inside a git repository root, `crg_*` tools and review/blast-radius preflight auto-build a
 missing local index and auto-update stale/incomplete indexes unless the request is read-only
 or opted out (`--no-crg-update`, `--no-crg-build`, or `--no-crg`). You can still run
-`code-review-graph build` manually. From that root, `crg.ts` exposes search, callers, callees,
-impact, tests and architecture tools directly to code-child profiles that allow them (not loaded
-on the main session). Review and blast-radius prompts in auto/semantic navigation supply compact
-review context before the model starts, with no background watcher. Fallback order: Graphify,
-then targeted source search.
+`code-review-graph build` manually. Reviewer can query callers, callees, impact and tests,
+then fall back to targeted source search. Scout handles Graphify discovery. Main delegates
+these tasks and has no active graph or LSP tools.
 
 In `/navigation auto` or `semantic`, use an existing, usable Graphify `graphify-out/graph.json`
 for architecture, onboarding, broad explanations and docs. Prefer CRG for impact, dependencies,

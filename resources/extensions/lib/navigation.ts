@@ -1,7 +1,22 @@
 export type NavigationMode = "auto" | "text" | "semantic" | "off";
 
+const parentOmissions = new Set([
+  "contact_supervisor", "subagent_schedule", "subagent_mission", "subagent_lane",
+  "subagent_watchdog", "subagent_agent_edit", "subagent_refine", "subagent_worktree",
+  "subagent_inspector", "subagent_project", "subagent_spawn_budget", "subagent_dismiss",
+]);
+
+export function mainTools(active: string[]): string[] {
+  return active.filter(name => !parentOmissions.has(name) && !/^(lsp|graphify|crg)_/.test(name));
+}
+
+// Drop only Pi's redundant stock index, not custom tools or project instructions.
+export function trimMainIndex(prompt: string): string {
+  return prompt.replace(/^(<tools>\n(?:- (?:read|bash|powershell|edit|write|grep|find|ls|exec_command|write_stdin|apply_patch|lsp_\w+|render_widget): [^\n]+\n)+\nAdditional tools may be available\.\n<\/tools>)(?:\n\n|$)/m, "");
+}
+
 export const MAIN_ROUTING_POLICY =
-  "Routing: simple tasks direct; web->researcher, discovery/CRG->scout, edits->worker, review->reviewer, decisions->oracle. Pass leads; verify results.";
+  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle. Pass leads; verify results.";
 
 export const CHILD_ROUTING_POLICY =
   "Routing: child — use assigned tools only. If grep/find/ls are missing, use an available shell for search. Verify against source/tests.";
@@ -31,7 +46,7 @@ export function trimSystemPrompt(systemPrompt: string | undefined): string {
 }
 
 export function navigationPolicy(child: boolean, mode: NavigationMode = "auto"): string {
-  const routing = child ? CHILD_ROUTING_POLICY : MAIN_ROUTING_POLICY;
-  if (mode === "off") return routing;
-  return `${routing}\n${MODE_GUIDANCE[mode]}`;
+  if (!child) return MAIN_ROUTING_POLICY;
+  if (mode === "off") return CHILD_ROUTING_POLICY;
+  return `${CHILD_ROUTING_POLICY}\n${MODE_GUIDANCE[mode]}`;
 }

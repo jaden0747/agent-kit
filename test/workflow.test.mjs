@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import parentCompaction from "../resources/extensions/parent-compaction.ts";
 import { graphifyInstructions, graphifyOverview, graphRoute } from "../resources/extensions/lib/graph-intent.ts";
-import { navigationPolicy, trimSystemPrompt } from "../resources/extensions/lib/navigation.ts";
+import { navigationPolicy, trimMainIndex, trimSystemPrompt } from "../resources/extensions/lib/navigation.ts";
 import { spawnSync } from "node:child_process";
 import { createMockPi } from "./pi-extension-harness.mjs";
 
@@ -212,9 +212,14 @@ test("workflow leaves main tools in Pi order across session starts and excludes 
   process.env = { ...original };
   t.after(() => { process.env = original; });
   for (const name of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) delete process.env[name];
-  const initial = [...active];
+  active.push("graphify_overview", "crg_impact", "lsp_definition");
+  const initial = [...lifecycle, "subagent_agents", "subagent_workflow", "render_widget", "kit_tasks"];
+  const event = { messageType: "user", prompt: "hello", systemPrompt: "Intro\n\n<tools>\n- read: Read file contents\n\nAdditional tools may be available.\n</tools>\n\nRules" };
   for (const reason of ["startup", "reload", "resume", "fork"]) {
     hooks.session_start({ reason }, ctx);
+    active.push("subagent_schedule", "subagent_mission", "subagent_watchdog");
+    assert.match(hooks.before_agent_start(event, ctx).systemPrompt, /^Intro\n\nRules/);
+    hooks.before_agent_start(event, ctx);
     assert.deepEqual(active, initial, reason);
   }
   const childTools = ["read", "contact_supervisor", "lsp_more", ...optional];
@@ -222,8 +227,20 @@ test("workflow leaves main tools in Pi order across session starts and excludes 
     process.env[name] = "1";
     active = [...childTools, "render_widget", "openui_draw"];
     hooks.session_start({ reason: "fork" }, ctx);
+    hooks.before_agent_start(event, ctx);
     assert.deepEqual(active, childTools, name);
     delete process.env[name];
+  }
+});
+
+test("main trims stock Pi tool indexes but preserves custom entries", () => {
+  for (const shell of ["bash", "powershell"]) {
+    const entries = ["read", shell, "edit", "write", "grep", "find", "ls"]
+      .map(name => `- ${name}: description`).join("\n");
+    const prompt = `<tools>\n${entries}\n\nAdditional tools may be available.\n</tools>\n\nRules`;
+    assert.equal(trimMainIndex(prompt), "Rules");
+    const custom = prompt.replace("- ls:", "- custom_search:");
+    assert.equal(trimMainIndex(custom), custom);
   }
 });
 
@@ -277,6 +294,13 @@ test("navigation completes modes and emits static routing policy by session type
   assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false, "auto")}`);
   pi.getActiveTools = () => ["read", "subagent", "render_widget", "lsp_definition", "bash"];
   const main = start().systemPrompt;
+  assert.doesNotMatch(main, /graphify_overview/);
+  const standardTools = pi.getActiveTools();
+  pi.getActiveTools = () => [...standardTools, "graphify_overview"];
+  const graphMain = start().systemPrompt;
+  assert.equal(graphMain, main);
+  assert.equal(hooks.before_agent_start({ messageType: "user", prompt: "Explore this codebase and find the entry point", systemPrompt: "base" }, ctx).systemPrompt, graphMain);
+  pi.getActiveTools = () => standardTools;
   assert.match(main, /researcher.*scout.*worker.*reviewer/);
   assert.doesNotMatch(main, /_enable/);
   for (const prompt of ["Review the diff", "Explore this codebase", "Search the web"]) {
@@ -390,7 +414,7 @@ test("shell review preflight and discovery honor graph order, opt-outs and tool 
     graphifyOverview: async () => { calls.push("overview"); return { status: "fresh", content: "map" }; },
   });
   const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "" }, { cwd: dir });
-  pi.getActiveTools = () => ["read", "powershell", "crg_impact"];
+  pi.getActiveTools = () => ["read", "powershell", "crg_impact", "graphify_overview"];
   assert.match((await start("Review this")).systemPrompt, /No usable review graph\. Use targeted source search/);
   assert.deepEqual(calls.splice(0), ["crg"]);
   mkdirSync(join(dir, "graphify-out"));
@@ -410,7 +434,9 @@ test("shell review preflight and discovery honor graph order, opt-outs and tool 
   assert.equal(start("/skill:graphify review foo.ts"), undefined);
   assert.equal(start('<skill name="graphify" location="x">\nExplore\n</skill>\nreview foo.ts'), undefined);
   pi.getActiveTools = () => ["read", "crg_callers"];
-  assert.match(start("Review this").systemPrompt, /Use CRG tools, then Graphify report, then targeted source search/);
+  assert.match(start("Review this").systemPrompt, /Use CRG tools, then targeted source search/);
+  assert.equal(start("Explore this codebase").message, undefined);
+  assert.deepEqual(calls, []);
   pi.getActiveTools = () => ["read"];
   assert.match(start("Review --no-crg --no-graphify").systemPrompt, /Use targeted source search/);
 });
@@ -425,7 +451,7 @@ test("restricted review keeps Graphify and CRG order and leaves call-graph alone
   mkdirSync(join(cwd, "graphify-out"));
   const file = join(cwd, "graphify-out", "graph.json");
   writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
-  assert.match(start("Review the diff"), /Use CRG tools, then Graphify report, then targeted source search\. Do not run shell build\/update commands/);
+  assert.match(start("Review the diff"), /Use CRG tools, then targeted source search\. Do not run shell build\/update commands/);
   assert.equal(start("/skill:call-graph Review the diff"), undefined);
   assert.equal(start('<skill name="call-graph" location="x">\nReview the diff\n</skill>'), undefined);
   await navigation.handler("text", ctx);

@@ -19,10 +19,9 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     }
     const roles = settings.subagents.agentOverrides;
     assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
-    assert.equal(roles['html-doc-writer'].machine, 'local');
-    for (const name of ['worker', 'scout', 'reviewer', 'delegate'])
-      assert.deepEqual(roles[name].skills, ['graphify']);
-    for (const name of ['researcher', 'evidence-auditor'])
+    assert.equal(roles['reporter'].machine, 'local');
+    assert.deepEqual(roles.scout.skills, ['graphify']);
+    for (const name of ['worker', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
       assert.deepEqual(roles[name].skills, []);
     assert.equal(roles['antigravity-agent'], undefined);
     assert.equal(roles['antigravity-agent-writer'], undefined);
@@ -34,10 +33,11 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
       assert.ok(!roles[name].tools.includes('crg_enable'));
       assert.ok(!roles[name].tools.includes('lsp_enable'));
     }
-    for (const name of ['scout', 'reviewer', 'oracle'])
-      assert.ok(roles[name].tools.includes('crg_callers'));
-    for (const name of ['worker', 'delegate'])
-      assert.ok(!roles[name].tools.includes('crg_callers'));
+    for (const name of ['scout', 'reviewer', 'oracle', 'worker', 'delegate']) {
+      assert.deepEqual(roles[name].tools.filter(t => t.startsWith('crg_')),
+        name === 'reviewer' ? ['crg_callers', 'crg_callees', 'crg_impact', 'crg_tests'] : []);
+      assert.equal(roles[name].tools.filter(t => t.startsWith('graphify_')).length, name === 'scout' ? 4 : 0);
+    }
     for (const name of ['worker', 'reviewer', 'delegate', 'oracle'])
       assert.ok(roles[name].tools.includes('lsp_diagnostics'));
     assert.ok(!roles.scout.tools.includes('lsp_diagnostics'));
@@ -81,19 +81,20 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
   assert.equal(roles.scout.machine, false);
   assert.equal(roles.worker.machine, 'remote');
   assert.equal(roles.reviewer.machine, undefined);
-  assert.equal(roles['html-doc-writer'].machine, false);
+  assert.equal(roles['reporter'].machine, false);
+  assert.equal(roles['html-doc-writer'], undefined);
 });
 
-test('all built-ins get Graphify without tool providers and keep explicit skill choices', () => {
+test('only scout defaults to the Graphify skill and explicit skill choices are preserved', () => {
   const settings = { subagents: { agentOverrides: { scout: { skills: ['custom'] }, reviewer: { skills: [] } } } };
   configureAgents(settings, new Set(['pi-subagents']));
   assert.deepEqual(settings.subagents.agentOverrides, {
-    delegate: { skills: ['graphify'] }, worker: { skills: ['graphify'] },
-    scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: ['graphify'] },
+    delegate: { skills: [] }, worker: { skills: [] },
+    scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: [] },
     researcher: { skills: [] }, 'evidence-auditor': { skills: [] },
-    'claude-code': { skills: ['graphify'] }, 'claude-code-writer': { skills: ['graphify'] },
-    'codex-exec': { skills: ['graphify'] }, 'codex-exec-writer': { skills: ['graphify'] },
-    'cursor-agent': { skills: ['graphify'] }, 'cursor-agent-writer': { skills: ['graphify'] },
+    'claude-code': { skills: [] }, 'claude-code-writer': { skills: [] },
+    'codex-exec': { skills: [] }, 'codex-exec-writer': { skills: [] },
+    'cursor-agent': { skills: [] }, 'cursor-agent-writer': { skills: [] },
   });
 });
 
@@ -176,10 +177,23 @@ test('assigns crg.ts only to CRG-enabled kit roles and preserves restricted prof
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
-  for (const role of ['worker', 'scout', 'reviewer']) {
-    if (role === 'worker') assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg.ts')));
-    else assert.ok(roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg.ts')));
+  const expected = structuredClone(roles);
+  for (const role of ['worker', 'scout', 'reviewer', 'oracle', 'delegate']) {
+    const sources = roles[role].subagentOnlyExtensions;
+    assert.equal(sources.some(p => p.endsWith('crg.ts')), role === 'reviewer');
+    assert.equal(sources.some(p => p.endsWith('graphify.ts')), role === 'scout');
   }
+  for (const role of ['scout', 'reviewer', 'oracle']) {
+    const profile = roles[role];
+    profile.skills = ['graphify'];
+    profile.tools = [...profile.tools.filter(t => !/^(crg|graphify)_/.test(t)),
+      'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture',
+      'graphify_overview', 'graphify_search', 'graphify_neighbors', 'graphify_path'];
+    profile.subagentOnlyExtensions = [...profile.subagentOnlyExtensions.filter(p => !/(crg|graphify)\.ts$/.test(p)),
+      expected.reviewer.subagentOnlyExtensions.at(-1), expected.scout.subagentOnlyExtensions.at(-1)];
+  }
+  configureAgents(settings, managed);
+  assert.deepEqual(roles, expected);
   roles.scout.tools = ['read', 'lsp_hover'];
   roles.scout.subagentOnlyExtensions.pop();
   const restricted = structuredClone(roles.scout);
@@ -200,7 +214,7 @@ test('strips legacy loader names and retired stubs, and migrates crg-lazy.ts to 
   const legacyLsp = extDir + 'lsp-lazy.ts';
   const legacyOpenui = extDir + 'openui-lazy.ts';
   const legacySub = extDir + 'subagents-lazy.ts';
-  roles.oracle.subagentOnlyExtensions = roles.oracle.subagentOnlyExtensions.map(p => p === crg ? legacyCrg : p);
+  roles.reviewer.subagentOnlyExtensions = roles.reviewer.subagentOnlyExtensions.map(p => p === crg ? legacyCrg : p);
   roles.architect = { tools: [...tools, 'lsp_enable', 'crg_enable'], extensions: [adapter, legacyLsp, legacyCrg], excludeTools: false };
   roles.mapper = { tools: [...tools, 'lsp_enable'], subagentOnlyExtensions: [adapter, legacyOpenui, legacySub] };
   roles.partial = { tools: tools.slice(0, -1), extensions: [adapter] };
@@ -210,8 +224,8 @@ test('strips legacy loader names and retired stubs, and migrates crg-lazy.ts to 
   configureAgents(settings, managed);
   configureAgents(settings, managed);
   for (const key of ['partial', 'plain']) assert.deepEqual(roles[key], before[key]);
-  assert.ok(roles.oracle.subagentOnlyExtensions.includes(crg));
-  assert.ok(!roles.oracle.subagentOnlyExtensions.includes(legacyCrg));
+  assert.ok(roles.reviewer.subagentOnlyExtensions.includes(crg));
+  assert.ok(!roles.reviewer.subagentOnlyExtensions.includes(legacyCrg));
   assert.deepEqual(roles.blocked.tools, tools);
   assert.deepEqual(roles.blocked.excludeTools, ['grep']);
   assert.deepEqual(roles.architect.extensions, [adapter, crg]);
@@ -284,7 +298,8 @@ test('migrates real pre-debloat and shipped kit profiles to current role tools',
   configureAgents(fresh, managed, 'linux');
   const expected = fresh.subagents.agentOverrides;
   const [lsp, workflow, rtk] = expected.worker.subagentOnlyExtensions;
-  const crg = expected.scout.subagentOnlyExtensions[3];
+  const crg = expected.reviewer.subagentOnlyExtensions.find(p => p.endsWith('crg.ts'));
+  assert.ok(crg, 'reviewer must include the CRG provider');
   const read = ['read', 'grep', 'find', 'ls'];
   const legacyNavigation = ['lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references',
     'lsp_document_symbols', 'lsp_workspace_symbols', 'lsp_more'];
@@ -872,7 +887,7 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
   writeFileSync(config, JSON.stringify({ toolActivation: 'dynamic', keep: true }));
   mkdirSync(join(agent, 'agents'), { recursive: true });
-  writeFileSync(join(agent, 'agents/html-doc-writer.md'), '---\nname: html-doc-writer\n---\n');
+  writeFileSync(join(agent, 'agents/reporter.md'), '---\nname: reporter\n---\n');
   writeFileSync(join(agent, 'agents/antigravity-agent.md'), '---\nname: antigravity-agent\n---\n');
   writeFileSync(join(agent, 'agents/delegate.md'), '---\nname: delegate\n---\n');
   run('repair-herdr');
@@ -880,7 +895,7 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   const repaired = JSON.parse(readFileSync(settings));
   assert.equal(repaired.theme, 'custom');
   assert.equal(repaired.subagents.agentOverrides.scout.machine, 'local');
-  assert.equal(repaired.subagents.agentOverrides['html-doc-writer'].machine, 'local');
+  assert.equal(repaired.subagents.agentOverrides['reporter'].machine, 'local');
   assert.equal(repaired.subagents.agentOverrides['antigravity-agent'], undefined);
   assert.equal(repaired.subagents.agentOverrides.delegate, undefined);
   assert.equal(statSync(join(agent, 'pi-subagents')).mode & 0o777, 0o700);
