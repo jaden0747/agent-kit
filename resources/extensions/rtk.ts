@@ -57,7 +57,7 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
       refresh(true);
     });
 
-    pi.on("tool_call", async (event) => {
+    pi.on("tool_call", async (event, ctx) => {
       const { toolName, input } = event;
       if (toolName !== "bash" && toolName !== "exec_command" && toolName !== "shell_command") return;
       const field = toolName === "exec_command" ? "cmd" : "command";
@@ -78,6 +78,8 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
         args[field] = outcome.command;
         rewriteCount += 1;
         lastCommand = outcome.command;
+        // Pi starts rendering the original command before this hook rewrites it.
+        if (ctx.hasUI) ctx.ui.notify(`Using RTK · ${toolName}`, "info");
         return;
       }
 

@@ -188,6 +188,7 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   const bashResult = await harness.emit("tool_call", bashEvent, session.ctx);
   assert.equal(bashResult, undefined);
   assert.equal(bashEvent.input.command, "rtk git status");
+  assert.deepEqual(session.notifications, [{ message: "Using RTK · bash", level: "info" }]);
 
   // PowerShell command untouched
   const psEvent = { type: "tool_call", toolCallId: "2", toolName: "powershell", input: { command: "git status" } };
@@ -203,6 +204,10 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   const denyEvent = { type: "tool_call", toolCallId: "4", toolName: "bash", input: { command: "blocked-cmd" } };
   const denyResult = await harness.emit("tool_call", denyEvent, session.ctx);
   assert.deepEqual(denyResult, { block: true, reason: "Blocked by policy" });
+  for (const command of ["unsupported", "rtk git status"]) {
+    await harness.emit("tool_call", { ...bashEvent, input: { command } }, session.ctx);
+  }
+  assert.equal(session.notifications.length, 1);
 
   // /rtk status reports count and version
   const cmd = harness.commands.get("rtk");
@@ -214,6 +219,7 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
     const input = { [field]: "git status", workdir: "/tmp", tty: true };
     await harness.emit("tool_call", { ...bashEvent, toolName, input }, session.ctx);
     assert.deepEqual(input, { [field]: "rtk git status", workdir: "/tmp", tty: true });
+    assert.equal(session.notifications.at(-1).message, `Using RTK · ${toolName}`);
     const invalid = { [field]: ["git", "status"] };
     await harness.emit("tool_call", { ...bashEvent, toolName, input: invalid }, session.ctx);
     assert.deepEqual(invalid[field], ["git", "status"]);
@@ -232,6 +238,7 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   const pausedEvent = { type: "tool_call", toolCallId: "5", toolName: "bash", input: { command: "git status" } };
   await harness.emit("tool_call", pausedEvent, session.ctx);
   assert.equal(pausedEvent.input.command, "git status");
+  assert.equal(session.notifications.filter(n => n.message.startsWith("Using RTK")).length, 3);
 
   // /rtk on re-enables rewriting
   await cmd.handler("on", session.ctx);
@@ -257,6 +264,7 @@ test("rtk extension degrades silently when rtk binary is missing", async (t) => 
   await harness.emit("tool_call", bashEvent, session.ctx);
   assert.equal(bashEvent.input.command, "git status");
   assert.equal(runnerCalled, false);
+  assert.equal(session.notifications.length, 0);
 
   const cmd = harness.commands.get("rtk");
   await cmd.handler("status", session.ctx);
