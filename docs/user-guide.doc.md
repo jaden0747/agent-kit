@@ -156,10 +156,10 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 
 ## 05 · Token Economy | Static Tool Profiles & Caching {#sec-lazy}
 
-Static role profiles replace kit lazy-loader stubs (`lsp_enable`, `crg_enable`, `openui_enable`, `subagents_enable`) and conditional per-prompt routing so tool schemas stay stable across a session. Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
+Static role profiles keep tool schemas stable across a session. Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
 
 - **Main session:** Loads LSP (`pi-lsp-adapter`), `pi-subagents`, and OpenUI (`render_widget`) directly from session start. Web search and CRG are not loaded on the main session. Preview built-in widgets anytime at zero LLM cost with `/openui-gallery`.
-- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** Allowed LSP tools (including `lsp_more` pagination) directly via static profiles. CRG read-only tools are direct only on `scout`, `reviewer`, and `oracle`; `worker` and `delegate` get none. `crg-lazy.ts` retains its filename for compatibility, with no `crg_enable` stub.
+- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** Allowed LSP tools (including `lsp_more` pagination) directly via static profiles. CRG read-only tools are direct only on `scout`, `reviewer`, and `oracle`; `worker` and `delegate` get none (`crg.ts`).
 - **Research children (`researcher`, `evidence-auditor`):** Load `pi-web-access` eagerly from session start for web search and page fetching.
 - **`manual-skills.ts`:** Keeps manual `/skill:name` commands callable without injecting their descriptions into every turn.
 - **Additional savings:** `pi-cachepoint@0.1.1` manages prompt cachepoints, `pi-prefix-cache-compaction@0.6.1` keeps compaction prefix-cache friendly, and `~/.pi/agent/openai-codex-compat.json` defaults `imageGeneration: false`.
@@ -287,7 +287,7 @@ Run `/login` and `/model` inside Pi, or authenticate directly with `pi.cmd auth 
 - Installer, sync, ownership tracking, backup & Herdr repair logic: `kit.mjs`, `setup.sh`, `setup.ps1`
 - Environment, plugin & key-input diagnostics: `doctor.mjs`
 - Update & manual capture CLI: `update.mjs`
-- Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `crg-lazy.ts`, `manual-skills.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
+- Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `crg.ts`, `manual-skills.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
 - Bundled shared skills (16 skills): `resources/skills/`
 - Custom subagent definitions (`html-doc-writer`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
 - Herdr Core templates (`worker.md`, `scout.md`, `reviewer.md`): `resources/herdrTemplates/`

@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
-import { runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
+import { isCrgWriteDisabled, runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
 export { runCodeReviewGraph };
 
 const LIMIT = Type.Optional(Type.Number({ minimum: 1, maximum: 50, description: "Max items (default 10)." }));
@@ -9,8 +9,16 @@ const MAX_CHARS = Type.Optional(Type.Number({ minimum: 500, maximum: 20000, desc
 const EXPAND = Type.Optional(Type.Boolean({ description: "Full JSON instead of compact lines." }));
 
 export function createCrgExtension(options: { run: CrgRun }) {
-  return function crgLazy(pi: ExtensionAPI) {
+  return function crg(pi: ExtensionAPI) {
     if (!isChildSession()) return;
+
+    let readOnly = false;
+    pi.on("session_start", () => {
+      readOnly = false;
+    });
+    pi.on("before_agent_start", (event) => {
+      readOnly = isCrgWriteDisabled(event && "prompt" in event && typeof event.prompt === "string" ? event.prompt : "");
+    });
 
     const register = (name: string, label: string, description: string, parameters: ReturnType<typeof Type.Object>, op: CrgOperation) => {
       pi.registerTool({
@@ -20,7 +28,7 @@ export function createCrgExtension(options: { run: CrgRun }) {
         parameters,
         async execute(_toolCallId: string, params: CrgRequest, _signal, _onUpdate, ctx) {
           try {
-            const text = await runCrgOperation(op, params, ctx.cwd, options.run);
+            const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly });
             return { content: [{ type: "text", text }], details: { op } };
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

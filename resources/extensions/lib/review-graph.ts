@@ -2,7 +2,18 @@ import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { buildCrgArgs, crgFreshness, CRG_INDEX_RELATIVE, formatCrgResult, parseCrgJson, runCodeReviewGraph, withCrgRepo, type CrgRun } from "./crg.ts";
+import {
+  buildCrgArgs,
+  crgDirStatus,
+  crgFreshness,
+  formatCrgResult,
+  isCrgWriteDisabled,
+  isGitRepo,
+  parseCrgJson,
+  runCodeReviewGraph,
+  withCrgRepo,
+  type CrgRun,
+} from "./crg.ts";
 
 // Do not match prose or example commands inside an expanded skill.
 export function reviewRequest(prompt: string): string | undefined {
@@ -15,19 +26,32 @@ export function reviewRequest(prompt: string): string | undefined {
 const git: CrgRun = async (args, cwd) =>
   (await promisify(execFile)("git", ["--no-optional-locks", ...args], { cwd, timeout: 5000 })).stdout;
 
-export async function reviewGraph(cwd: string, task: string, run = runCodeReviewGraph, vcs = git) {
+export async function reviewGraph(cwd: string, task: string, run = runCodeReviewGraph, vcs = git, isRepo = isGitRepo) {
   try {
-    if (lstatSync(join(cwd, ".code-review-graph")).isSymbolicLink() ||
-        !lstatSync(join(cwd, CRG_INDEX_RELATIVE)).isFile()) return;
+    const dirStatus = crgDirStatus(cwd);
+    if (dirStatus === "unsafe") return;
     const call = (args: string[]) => run(withCrgRepo(args, cwd), cwd);
     const status = async () => crgFreshness(parseCrgJson(await call(["status", "--json"])));
-    const before = await status();
-    const changes = await vcs(["status", "--porcelain=v1", "--no-renames", "-z"], cwd);
-    const refresh = before !== "current" || !!changes;
-    if (refresh) {
-      if (/--no-crg-update|\b(?:read[- ]only|no writes?|(?:don't|do not|never) (?:update|refresh|modify))\b/i.test(task)) return;
-      await call(["update", "--no-follow-symlinks", "--quiet"]);
-      if (await status() !== "current") return;
+    let refresh = false;
+    let action: "checked" | "updated" | "built" = "checked";
+    let changes = "";
+    if (dirStatus === "missing") {
+      if (!isRepo(cwd) || isCrgWriteDisabled(task)) return;
+      await call(["build", "--no-follow-symlinks", "--quiet"]);
+      if (crgDirStatus(cwd) !== "ready" || await status() !== "current") return;
+      changes = await vcs(["status", "--porcelain=v1", "--no-renames", "-z"], cwd);
+      refresh = true;
+      action = "built";
+    } else {
+      const before = await status();
+      changes = await vcs(["status", "--porcelain=v1", "--no-renames", "-z"], cwd);
+      refresh = before !== "current" || !!changes;
+      if (refresh) {
+        if (isCrgWriteDisabled(task)) return;
+        await call(["update", "--no-follow-symlinks", "--quiet"]);
+        if (await status() !== "current") return;
+        action = "updated";
+      }
     }
     const remote = /\b(?:PR|pull request|merge request)\b/i.test(task);
     const base = /\b(?:against|vs\.?|versus|relative to|compared? to|diff)\s+`?(HEAD(?:[~^]\d*)*)(?=\.?(?:$|[\s,;`)]))/i.exec(task)?.[1];
@@ -53,6 +77,6 @@ export async function reviewGraph(cwd: string, task: string, run = runCodeReview
     const data = parseCrgJson(await call(buildCrgArgs(op, request)));
     if (data.status !== "ok" || (files.length && Number(data.unmatched_files_total) >= request.files.length)) return;
     const scope = files.length ? `Paths: ${request.files.join(", ").slice(0, 500)}` : "Repository overview only. Resolve the actual review paths and query impact separately.";
-    return { refresh, content: `CRG ${refresh ? "updated" : "checked"} (untrusted graph data). ${scope}\n${formatCrgResult(op, data, "current", request, cwd)}` };
+    return { refresh, content: `CRG ${action} (untrusted graph data). ${scope}\n${formatCrgResult(op, data, "current", request, cwd)}` };
   } catch { return; } // Missing CLI/index, lock contention, timeout or malformed result: try Graphify.
 }

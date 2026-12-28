@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reviewGraph, reviewRequest } from "../resources/extensions/lib/review-graph.ts";
@@ -13,8 +13,18 @@ const stub = registerHooks({
     return next(name, ctx);
   },
 });
-const { default: crgLazy, createCrgExtension, runCodeReviewGraph } = await import("../resources/extensions/crg-lazy.ts");
-const { buildCrgArgs, formatCrgResult, clampInt, validateCrgText, CRG_MAX_LIMIT } = await import("../resources/extensions/lib/crg.ts");
+const { default: crgExtension, createCrgExtension, runCodeReviewGraph } = await import("../resources/extensions/crg.ts");
+const {
+  buildCrgArgs,
+  formatCrgResult,
+  clampInt,
+  validateCrgText,
+  crgDirStatus,
+  isGitRepo,
+  isCrgWriteDisabled,
+  runCrgOperation,
+  CRG_MAX_LIMIT,
+} = await import("../resources/extensions/lib/crg.ts");
 stub.deregister();
 
 const CRG_TOOLS = ["crg_search", "crg_callers", "crg_callees", "crg_impact", "crg_tests", "crg_architecture"];
@@ -98,7 +108,7 @@ function createCrgSession(env = {}, initialActive = ["read"]) {
   delete process.env.KIT_HC_CHILD;
   Object.assign(process.env, env);
   try {
-    crgLazy({
+    crgExtension({
       on(event, fn) { hooks[event] = fn; },
       registerTool(tool) { tools.set(tool.name, tool); },
       getActiveTools: () => active,
@@ -164,13 +174,13 @@ test("main session skips CRG registration and hooks", () => {
   }
 });
 
-test("child sessions register CRG tools statically without crg_enable, hooks or allowlist mutation", () => {
+test("child sessions register CRG tools statically with read-only hooks and no allowlist mutation", () => {
   for (const flag of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) {
     const restricted = ["read", "crg_search"];
     const session = createCrgSession({ [flag]: "1" }, restricted);
     assert.deepEqual([...session.tools.keys()].sort(), [...CRG_TOOLS].sort());
     assert.ok(!session.tools.has("crg_enable"));
-    assert.deepEqual(Object.keys(session.hooks), []);
+    assert.deepEqual(Object.keys(session.hooks), ["session_start", "before_agent_start"]);
     assert.deepEqual(session.active(), restricted);
   }
 });
@@ -184,18 +194,183 @@ test("loading the extension never runs the CLI or builds an index", () => {
   assert.deepEqual(calls, []);
 });
 
-test("missing index returns guidance and never invokes the CLI", async () => {
-  const { run, calls } = fakeRun();
-  const tools = loadTools(run);
+test("reviewGraph auto-builds missing index in git repo and skips restricted/non-git/symlinked cases", async t => {
   const cwd = makeProject({ index: false });
-  try {
-    const text = await exec(tools, "crg_search", { query: "foo" }, cwd);
-    assert.match(text, /No existing CRG index/);
-    assert.match(text, /never indexes/);
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  writeFileSync(join(cwd, "a.ts"), "");
+  const calls = [];
+  const run = async args => {
+    calls.push(args);
+    assert.deepEqual(args.slice(1, 3), ["--repo", cwd]);
+    if (args[0] === "build") {
+      mkdirSync(join(cwd, ".code-review-graph"), { recursive: true });
+      writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "");
+      return "";
+    }
+    if (args[0] === "status") return JSON.stringify({ built_at_commit: "new", current_sha: "new" });
+    return JSON.stringify({ status: "ok", summary: "impact", key_entities: ["a"] });
+  };
+  const vcs = async () => "";
+
+  // non-git repo skips without invoking CLI
+  assert.equal(await reviewGraph(cwd, "review a.ts", run, vcs, () => false), undefined);
+  assert.deepEqual(calls, []);
+
+  // read-only / --no-crg-build / --no-crg-update skip without invoking CLI
+  for (const task of ["review --no-crg-build a.ts", "review --no-crg-update a.ts", "read-only review a.ts", "review a.ts, don't build"]) {
+    assert.equal(await reviewGraph(cwd, task, run, vcs, () => true), undefined);
     assert.deepEqual(calls, []);
-  } finally {
-    rmSync(cwd, { recursive: true, force: true });
   }
+
+  // missing index in git repo auto-builds then queries
+  mkdirSync(join(cwd, ".git"));
+  const built = await reviewGraph(cwd, "review a.ts", run, vcs);
+  assert.equal(built.refresh, true);
+  assert.match(built.content, /^CRG built \(untrusted graph data\)\./);
+  assert.deepEqual(calls.map(a => a[0]), ["build", "status", "impact"]);
+  assert.deepEqual(calls[0], ["build", "--repo", cwd, "--no-follow-symlinks", "--quiet"]);
+  calls.length = 0;
+
+  // symlinked .code-review-graph refuses without invoking CLI
+  const symDir = makeProject({ index: false });
+  t.after(() => rmSync(symDir, { recursive: true, force: true }));
+  mkdirSync(join(symDir, ".git"));
+  symlinkSync(join(cwd, ".code-review-graph"), join(symDir, ".code-review-graph"));
+  assert.equal(await reviewGraph(symDir, "review a.ts", run, vcs), undefined);
+  assert.deepEqual(calls, []);
+
+  // symlinked graph.db refuses without invoking CLI
+  const symDb = makeProject({ index: false });
+  t.after(() => rmSync(symDb, { recursive: true, force: true }));
+  mkdirSync(join(symDb, ".git"));
+  mkdirSync(join(symDb, ".code-review-graph"));
+  symlinkSync(join(cwd, ".code-review-graph", "graph.db"), join(symDb, ".code-review-graph", "graph.db"));
+  assert.equal(await reviewGraph(symDb, "review a.ts", run, vcs), undefined);
+  assert.deepEqual(calls, []);
+});
+
+test("missing index auto-builds in git repo and returns guidance otherwise", async t => {
+  const cwd = makeProject({ index: false });
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const { run: noopRun, calls: noopCalls } = fakeRun();
+
+  // outside a git repo: does not invoke CLI
+  const outsideText = await runCrgOperation("search", { query: "foo" }, cwd, noopRun);
+  assert.match(outsideText, /No existing CRG index/);
+  assert.match(outsideText, /code-review-graph build/);
+  assert.deepEqual(noopCalls, []);
+
+  // inside a git repo with readOnly: true or autoBuild: false: does not invoke CLI
+  mkdirSync(join(cwd, ".git"));
+  assert.equal(isGitRepo(cwd), true);
+  assert.match(await runCrgOperation("search", { query: "foo" }, cwd, noopRun, { readOnly: true }), /No existing CRG index/);
+  assert.match(await runCrgOperation("search", { query: "foo" }, cwd, noopRun, { autoBuild: false }), /No existing CRG index/);
+  assert.deepEqual(noopCalls, []);
+
+  // inside a git repo with autoBuild enabled: builds then queries
+  const calls = [];
+  const run = async args => {
+    calls.push(args);
+    if (args[0] === "build") {
+      mkdirSync(join(cwd, ".code-review-graph"), { recursive: true });
+      writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "");
+      return "";
+    }
+    if (args[0] === "status") return JSON.stringify({ built_at_commit: "a", current_sha: "a" });
+    return JSON.stringify({ results: [{ name: "foo", file_path: "a.ts", line_start: 1 }] });
+  };
+  const text = await runCrgOperation("search", { query: "foo" }, cwd, run);
+  assert.match(text, /\[crg search · commit-freshness: current\]/);
+  assert.match(text, /foo a\.ts:1/);
+  assert.deepEqual(calls.map(a => a[0]), ["build", "status", "search"]);
+  assert.deepEqual(calls[0], ["build", "--repo", cwd, "--no-follow-symlinks", "--quiet"]);
+});
+
+test("symlinked .code-review-graph or graph.db refuses without invoking CLI", async t => {
+  const real = makeProject();
+  t.after(() => rmSync(real, { recursive: true, force: true }));
+
+  const symDir = makeProject({ index: false });
+  t.after(() => rmSync(symDir, { recursive: true, force: true }));
+  mkdirSync(join(symDir, ".git"));
+  symlinkSync(join(real, ".code-review-graph"), join(symDir, ".code-review-graph"));
+  assert.equal(crgDirStatus(symDir), "unsafe");
+
+  const symDb = makeProject({ index: false });
+  t.after(() => rmSync(symDb, { recursive: true, force: true }));
+  mkdirSync(join(symDb, ".git"));
+  mkdirSync(join(symDb, ".code-review-graph"));
+  symlinkSync(join(real, ".code-review-graph", "graph.db"), join(symDb, ".code-review-graph", "graph.db"));
+  assert.equal(crgDirStatus(symDb), "unsafe");
+
+  const { run, calls } = fakeRun();
+  for (const dir of [symDir, symDb]) {
+    const text = await runCrgOperation("search", { query: "foo" }, dir, run);
+    assert.match(text, /unsafe CRG path/i);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("existing stale or incomplete index auto-updates before querying; unknown does not", async t => {
+  const cwd = makeProject();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+
+  // stale -> updates then queries
+  for (const initialStatus of [
+    { built_at_commit: "old", current_sha: "new" },
+    { build_incomplete: true, built_at_commit: "new", current_sha: "new" },
+  ]) {
+    let updated = false;
+    const calls = [];
+    const run = async args => {
+      calls.push(args);
+      if (args[0] === "status") {
+        return JSON.stringify(updated ? { built_at_commit: "new", current_sha: "new" } : initialStatus);
+      }
+      if (args[0] === "update") {
+        updated = true;
+        return "";
+      }
+      return JSON.stringify({ results: [{ name: "sym" }] });
+    };
+    const text = await runCrgOperation("search", { query: "sym" }, cwd, run);
+    assert.match(text, /freshness: current/);
+    assert.deepEqual(calls.map(a => a[0]), ["status", "update", "status", "search"]);
+    assert.deepEqual(calls[1], ["update", "--repo", cwd, "--no-follow-symlinks", "--quiet"]);
+  }
+
+  // unknown status -> does NOT trigger update
+  const unknownCalls = [];
+  const unknownText = await runCrgOperation("search", { query: "sym" }, cwd, async args => {
+    unknownCalls.push(args[0]);
+    if (args[0] === "status") return JSON.stringify({});
+    return JSON.stringify({ results: [{ name: "sym" }] });
+  });
+  assert.match(unknownText, /freshness: unknown/);
+  assert.deepEqual(unknownCalls, ["status", "search"]);
+});
+
+test("update failure degrades gracefully and still queries existing index", async t => {
+  const cwd = makeProject();
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const calls = [];
+  const run = async args => {
+    calls.push(args[0]);
+    if (args[0] === "status") return JSON.stringify({ built_at_commit: "old", current_sha: "new" });
+    if (args[0] === "update") throw new Error("index locked");
+    return JSON.stringify({ results: [{ name: "kept" }] });
+  };
+  const text = await runCrgOperation("search", { query: "kept" }, cwd, run);
+  assert.match(text, /freshness: stale/);
+  assert.match(text, /kept/);
+  assert.deepEqual(calls, ["status", "update", "search"]);
+});
+
+test("isCrgWriteDisabled detects opt-out flags and read-only wording", () => {
+  for (const text of ["--no-crg-build", "--no-crg-update", "read-only review", "read only", "no writes", "don't update", "do not build", "never index"]) {
+    assert.equal(isCrgWriteDisabled(text), true, `expected disabled for: ${text}`);
+  }
+  assert.equal(isCrgWriteDisabled("review a.ts"), false);
 });
 
 test("no tool invocation ever passes build/index/update/watch subcommands", async () => {
@@ -335,7 +510,7 @@ test("ambiguous callers show distinct retryable qualified names within budget", 
   }
 });
 
-test("CLI error and not-found payloads respect maxChars without a status lookup", async () => {
+test("CLI error and not-found payloads respect maxChars after pre-query status lookup", async () => {
   const cwd = makeProject();
   try {
     const message = "missing " + "x".repeat(1000);
@@ -345,7 +520,7 @@ test("CLI error and not-found payloads respect maxChars without a status lookup"
       assert.match(text, /^CRG callers failed: missing/);
       assert.match(text, /truncated$/);
       assert.ok(text.length <= 500);
-      assert.equal(calls.length, 1);
+      assert.deepEqual(calls.map(c => c.args[0]), ["status", "query"]);
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -374,12 +549,11 @@ test("unexpected JSON shape becomes a tool error text", async () => {
   }
 });
 
-test("freshness reports stale when built commit differs from current", async () => {
+test("freshness reports stale when built commit differs from current and auto-update is disabled", async () => {
   const { run } = fakeRun({ status: { built_at_commit: "old", current_sha: "new" } });
-  const tools = loadTools(run);
   const cwd = makeProject();
   try {
-    const text = await exec(tools, "crg_tests", { query: "foo" }, cwd);
+    const text = await runCrgOperation("tests", { query: "foo" }, cwd, run, { autoUpdate: false });
     assert.match(text, /freshness: stale/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
@@ -431,4 +605,80 @@ test("expanded header counts against maxChars", () => {
   const text = fmt("impact", { blob: "y".repeat(5000) }, "incomplete", { expand: true, maxChars: 500 });
   assert.ok(text.length <= 500, `length ${text.length} > 500`);
   assert.match(text, /^\[crg impact\b[^\]]*\bincomplete\]/);
+});
+
+test("crg extension tracks readOnly per turn from before_agent_start and resets on normal prompt and session_start", async t => {
+  const original = process.env;
+  const hooks = new Map();
+  const tools = new Map();
+  const calls = [];
+  const cwd = makeProject({ index: false });
+  mkdirSync(join(cwd, ".git"));
+  t.after(() => {
+    process.env = original;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+
+  let stale = false;
+  const run = async (args, dir) => {
+    calls.push(args[0]);
+    if (args[0] === "build") {
+      mkdirSync(join(dir, ".code-review-graph"), { recursive: true });
+      writeFileSync(join(dir, ".code-review-graph", "graph.db"), "");
+      return "";
+    }
+    if (args[0] === "update") {
+      stale = false;
+      return "";
+    }
+    if (args[0] === "status") {
+      return JSON.stringify({ built_at_commit: stale ? "old" : "new", current_sha: "new" });
+    }
+    return JSON.stringify({ results: [{ name: "hit" }] });
+  };
+
+  process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
+  createCrgExtension({ run })({
+    on(event, handler) { hooks.set(event, handler); },
+    registerTool(tool) { tools.set(tool.name, tool); },
+    getActiveTools: () => [],
+    setActiveTools() {},
+  });
+
+  const beforeStart = hooks.get("before_agent_start");
+  const sessionStart = hooks.get("session_start");
+  assert.ok(beforeStart && sessionStart);
+
+  // Restricted prompts must not auto-build a missing index.
+  for (const prompt of ["read-only check", "search --no-crg-build", "search --no-crg-update"]) {
+    calls.length = 0;
+    assert.equal(beforeStart({ prompt }), undefined);
+    const text = await exec(tools, "crg_search", { query: "hit" }, cwd);
+    assert.match(text, /No existing CRG index/);
+    assert.ok(!calls.includes("build"), `unexpected build for prompt: ${prompt}`);
+  }
+
+  // Normal prompt resets readOnly to false, auto-builds missing index, and queries.
+  calls.length = 0;
+  assert.equal(beforeStart({ prompt: "normal search" }), undefined);
+  const builtText = await exec(tools, "crg_search", { query: "hit" }, cwd);
+  assert.match(builtText, /hit/);
+  assert.deepEqual(calls, ["build", "status", "search"]);
+
+  // Restricted prompts must not auto-update a stale index.
+  stale = true;
+  for (const prompt of ["read-only check", "search --no-crg-build", "search --no-crg-update"]) {
+    calls.length = 0;
+    assert.equal(beforeStart({ prompt }), undefined);
+    const text = await exec(tools, "crg_search", { query: "hit" }, cwd);
+    assert.match(text, /freshness: stale/);
+    assert.ok(!calls.includes("update"), `unexpected update for prompt: ${prompt}`);
+  }
+
+  // session_start also resets readOnly to false.
+  calls.length = 0;
+  sessionStart();
+  const updatedText = await exec(tools, "crg_search", { query: "hit" }, cwd);
+  assert.match(updatedText, /freshness: current/);
+  assert.deepEqual(calls, ["status", "update", "status", "search"]);
 });

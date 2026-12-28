@@ -32,13 +32,13 @@ export default function subagentRouting(pi: ExtensionAPI) {
         `Subagent transport when delegation is authorized: Herdr Core (terminal ${hcId}). Launch helpers via hc so they appear in the Herdr side panel under ${hcId}.`,
         ...(isWin
           ? [
-              "On native Windows, skip sh templates. Use hc run --bg --name <name> --cwd <cwd> powershell.exe -NoProfile -Command <script>. In the script set $env:KIT_HC_CHILD='1', then launch interactive pi --no-session --exclude-tools 'subagent*,contact_supervisor' -- <task>. Quote the task as a literal PowerShell argument; never interpolate it as code.",
+              "On native Windows, skip sh templates. Use hc run --bg --name <name> --cwd <cwd> powershell.exe -NoProfile -Command <script>. In the script set $env:KIT_HC_CHILD='1', then launch interactive pi --no-session --exclude-tools 'subagent*,contact_supervisor,openui*,render_widget' -- <task>. Quote the task as a literal PowerShell argument; never interpolate it as code.",
               `For scouts and reviewers also exclude edit,write,apply_patch. Tell the child to report back with hc send ${hcId} '<summary>' when done or stuck.`,
               "Always use --bg. Wait with one hc wait --children all (or any) per tool call; never sleep or poll in a loop. If wait returns startup idle (turn 0) before the child starts, check hc ls --table or wait once more; if it returns reason=message, end the tool call to receive the report, or inspect with hc read <name> --lines 100.",
             ]
           : [
               `Check hc templates first (scout, worker, reviewer). Launch with: hc run --bg --name <name> --cwd <cwd> <template> "<task>". In the task, prohibit nested subagents and ask the child to report back with hc send ${hcId} '<summary>' when done or stuck.`,
-              "Without a matching template, use: hc run --bg --name <name> --cwd <cwd> env KIT_HC_CHILD=1 pi --no-session --exclude-tools 'subagent*,contact_supervisor' -- \"<task>\". Also exclude edit,write,apply_patch for read-only helpers.",
+              "Without a matching template, use: hc run --bg --name <name> --cwd <cwd> env KIT_HC_CHILD=1 pi --no-session --exclude-tools 'subagent*,contact_supervisor,openui*,render_widget' -- \"<task>\". Also exclude edit,write,apply_patch for read-only helpers.",
               "Always use --bg and verify first_message.sent on template launches. Wait with one hc wait --children all (or any) per tool call; never sleep or poll in a loop. If wait returns reason=message, end the tool call to receive the report, or inspect with hc read <name> --lines 100.",
             ]),
         "Keep finished helpers visible in the Herdr side panel unless asked to clean them up (hc kill <t>, hc rm <t>).",

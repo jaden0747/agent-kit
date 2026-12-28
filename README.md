@@ -64,17 +64,20 @@ git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 
 ## Optional code-review-graph (CRG)
 
-With `uv` on PATH, run `node kit.mjs install-crg` (`uv tool install code-review-graph==2.4.0.1`).
+Online `node kit.mjs install` and `update` automatically install `code-review-graph==2.4.0.1`
+when `uv` is on PATH (and warn cleanly without failing if `uv` is missing or the install errors).
+You can also run `node kit.mjs install-crg` manually (`uv tool install code-review-graph==2.4.0.1`).
 Ensure the CLI is on PATH and restart Pi. `doctor` checks its version without failing if unavailable.
-Normal `install` and `update` never install CRG, even online. Skip `install-crg` when offline.
+Offline installs skip CRG installation; existing indexes stay queryable offline.
 
-Run `code-review-graph build` manually from the repository root to create or refresh the local index.
-From that root, `crg-lazy.ts` exposes read-only search, callers, callees, impact, tests and
-architecture tools directly to code-child profiles that allow them (not loaded on the main session).
-Review and blast-radius prompts in auto/semantic navigation check an existing local CRG index
-and incrementally update it if stale or the tree is dirty. They supply compact review context
-before the model starts. No initial build or background watcher. Use `--no-crg-update` to prevent
-refreshes or `--no-crg` to skip CRG. Fallback order: Graphify, then targeted source search.
+Inside a git repository root, `crg_*` tools and review/blast-radius preflight auto-build a
+missing local index and auto-update stale/incomplete indexes unless the request is read-only
+or opted out (`--no-crg-update`, `--no-crg-build`, or `--no-crg`). You can still run
+`code-review-graph build` manually. From that root, `crg.ts` exposes search, callers, callees,
+impact, tests and architecture tools directly to code-child profiles that allow them (not loaded
+on the main session). Review and blast-radius prompts in auto/semantic navigation supply compact
+review context before the model starts, with no background watcher. Fallback order: Graphify,
+then targeted source search.
 
 In `/navigation auto` or `semantic`, use an existing, usable Graphify `graphify-out/graph.json`
 for architecture, onboarding, broad explanations and docs. Prefer CRG for impact, dependencies,

@@ -31,10 +31,9 @@ installing.
 
 ### Static LSP and CRG for subagents
 
-Install and update configure user `subagents.agentOverrides` profiles with static tool sets instead
-of `lsp_enable` or `crg_enable` lazy stubs. Only `scout`, `reviewer`, and `oracle` receive CRG
-read-only tools via `crg-lazy.ts` (filename retained for compatibility); `worker` and `delegate`
-do not get CRG. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
+Install and update configure user `subagents.agentOverrides` profiles with static tool sets.
+Only `scout`, `reviewer`, and `oracle` receive CRG read-only tools via `crg.ts`; `worker` and
+`delegate` do not get CRG. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
 `lsp_references`, and `lsp_more` pagination (`scout` omits `lsp_diagnostics`; document/workspace
 symbol tools are excluded). Partial
 permissions and explicit exclusions are respected. After adding a profile, run
@@ -74,7 +73,7 @@ configurations are not rewritten.
 Install seeds user-level tool overrides for `worker`, `scout`, and `reviewer` when no custom tool
 or extension selection exists:
 
-- Code children use static profiles (no `lsp_enable` or `crg_enable` stubs). `worker` and
+- Code children use static profiles. `worker` and
   `delegate` get `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and
   **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and CRG.
   `oracle` gets the four LSP navigation tools, `lsp_more`, and CRG; as a `defaultContext: fork` agent, `pi-subagents` also declares its
@@ -106,17 +105,16 @@ Both require an installed, authenticated `agy` CLI and run asynchronously via `e
 
 ## Static tool profiles
 
-Static role profiles replace kit lazy-loader stubs (`lsp_enable`, `crg_enable`, `openui_enable`,
-`subagents_enable`) and conditional per-prompt routing so tool schemas stay stable across a session:
+Static role profiles keep tool schemas stable across a session:
 
 - **Main session:** Registers `pi-lsp-adapter`, `pi-subagents`, and OpenUI plugins from session
-  start, while `workflow.ts` drops `lsp_document_symbols`, `lsp_workspace_symbols`,
-  `render_widget`, `kit_tasks`, the top-level `contact_supervisor` stub, `subagent_agents`, and
-  `subagent_workflow` from the baseline. Launch, status, wait, steer, resume, stop, and reply
-  remain available. Web search and CRG are not loaded. Try `/openui-gallery` without a model
+  start. `render_widget` is active immediately; its first `reference: true` call fetches
+  documentation, not a tool schema. Children exclude both `render_widget` and `openui_draw`.
+  `workflow.ts` leaves Pi's main tool selection and order untouched on startup, reload,
+  resume, and fork. Web search and CRG are not loaded. Try `/openui-gallery` without a model
   request.
 - **Code children:** Static profiles give CRG only to `scout`, `reviewer`, and `oracle` (via
-  `crg-lazy.ts`, filename retained for compatibility, no `crg_enable` stub), not `worker` or
+  `crg.ts`), not `worker` or
   `delegate`. LSP is limited to `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`
   plus `lsp_more` for result pages (`scout` omits `lsp_diagnostics`). `reviewer` stays read-only
   with `grep`/`find`/`ls`; `scout`, `worker`, and `delegate` rely on shell search fallbacks. By

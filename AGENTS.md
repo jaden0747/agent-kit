@@ -4,8 +4,8 @@ Personal Pi config kit (`kit.mjs`, `lib/*.mjs`, `kit.json`, `resources/`, `test/
 
 ## References (read before editing that area)
 
-- `references/subagents-and-herdr.md` — `resources/agents/*.md`, Herdr TUI tabs (`configureHerdrTabs`), `resources/herdrTemplates/`, subagent routing/lazy-loading.
-- `references/extensions-and-ui.md` — `resources/extensions/*.ts`, `lib/` helpers, TS constraints, TUI/cursor safety, lazy tools, extension tests.
+- `references/subagents-and-herdr.md` — `resources/agents/*.md`, Herdr TUI tabs (`configureHerdrTabs`), `resources/herdrTemplates/`, subagent routing.
+- `references/extensions-and-ui.md` — `resources/extensions/*.ts`, `lib/` helpers, TS constraints, TUI/cursor safety, extension tests.
 - `references/installer-and-resources.md` — `kit.mjs`, `lib/*.mjs`, `doctor.mjs`, `kit.json`, resource roots/whitelist, pinned plugins, skills rules.
 
 ## Always

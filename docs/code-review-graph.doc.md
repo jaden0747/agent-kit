@@ -3,9 +3,9 @@ title: CRG & Graphify — Local Graph Navigation Guide
 archetype: feature-map
 register: blueprint
 eyebrow: Agent Kit · Optional Local Graph Navigation
-lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, zero auto-indexing, and an exploratory single-snapshot benchmark.
-meta: CRG 2.4.0.1 · Graphify Routing · 6 Read-Only Tools · Zero Auto-Indexing · Offline & Print-Ready
-tldr: Install CRG optionally with node kit.mjs install-crg (requires uv), build indexes manually, and rely on static profiles (CRG on code children, not main) plus /navigation guidance to consult an existing usable Graphify graph for context or CRG for change analysis—never auto-indexing and always verifying against LSP, source, and tests.
+lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, scoped auto-indexing inside git repos, and an exploratory single-snapshot benchmark.
+meta: CRG 2.4.0.1 · Graphify Routing · 6 Bounded Tools · Scoped Auto-Indexing · Offline & Print-Ready
+tldr: Online install/update installs CRG automatically when uv is on PATH (or run node kit.mjs install-crg manually); inside git repos, crg_* and review preflight auto-build missing indexes and auto-update stale/incomplete ones unless read-only or opted out. Static profiles expose CRG on code children (not main), and /navigation guides consulting Graphify or CRG—always verifying against LSP, source, and tests.
 toc: auto
 ---
 
@@ -20,12 +20,12 @@ Agent Kit ships an optional integration for **code-review-graph (CRG)**—a loca
 :::kpi Default Item Limit | 10 | max 50
 :::
 
-As shown in [Fig. 1](#fig-crg-arch), indexing and querying are strictly separated. You build or refresh `.code-review-graph/graph.db` manually at the repository root. Inside Pi, `crg-lazy.ts` checks that the index exists, invokes the CLI via `execFile` without a shell, strips `CRG_DATA_DIR`, pins `--repo <cwd>`, queries `status --json` for commit freshness, and clips the output to your character budget.
+As shown in [Fig. 1](#fig-crg-arch), indexing and querying are bounded inside `crg.ts`. Inside git repos, `crg_*` tools and review preflight auto-build missing `.code-review-graph/graph.db` indexes and auto-update stale/incomplete ones unless the request is read-only or opted out. `crg.ts` invokes the CLI via `execFile` without a shell, strips `CRG_DATA_DIR`, pins `--repo <cwd>`, queries `status --json` for commit freshness, and clips the output to your character budget.
 
-```hd-flow id="fig-crg-arch" dir="LR" label="Code Review Graph architecture from manual CLI indexing to bounded read-only Pi responses" caption="Agent Kit never indexes automatically: Pi only queries a pre-built .code-review-graph/graph.db in the active working directory and returns bounded text."
+```hd-flow id="fig-crg-arch" dir="LR" label="Code Review Graph architecture from CLI indexing to bounded Pi responses" caption="Inside git repos, crg_* and review preflight auto-build missing indexes and auto-update stale/incomplete ones unless read-only or opted out; Pi always returns bounded text."
 cli: Manual CLI | build / update
 db [store]: .code-review-graph/ | graph.db (SQLite)
-pi [hot]: crg-lazy.ts | execFile · no shell
+pi [hot]: crg.ts | execFile · no shell
 out [key]: Bounded Text | freshness + ≤ maxChars
 cli -> db: Write index
 db --> pi: Read-only query
@@ -34,10 +34,10 @@ pi -> out: Dedupe & clip
 
 ### What Agent Kit Guarantees
 
-- **Opt-in install only:** Normal `node kit.mjs install` and `update` never install CRG, even when online.
-- **Zero auto-indexing:** Loading `crg-lazy.ts` never runs the CLI, never creates `.code-review-graph/`, and never starts a file watcher. No tool call can pass `build`, `index`, `update`, `watch`, or `init` (`test/crg.test.mjs`). Graphify routing in `workflow.ts` likewise never runs Graphify or creates `graphify-out/`—it only checks that `graphify-out/graph.json` is a non-empty file via `statSync()`.
-- **Hard execution bounds:** Each CLI call uses `execFile("code-review-graph", args, ...)` with no shell, a `15 s` timeout, a `2 MB` stdout buffer limit, and `windowsHide: true` to avoid console pop-ups on Windows.
-- **Repo-pinned reads:** `crg-lazy.ts` deletes `CRG_DATA_DIR` from the subprocess environment and passes `--repo <cwd>` on every call so the CLI cannot silently query a different repository's index.
+- **Automatic optional install:** Online `node kit.mjs install` and `update` install `code-review-graph==2.4.0.1` when `uv` is on PATH (warning cleanly without failing if `uv` is missing or installation errors); `node kit.mjs install-crg` remains available manually. Offline installs skip CRG installation.
+- **Scoped auto-indexing:** Loading `crg.ts` never starts a file watcher or runs the CLI at module load. Inside git repos, `crg_*` tools and review preflight auto-build missing indexes and auto-update stale/incomplete ones unless the request is read-only or opted out (`--no-crg-update`, `--no-crg-build`, `--no-crg`). Graphify routing in `workflow.ts` likewise never runs Graphify or creates `graphify-out/`—it only checks that `graphify-out/graph.json` is a non-empty file via `statSync()`.
+- **Hard execution bounds:** Each CLI call uses `execFile("code-review-graph", args, ...)` with no shell, timeouts of `120 s` for `build`, `60 s` for `update`, and `15 s` for queries, a `2 MB` stdout buffer limit, and `windowsHide: true` to avoid console pop-ups on Windows.
+- **Repo-pinned reads:** `crg.ts` deletes `CRG_DATA_DIR` from the subprocess environment and passes `--repo <cwd>` on every call so the CLI cannot silently query a different repository's index.
 - **Advisory guidance only:** Workflow hints and static routing never block searches, launch subagents automatically, or fail a session when CRG is missing.
 
 ## 02 · Setup | Install with uv, Build, Update & Reload {#sec-setup}
@@ -79,7 +79,7 @@ CRG runs as an isolated Python tool managed by `uv`. Follow these steps once per
 :::
 
 :::warn Working-Directory Rule & Offline Setup
-`install-crg` needs network access to fetch `code-review-graph==2.4.0.1` via `uv`. Once built, **querying an existing index works 100% offline**. Because `crg-lazy.ts` checks `<cwd>/.code-review-graph/graph.db` directly, starting Pi in a subdirectory without its own index returns `No existing CRG index at <cwd>/.code-review-graph/graph.db` without invoking the CLI.
+`install-crg` (and automatic CRG install during online `install`/`update`) needs network access to fetch `code-review-graph==2.4.0.1` via `uv`. Once built, **querying an existing index works 100% offline**. Because `crg.ts` checks `<cwd>/.code-review-graph/graph.db` directly, starting Pi in a subdirectory without its own index (outside a git root where auto-build runs) returns `No existing CRG index at <cwd>/.code-review-graph/graph.db`.
 :::
 
 ### Quick CLI Check
@@ -92,11 +92,11 @@ code-review-graph status --repo . --json
 
 ## 03 · Static Profiles & Navigation | Role Scoping, Modes & Stats {#sec-lazy-nav}
 
-Static role profiles replace kit lazy-loader stubs (`crg_enable`, `lsp_enable`, `openui_enable`, `subagents_enable`). CRG tools remain in `resources/extensions/crg-lazy.ts` (filename retained for compatibility) and are exposed directly to code-child profiles that allow them: `scout`, `reviewer`, and `oracle` by default. `worker` and `delegate` get no CRG tools. The main session loads LSP, `pi-subagents`, and OpenUI directly without CRG or web tools; research children (`researcher`, `evidence-auditor`) load `pi-web-access` eagerly.
+Static role profiles expose CRG tools from `resources/extensions/crg.ts` directly to code-child profiles that allow them: `scout`, `reviewer`, and `oracle` by default. `worker` and `delegate` get no CRG tools. The main session loads LSP, `pi-subagents`, and OpenUI directly without CRG or web tools; research children (`researcher`, `evidence-auditor`) load `pi-web-access` eagerly.
 
 ### Allowlist Behavior
 
-- **No lazy stub round-trip:** Code children with CRG allowed can call `crg_*` tools on the first model request without calling `crg_enable`.
+- **Direct static exposure:** Code children with CRG allowed can call `crg_*` tools on the first model request.
 - **Zero privilege escalation:** Profiles that exclude CRG tools (including the main session and restricted custom profiles) do not receive them.
 
 ### `/navigation` Modes & CRG Guidance
@@ -183,7 +183,7 @@ risk: medium
 unresolved call sites: 2
 impacted files: 6
 runCrgOperation [function] resources/extensions/lib/crg.ts:207
-createCrgExtension [function] resources/extensions/crg-lazy.ts:34
+createCrgExtension [function] resources/extensions/crg.ts:34
 … 4 more omitted; raise limit/maxChars or set expand=true
 ```
 
@@ -249,7 +249,7 @@ New users sometimes confuse CRG, Graphify, LSP, and RTK because all relate to ag
 
 | Tool | What It Is | Sees Uncommitted Edits? | Best For | Primary Limitation |
 | --- | --- | --- | --- | --- |
-| **CRG** (`crg-lazy.ts`) | Pre-built local SQLite code graph | {warn:No} Commit snapshot only (`impact` can pass changed files) | Change analysis: impact, blast radius, callers/callees, refactors, reviews, test discovery | Stale after new commits; blind to dynamic dispatch & wire contracts |
+| **CRG** (`crg.ts`) | Pre-built local SQLite code graph | {warn:No} Commit snapshot only (`impact` can pass changed files) | Change analysis: impact, blast radius, callers/callees, refactors, reviews, test discovery | Stale after new commits; blind to dynamic dispatch & wire contracts |
 | **Graphify** (`graphify-out/graph.json`) | Pre-built local JSON knowledge graph | {warn:No} Static snapshot only | Architecture, onboarding, broad repo explanations, and docs (read only if usable) | Routing checks file existence/size only (`statSync`), not schema or freshness |
 | **LSP** (`pi-lsp-adapter`) | Live language server (`pyright`, `clangd`, `vtsls`, `bashls`) | {ok:Yes} Live workspace buffers | Exact definitions, references, hover types, diagnostics | Cold start; requires server setup (`compile_commands.json` for C++) |
 | **RTK** (`rtk.ts`) | **Rust Token Killer** — shell output compressor | N/A (wraps shell stdout) | Shrinking noisy `bash` / `exec_command` / `shell_command` output (`/rtk status\|on\|off\|gain`) | **Not a code graph**; does not index symbols or rewrite native Windows `powershell` tool calls |
@@ -274,7 +274,7 @@ Two manual skills and the subagent router integrate CRG **purely as an optional,
 
 ### Bundled Skills Using CRG
 
-- **`call-graph` (`resources/skills/call-graph/SKILL.md`):** Preserves its full contract unchanged: Turn 1 is probe-only (`graphify_sync.py` unless `--no-graphify`; no `lsp_enable`), strict priority stays `LSP > Graphify > Search`, with symbol tools optional (`rg` fallback when `lsp_document_symbols` is not active), and output stays a 1-line report pointing to `tmp/callgraph/<slug>.md`. `workflow.ts` skips injecting navigation guidance when the prompt begins with `/skill:call-graph` or `<skill name="call-graph"`. On **Turn 2+ only**, after mandatory Graphify/LSP lookups, it may use `crg_callers` (upstream) or `crg_callees` (downstream) for a **missing cross-module hop**. It never repeats resolved lookups, never builds/refreshes the index, and never feeds CRG directly to `render_mermaid.py`—every included edge must be independently verified via LSP or source reads.
+- **`call-graph` (`resources/skills/call-graph/SKILL.md`):** Preserves its full contract unchanged: Turn 1 is probe-only (`graphify_sync.py` unless `--no-graphify`), strict priority stays `LSP > Graphify > Search`, with symbol tools optional (`rg` fallback when `lsp_document_symbols` is not active), and output stays a 1-line report pointing to `tmp/callgraph/<slug>.md`. `workflow.ts` skips injecting navigation guidance when the prompt begins with `/skill:call-graph` or `<skill name="call-graph"`. On **Turn 2+ only**, after mandatory Graphify/LSP lookups, it may use `crg_callers` (upstream) or `crg_callees` (downstream) for a **missing cross-module hop**. It never repeats resolved lookups; while `crg_*` tools auto-build/update inside git repos unless read-only or opted out, the skill stays read-only/restricted and does not run build/update commands directly. It never feeds CRG directly to `render_mermaid.py`—every included edge must be independently verified via LSP or source reads.
 - **`blast-radius` (`resources/skills/blast-radius/SKILL.md`):** In Step 2, it may use `crg_impact({ files: [...] })`, `crg_callers`, or `crg_tests` for unresolved cross-module risk leads. If CRG is restricted, unavailable, stale, incomplete, or of uncertain freshness, it falls back to source search and tests. Graph results **never** replace Step 5 (proving the safety fact by running real code).
 
 ### Static Subagent Handoffs
@@ -300,7 +300,7 @@ After a successful query, `runCrgOperation()` calls `code-review-graph status --
 `crgFreshness()` compares `built_at_commit` against `current_sha` only. **Uncommitted working-tree edits are never detected by the freshness header.** If you edit files without committing and rebuilding, `[crg … · commit-freshness: current]` can still omit newly added callers or show deleted ones.
 :::
 
-Note also that when a query returns an error payload (such as `status: "not_found"` or an `error` field—other than `ambiguous` with candidates), `crg-lazy.ts` returns `CRG <op> failed: ...` clipped to `maxChars` **without** making a second `status --json` call.
+Note also that `status --json` runs before the query (and again after an auto-update when applicable). When a query returns an error payload (such as `status: "not_found"` or an `error` field—other than `ambiguous` with candidates), `crg.ts` returns `CRG <op> failed: ...` clipped to `maxChars` without making an extra post-query `status --json` call.
 
 ### Privacy & Security Posture
 
@@ -371,11 +371,11 @@ LSP + Graphify (9 calls · 22.6 s): 6749
 :::
 
 :::fold `code-review-graph CLI not found on PATH.`
-The `crg-lazy.ts` subprocess could not locate `code-review-graph`. Verify `code-review-graph --version` works, check that `uv`'s tool bin directory is on `PATH`, then restart Pi so it picks up the updated environment.
+The `crg.ts` subprocess could not locate `code-review-graph`. Verify `code-review-graph --version` works, check that `uv`'s tool bin directory is on `PATH`, then restart Pi so it picks up the updated environment.
 :::
 
 :::fold `No existing CRG index at <cwd>/.code-review-graph/graph.db.`
-Either you have not built an index yet, Pi was launched from a subdirectory rather than the repository root, or you built the index into an external `CRG_DATA_DIR` (which `crg-lazy.ts` intentionally strips). Run `code-review-graph build` at the repo root and restart Pi there.
+Either you are outside a git repo (so auto-build did not run), auto-build was opted out (`--no-crg-build`), Pi was launched from a subdirectory rather than the repository root, or you built the index into an external `CRG_DATA_DIR` (which `crg.ts` intentionally strips). Run `code-review-graph build` at the repo root and restart Pi there.
 :::
 
 :::fold `doctor` prints `[WARN] Optional code-review-graph X.Y.Z (kit tested with 2.4.0.1)`
@@ -400,9 +400,9 @@ Run `code-review-graph update` for `stale`, or `code-review-graph build` for `in
 
 ## Sources
 
-- `lib/crg.mjs` — Pinned version (`2.4.0.1`), `installCrg()` (`uv tool install`), and `checkCrg()`.
-- `kit.mjs` & `doctor.mjs` — `install-crg` CLI dispatch (no flags) and optional `doctor` probe.
-- `resources/extensions/crg-lazy.ts` — CRG tool registration (filename retained for compatibility), `execFile` runner, `CRG_DATA_DIR` stripping, `15 s` / `2 MB` caps, `windowsHide: true`, and six tool definitions.
+- `lib/crg.mjs` — Pinned version (`2.4.0.1`), `installCrg()` (`uv tool install`), `probeCrg()`, `ensureCrg()`, and `checkCrg()`.
+- `kit.mjs`, `lib/apply.mjs` & `doctor.mjs` — `install-crg` CLI dispatch (no flags), automatic online `ensureCrg()` during `install`/`update`, and optional `doctor` probe.
+- `resources/extensions/crg.ts` — CRG tool registration, `execFile` runner, `CRG_DATA_DIR` stripping, `120 s` build / `60 s` update / `15 s` query timeouts, `2 MB` stdout cap, `windowsHide: true`, and six tool definitions.
 - `resources/extensions/lib/crg.ts` — Argument builders, `--repo` pinning, `validateCrgText()`, `crgFreshness()`, `formatCrgResult()`, and `runCrgOperation()`.
 - `resources/extensions/lib/graph-intent.ts` — `graphIntentCue`, `overviewCue`, `changeCue`, and `graphRoute()` routing between CRG and Graphify.
 - `resources/extensions/workflow.ts` — `/navigation` modes, CRG availability states, non-empty `graphify-out/graph.json` `statSync` gate (requires `read`), `/skill:call-graph` bypass, stats accounting, `8,000`-char large-read threshold, and `[kit-navigation:*]` worker overrides.

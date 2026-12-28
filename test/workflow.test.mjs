@@ -36,13 +36,10 @@ const stub = registerHooks({
   },
 });
 const { default: workflow, registerWorkflow } = await import("../resources/extensions/workflow.ts");
-const { default: lazyLsp } = await import("../resources/extensions/lsp-lazy.ts");
-const { default: lazyCrg } = await import("../resources/extensions/crg-lazy.ts");
-const { default: lazyOpenUI } = await import("../resources/extensions/openui-lazy.ts");
-const { default: lazySubagents } = await import("../resources/extensions/subagents-lazy.ts");
+const { default: crgExtension } = await import("../resources/extensions/crg.ts");
 stub.deregister();
 
-test("static profile compatibility entries register no loaders or hooks", () => {
+test("crg extension registers tools statically only in child sessions", () => {
   const original = process.env;
   const crgTools = ["crg_search", "crg_callers", "crg_callees", "crg_impact", "crg_tests", "crg_architecture"];
   const runExtension = (ext, env = {}) => {
@@ -65,23 +62,15 @@ test("static profile compatibility entries register no loaders or hooks", () => 
     }
     return { hooks, tools, active };
   };
-  for (const ext of [lazyLsp, lazyOpenUI, lazySubagents]) {
-    for (const env of [{}, { PI_SUBAGENT_CHILD: "1" }, { PI_SUBAGENTS_HERDR_BRIDGE: "1" }, { KIT_HC_CHILD: "1" }]) {
-      const session = runExtension(ext, env);
-      assert.deepEqual(Object.keys(session.tools), []);
-      assert.deepEqual(Object.keys(session.hooks), []);
-      assert.deepEqual(session.active, ["read", "lsp_hover"]);
-    }
-  }
-  const mainCrg = runExtension(lazyCrg);
+  const mainCrg = runExtension(crgExtension);
   assert.deepEqual(Object.keys(mainCrg.tools), []);
   assert.deepEqual(Object.keys(mainCrg.hooks), []);
   assert.deepEqual(mainCrg.active, ["read", "lsp_hover"]);
   for (const flag of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) {
-    const childCrg = runExtension(lazyCrg, { [flag]: "1" });
+    const childCrg = runExtension(crgExtension, { [flag]: "1" });
     assert.deepEqual(Object.keys(childCrg.tools).sort(), [...crgTools].sort());
     assert.equal(childCrg.tools.crg_enable, undefined);
-    assert.deepEqual(Object.keys(childCrg.hooks), []);
+    assert.deepEqual(Object.keys(childCrg.hooks), ["session_start", "before_agent_start"]);
     assert.deepEqual(childCrg.active, ["read", "lsp_hover"]);
   }
 });
@@ -212,26 +201,30 @@ test("checklist snapshots restore open tasks after compaction without redundant 
   assert.deepEqual(await startRun("Done"), []);
 });
 
-test("startup prunes optional main declarations but preserves subagent lifecycle and explicit child tools", t => {
+test("workflow leaves main tools in Pi order across session starts and excludes OpenUI from children", t => {
   const { hooks, ctx, pi } = setup(t);
   const lifecycle = ["subagent", "subagent_status", "subagent_wait", "subagent_steer", "subagent_resume", "subagent_stop", "subagent_reply"];
-  const optional = ["lsp_document_symbols", "lsp_workspace_symbols", "render_widget", "kit_tasks"];
-  let active = [...lifecycle, "contact_supervisor", "subagent_agents", "subagent_workflow", "lsp_more", ...optional];
+  const optional = ["lsp_document_symbols", "lsp_workspace_symbols", "kit_tasks"];
+  let active = [...lifecycle, "contact_supervisor", "subagent_agents", "subagent_workflow", "lsp_more", "render_widget", ...optional];
   pi.getActiveTools = () => active;
   pi.setActiveTools = names => { active = names; };
   const original = process.env;
   process.env = { ...original };
   t.after(() => { process.env = original; });
   for (const name of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) delete process.env[name];
-  hooks.session_start({}, ctx);
-  assert.deepEqual(active, [...lifecycle, "lsp_more"]);
-  active.push("kit_tasks");
-  hooks.session_start({ reason: "reload" }, ctx);
-  assert.ok(active.includes("kit_tasks"));
-  process.env.PI_SUBAGENT_CHILD = "1";
-  active = ["read", "contact_supervisor", "lsp_more", ...optional];
-  hooks.session_start({}, ctx);
-  assert.deepEqual(active, ["read", "contact_supervisor", "lsp_more", ...optional]);
+  const initial = [...active];
+  for (const reason of ["startup", "reload", "resume", "fork"]) {
+    hooks.session_start({ reason }, ctx);
+    assert.deepEqual(active, initial, reason);
+  }
+  const childTools = ["read", "contact_supervisor", "lsp_more", ...optional];
+  for (const name of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"]) {
+    process.env[name] = "1";
+    active = [...childTools, "render_widget", "openui_draw"];
+    hooks.session_start({ reason: "fork" }, ctx);
+    assert.deepEqual(active, childTools, name);
+    delete process.env[name];
+  }
 });
 
 const LSP_ADAPTER_PARAGRAPH = "LSP integration: read-only LSP tools are available for diagnostics, hover/type info, definitions, references, document symbols, and workspace symbol search. Prefer these tools when semantic code understanding would reduce guesswork; they use 1-based line/column inputs and do not mutate files. For hover, definition, and references, place the column on the identifier token itself. When an LSP result says \"More available\" and includes a resultId, use lsp_more only if you need the next sequential page; re-run the original LSP query if the resultId is missing or expired.";
@@ -292,7 +285,7 @@ test("navigation completes modes and emits static routing policy by session type
     assert.equal(result.message, undefined);
   }
   for (const prompt of ["/skill:call-graph", '<skill name="graphify">']) {
-    assert.equal(hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx), undefined);
+    assert.equal(hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx).systemPrompt, main);
   }
   await navigation.handler("off", ctx);
   assert.equal(start(), undefined);
@@ -432,7 +425,7 @@ test("restricted review keeps Graphify and CRG order and leaves call-graph alone
   mkdirSync(join(cwd, "graphify-out"));
   const file = join(cwd, "graphify-out", "graph.json");
   writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
-  assert.match(start("Review the diff"), /Use CRG tools, then Graphify report, then targeted source search\. Never refresh/);
+  assert.match(start("Review the diff"), /Use CRG tools, then Graphify report, then targeted source search\. Do not run shell build\/update commands/);
   assert.equal(start("/skill:call-graph Review the diff"), undefined);
   assert.equal(start('<skill name="call-graph" location="x">\nReview the diff\n</skill>'), undefined);
   await navigation.handler("text", ctx);
@@ -441,11 +434,11 @@ test("restricted review keeps Graphify and CRG order and leaves call-graph alone
   assert.equal(start("Review the diff"), undefined);
 });
 
-test("navigation distinguishes deferred from active LSP and CRG", async t => {
+test("navigation reports available or unavailable LSP and CRG", async t => {
   const { ctx, pi, commands } = setup(t);
   let message;
   ctx.ui.notify = text => message = text;
-  for (const [lsp, crg, status] of [["lsp_enable", "crg_enable", "deferred"], ["lsp_hover", "crg_tests", "available"], ["read", "grep", "unavailable"]]) {
+  for (const [lsp, crg, status] of [["lsp_hover", "crg_tests", "available"], ["read", "grep", "unavailable"]]) {
     pi.getActiveTools = () => [lsp, crg];
     await commands.navigation.handler("stats", ctx);
     assert.match(message, new RegExp(`LSP tools: ${status}`));

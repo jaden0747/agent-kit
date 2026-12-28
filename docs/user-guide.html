@@ -1292,10 +1292,10 @@ $env:PI_KIT_NOTIFY_AFTER = '60'; pi.cmd</code></pre><figcaption>Enable 60-second
     </section>
     <section id="sec-lazy">
       <div class="sec-head"><p class="hd-label caps">05 · Token Economy</p><h2>Static Tool Profiles &amp; Caching</h2></div>
-<p>Static role profiles replace kit lazy-loader stubs (<code>lsp_enable</code>, <code>crg_enable</code>, <code>openui_enable</code>, <code>subagents_enable</code>) and conditional per-prompt routing so tool schemas stay stable across a session. Paired with <code>pi-cachepoint@0.1.1</code> and <code>pi-prefix-cache-compaction@0.6.1</code>, warm prompt prefixes stay intact across long coding sessions.</p>
+<p>Static role profiles keep tool schemas stable across a session. Paired with <code>pi-cachepoint@0.1.1</code> and <code>pi-prefix-cache-compaction@0.6.1</code>, warm prompt prefixes stay intact across long coding sessions.</p>
 <ul>
   <li><strong>Main session:</strong> Loads LSP (<code>pi-lsp-adapter</code>), <code>pi-subagents</code>, and OpenUI (<code>render_widget</code>) directly from session start. Web search and CRG are not loaded on the main session. Preview built-in widgets anytime at zero LLM cost with <code>/openui-gallery</code>.</li>
-  <li><strong>Code children (<code>worker</code>, <code>scout</code>, <code>reviewer</code>, <code>delegate</code>, <code>oracle</code>):</strong> Allowed LSP tools (including <code>lsp_more</code> pagination) directly via static profiles. CRG read-only tools are direct only on <code>scout</code>, <code>reviewer</code>, and <code>oracle</code>; <code>worker</code> and <code>delegate</code> get none. <code>crg-lazy.ts</code> retains its filename for compatibility, with no <code>crg_enable</code> stub.</li>
+  <li><strong>Code children (<code>worker</code>, <code>scout</code>, <code>reviewer</code>, <code>delegate</code>, <code>oracle</code>):</strong> Allowed LSP tools (including <code>lsp_more</code> pagination) directly via static profiles. CRG read-only tools are direct only on <code>scout</code>, <code>reviewer</code>, and <code>oracle</code>; <code>worker</code> and <code>delegate</code> get none (<code>crg.ts</code>).</li>
   <li><strong>Research children (<code>researcher</code>, <code>evidence-auditor</code>):</strong> Load <code>pi-web-access</code> eagerly from session start for web search and page fetching.</li>
   <li><strong><code>manual-skills.ts</code>:</strong> Keeps manual <code>/skill:name</code> commands callable without injecting their descriptions into every turn.</li>
   <li><strong>Additional savings:</strong> <code>pi-cachepoint@0.1.1</code> manages prompt cachepoints, <code>pi-prefix-cache-compaction@0.6.1</code> keeps compaction prefix-cache friendly, and <code>~/.pi/agent/openai-codex-compat.json</code> defaults <code>imageGeneration: false</code>.</li>
@@ -1370,7 +1370,7 @@ cd ~/agent-kit &amp;&amp; git pull --ff-only &amp;&amp; node update.mjs --captur
   <li>Installer, sync, ownership tracking, backup &amp; Herdr repair logic: <code>kit.mjs</code>, <code>setup.sh</code>, <code>setup.ps1</code></li>
   <li>Environment, plugin &amp; key-input diagnostics: <code>doctor.mjs</code></li>
   <li>Update &amp; manual capture CLI: <code>update.mjs</code></li>
-  <li>Local Pi extensions (<code>vscode-powerline.ts</code>, <code>ui-polish.ts</code>, <code>workflow.ts</code>, <code>crg-lazy.ts</code>, <code>manual-skills.ts</code>, <code>context-bloat.ts</code>, <code>pstash.ts</code>, <code>tmux-truecolor.ts</code>, <code>orca-*.ts</code>, <code>devmate-setup.ts</code>): <code>resources/extensions/</code></li>
+  <li>Local Pi extensions (<code>vscode-powerline.ts</code>, <code>ui-polish.ts</code>, <code>workflow.ts</code>, <code>crg.ts</code>, <code>manual-skills.ts</code>, <code>context-bloat.ts</code>, <code>pstash.ts</code>, <code>tmux-truecolor.ts</code>, <code>orca-*.ts</code>, <code>devmate-setup.ts</code>): <code>resources/extensions/</code></li>
   <li>Bundled shared skills (16 skills): <code>resources/skills/</code></li>
   <li>Custom subagent definitions (<code>html-doc-writer</code>, <code>antigravity-agent</code>, <code>antigravity-agent-writer</code>): <code>resources/agents/</code></li>
   <li>Herdr Core templates (<code>worker.md</code>, <code>scout.md</code>, <code>reviewer.md</code>): <code>resources/herdrTemplates/</code></li>

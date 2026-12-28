@@ -42,7 +42,7 @@ On macOS/Linux, installing or updating inside Herdr also enables tabs by default
   `delegate`, `scout`, `worker`, `reviewer`, `researcher`, and `evidence-auditor`. `oracle` uses
   forked context and external CLI runners do not support this placement.
 - Changes `~/.pi/agent` and its `pi-subagents` directory to mode `0700` for allocation locks.
-- Replaces kit extension paths with npm sources and removes explicit local lazy-LSP and workflow
+- Replaces kit extension paths with npm sources and removes explicit local workflow
   script paths. Child workflow tools may be unavailable. Model choices stay intact.
 
 Outside a supported host, pinned agents can fail to launch. Set `AGENT_KIT_HERDR_TABS=0` to skip
@@ -87,6 +87,6 @@ subagents, delegation, or common agent launch requests:
   `/skill:herdr-subagents` and `resources/herdrTemplates/`, installed to
   `~/.config/herdr-core/templates` on Unix and `%APPDATA%\herdr-core\templates` on Windows).
 - **Outside Herdr Core** (such as Rex terminal or headless runs): directs the model to
-  `pi-subagents` (`subagents_enable` if needed, then `subagent`).
+  `pi-subagents` (`subagent`).
 
 It does not activate tools, authorize delegation, or launch agents itself.

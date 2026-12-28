@@ -3,6 +3,7 @@ import { join, normalize } from 'node:path';
 import { agent as defaultAgent, home as defaultHome, repo as defaultRepo, roots as defaultRoots } from './lib/context.mjs';
 import { exec as defaultExec } from './lib/exec.mjs';
 import { checkCrg } from './lib/crg.mjs';
+import { checkGraphify } from './lib/graphify.mjs';
 import { json as defaultJson } from './lib/fsutil.mjs';
 import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
 import { validateManifest } from './lib/manifest.mjs';
@@ -138,7 +139,6 @@ export async function doctor({
     const required = [];
     if (profile.tools.some(tool => typeof tool === 'string' && tool.startsWith('lsp_')))
       required.push('npm/node_modules/pi-lsp-adapter/src/index.ts');
-    if (profile.tools.includes('lsp_enable')) required.push('extensions/lsp-lazy.ts');
     if (profile.tools.some(tool => tool === 'kit_tasks' || tool === 'kit_worker_status')) required.push('extensions/workflow.ts');
     if (profile.tools.includes('apply_patch')) required.push('npm/node_modules/pi-openai-codex-compat/extensions/index.ts');
     for (const rel of required) {
@@ -192,6 +192,7 @@ export async function doctor({
     }
   }
   checkCrg(run, report);
+  checkGraphify(run, report);
   if (args.includes('--keys')) {
     if (!tty) report('WARN', 'Run doctor --keys directly in an interactive terminal');
     else {

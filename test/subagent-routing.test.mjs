@@ -51,7 +51,7 @@ test('routes through hc when HC_TERMINAL_ID and a shell tool are available', () 
     assert.match(unixRules, /Check hc templates first/);
     assert.match(unixRules, /hc run --bg/);
     assert.match(unixRules, /<template> "<task>"\. In the task,/);
-    assert.match(unixRules, /env KIT_HC_CHILD=1 pi --no-session --exclude-tools 'subagent\*,contact_supervisor'/);
+    assert.match(unixRules, /env KIT_HC_CHILD=1 pi --no-session --exclude-tools 'subagent\*,contact_supervisor,openui\*,render_widget'/);
     assert.match(unixRules, /hc send t4/);
     assert.match(unixRules, /hc wait --children all/);
     assert.match(unixRules, /Only use pi-subagents \(subagent\)/);
@@ -63,7 +63,7 @@ test('routes through hc when HC_TERMINAL_ID and a shell tool are available', () 
     assert.match(winRules, /Herdr Core \(terminal t4\)/);
     assert.match(winRules, /skip sh templates/);
     assert.match(winRules, /\$env:KIT_HC_CHILD='1'/);
-    assert.match(winRules, /--exclude-tools 'subagent\*,contact_supervisor'/);
+    assert.match(winRules, /--exclude-tools 'subagent\*,contact_supervisor,openui\*,render_widget'/);
     assert.match(winRules, /hc send t4/);
     assert.match(winRules, /Only use pi-subagents \(subagent\)/);
   }

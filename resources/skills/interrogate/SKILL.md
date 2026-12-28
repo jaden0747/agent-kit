@@ -16,7 +16,7 @@ The scope is what the user names. Otherwise it is the branch diff from its merge
 
 Spawn 2+ independent adversarial reviewers in parallel following the session's delegation routing:
 - Inside Herdr Core (`HC_TERMINAL_ID` set): launch `hc run --bg` with the `reviewer` template (or direct `pi --no-session --thinking high` on Windows).
-- Otherwise: use `pi-subagents` (`subagents_enable` first if needed) with `reviewer`, and include `antigravity-agent` if the user asks for multi-model review.
+- Otherwise: use `pi-subagents` with `reviewer`, and include `antigravity-agent` if the user asks for multi-model review.
 
 If adversaries need to run repro scripts without touching the main working tree, give each its own scratch worktree (with the scope's uncommitted changes copied in) or an isolated temp directory, and clean them up afterward. Give each adversary the scope, the intent, and this brief:
 

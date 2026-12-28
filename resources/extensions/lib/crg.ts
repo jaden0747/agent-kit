@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { execFile } from "node:child_process";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 export type CrgRun = (args: string[], cwd: string) => Promise<string>;
 
@@ -8,7 +8,7 @@ export const runCodeReviewGraph: CrgRun = (args, cwd) =>
   new Promise((resolve, reject) => {
     const env = { ...process.env };
     delete env.CRG_DATA_DIR;
-    const timeout = args[0] === "update" ? 60_000 : 15_000;
+    const timeout = args[0] === "build" ? 120_000 : args[0] === "update" ? 60_000 : 15_000;
     execFile("code-review-graph", args, { cwd, env, timeout, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout);
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
@@ -214,26 +214,113 @@ export function formatCrgResult(op: CrgOperation, data: Record<string, unknown>,
   return clipTo(`${lead}\n${body}${tailFor(omitted)}`, maxChars);
 }
 
-export function crgIndexExists(cwd: string): boolean {
-  return existsSync(join(cwd, CRG_INDEX_RELATIVE));
+export type CrgDirStatus = "missing" | "ready" | "unsafe";
+
+export function crgDirStatus(cwd: string): CrgDirStatus {
+  let dirStat;
+  try {
+    dirStat = lstatSync(join(cwd, ".code-review-graph"));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unsafe";
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) return "unsafe";
+  let dbStat;
+  try {
+    dbStat = lstatSync(join(cwd, CRG_INDEX_RELATIVE));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unsafe";
+  }
+  if (dbStat.isSymbolicLink() || !dbStat.isFile()) return "unsafe";
+  return "ready";
 }
 
-export async function runCrgOperation(op: CrgOperation, request: CrgRequest, cwd: string, run: CrgRun): Promise<string> {
-  if (!crgIndexExists(cwd)) {
-    return `No existing CRG index at ${join(cwd, CRG_INDEX_RELATIVE)}. Build it manually with code-review-graph build; this tool never indexes.`;
+export function crgIndexExists(cwd: string): boolean {
+  return crgDirStatus(cwd) === "ready";
+}
+
+export function isGitRepo(cwd: string): boolean {
+  let dir = resolve(cwd);
+  while (true) {
+    try {
+      const stat = lstatSync(join(dir, ".git"));
+      if (stat.isDirectory() || stat.isFile()) return true;
+    } catch {
+      // continue walking up
+    }
+    const parent = dirname(dir);
+    if (parent === dir) return false;
+    dir = parent;
   }
+}
+
+export function isCrgWriteDisabled(task: string): boolean {
+  return /--no-crg-(?:update|build)|\b(?:read[- ]only|no writes?|(?:don't|do not|never) (?:update|refresh|modify|build|index))\b/i.test(task);
+}
+
+export interface CrgOperationOptions {
+  autoBuild?: boolean;
+  autoUpdate?: boolean;
+  readOnly?: boolean;
+  isGitRepo?: (cwd: string) => boolean;
+}
+
+export async function runCrgOperation(
+  op: CrgOperation,
+  request: CrgRequest,
+  cwd: string,
+  run: CrgRun,
+  options?: CrgOperationOptions,
+): Promise<string> {
+  const maxChars = clampInt(request.maxChars, CRG_DEFAULT_MAX_CHARS, 500, CRG_MAX_CHARS);
+  const initialStatus = crgDirStatus(cwd);
+  if (initialStatus === "unsafe") {
+    return clipTo(`Refusing to use unsafe CRG path at ${join(cwd, ".code-review-graph")} (must be a real directory containing a regular graph.db file).`, maxChars);
+  }
+  if (initialStatus === "missing") {
+    if (!options?.readOnly && options?.autoBuild !== false && (options?.isGitRepo ?? isGitRepo)(cwd)) {
+      try {
+        await run(withCrgRepo(["build", "--no-follow-symlinks", "--quiet"], cwd), cwd);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        return clipTo(`CRG build failed: ${relativizeCrgText(msg, cwd)}`, maxChars);
+      }
+      const afterBuild = crgDirStatus(cwd);
+      if (afterBuild !== "ready") {
+        return clipTo(
+          afterBuild === "unsafe"
+            ? `CRG build produced an unsafe path at ${join(cwd, ".code-review-graph")}.`
+            : `CRG build did not create index at ${join(cwd, CRG_INDEX_RELATIVE)}.`,
+          maxChars,
+        );
+      }
+    } else {
+      return `No existing CRG index at ${join(cwd, CRG_INDEX_RELATIVE)}. Build it manually with code-review-graph build.`;
+    }
+  }
+
+  const readFreshness = async (): Promise<CrgFreshness> => {
+    try {
+      return crgFreshness(parseCrgJson(await run(withCrgRepo(["status", "--json"], cwd), cwd)));
+    } catch {
+      return "unknown";
+    }
+  };
+
+  let freshness = await readFreshness();
+  if (initialStatus !== "missing" && (freshness === "stale" || freshness === "incomplete") && !options?.readOnly && options?.autoUpdate !== false) {
+    try {
+      await run(withCrgRepo(["update", "--no-follow-symlinks", "--quiet"], cwd), cwd);
+      freshness = await readFreshness();
+    } catch {
+      // Degrade gracefully on lock/timeout/failure and query the existing index.
+    }
+  }
+
   const args = withCrgRepo(buildCrgArgs(op, request), cwd);
   const data = parseCrgJson(await run(args, cwd));
   const problem = cliProblem(data);
   if (problem !== undefined) {
-    const maxChars = clampInt(request.maxChars, CRG_DEFAULT_MAX_CHARS, 500, CRG_MAX_CHARS);
     return clipTo(`CRG ${op} failed: ${relativizeCrgText(problem, cwd)}`, maxChars);
-  }
-  let freshness: CrgFreshness = "unknown";
-  try {
-    freshness = crgFreshness(parseCrgJson(await run(withCrgRepo(["status", "--json"], cwd), cwd)));
-  } catch {
-    freshness = "unknown";
   }
   return formatCrgResult(op, data, freshness, request, cwd);
 }

@@ -2,6 +2,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { install, update } from './lib/apply.mjs';
 import { capture } from './lib/capture.mjs';
 import { installCrg } from './lib/crg.mjs';
+import { installGraphify } from './lib/graphify.mjs';
 import { repairHerdr } from './lib/herdr.mjs';
 import { status } from './lib/status.mjs';
 
@@ -12,7 +13,7 @@ export { languageConfig } from './lib/languages.mjs';
 export { resolveRootDir } from './lib/paths.mjs';
 export { files } from './lib/resources.mjs';
 
-const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff|--capture]|install-crg|status [--json]|repair-herdr|capture|doctor [--keys]';
+const USAGE = 'Usage: node kit.mjs install [--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff]|update [--no-pull|--no-pi-update|--no-herdr|--no-rtk|--offline|--dry-run|--diff|--capture]|install-crg|install-graphify|status [--json]|repair-herdr|capture|doctor [--keys]';
 const COMMAND_HELP = {
   update: `Usage:
   node kit.mjs update                 Pull latest agent-kit, update Pi/extensions, and remove retired ones
@@ -54,6 +55,9 @@ if (isMain) {
     } else if (cmd === 'install-crg') {
       if (wantsHelp) console.log(USAGE);
       else { assertAllowedFlags(cmd, args, []); installCrg(); }
+    } else if (cmd === 'install-graphify') {
+      if (wantsHelp) console.log(USAGE);
+      else { assertAllowedFlags(cmd, args, []); installGraphify(); }
     } else if (cmd === 'repair-herdr') {
       if (wantsHelp) console.log(USAGE);
       else { assertAllowedFlags(cmd, args, []); repairHerdr(); }

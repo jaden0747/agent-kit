@@ -47,12 +47,13 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     configureAgents(settings, managed, platform);
     configureHerdrTabs(settings, platform);
     assert.deepEqual(settings, restrictedSnapshot);
-    // Explicit pre-CRG kit signature (with legacy lsp_enable) upgrades to eager LSP + CRG.
+    // Explicit shipped kit signature without lsp_more upgrades cleanly.
+    const shipped = structuredClone(snapshot);
     for (const name of ['worker', 'scout', 'reviewer'])
-      roles[name].tools.push('lsp_enable');
-    configureAgents(settings, managed, platform);
-    configureHerdrTabs(settings, platform);
-    assert.deepEqual(settings, snapshot);
+      shipped.subagents.agentOverrides[name].tools = shipped.subagents.agentOverrides[name].tools.filter(tool => tool !== 'lsp_more');
+    configureAgents(shipped, managed, platform);
+    configureHerdrTabs(shipped, platform);
+    assert.deepEqual(shipped, snapshot);
   }
   // Filtered packages (extensions: []) must not get machine: 'local' because pi-subagents rejects placed tabs for them.
   const filteredSettings = {
@@ -149,7 +150,6 @@ test('restores missing Windows kit providers without modifying custom or restric
   for (const role of Object.values(roles)) {
     if (!role.tools) continue;
     delete role.subagentOnlyExtensions;
-    role.tools.push('lsp_enable');
   }
   const broken = structuredClone(settings);
   configureAgents(settings, managed, 'win32');
@@ -167,35 +167,19 @@ test('restores missing Windows kit providers without modifying custom or restric
   assert.ok(!custom.worker.tools.includes('read'));
   assert.equal(custom.worker.subagentOnlyExtensions, undefined);
   assert.deepEqual(custom.reviewer.subagentOnlyExtensions, []);
-  assert.deepEqual(custom.delegate.excludeTools, ['crg_enable']);
+  assert.deepEqual(custom.delegate.excludeTools, []);
   assert.deepEqual(custom.oracle.extensions, []);
-  assert.ok(!custom.worker.tools.includes('lsp_enable'));
-  assert.ok(!custom.reviewer.tools.includes('lsp_enable'));
-  assert.ok(!custom.oracle.tools.includes('lsp_enable'));
-  assert.ok(custom.delegate.tools.includes('lsp_enable'));
 });
 
-test('migrates legacy lazy LSP and CRG loaders on kit roles without modifying restricted profiles', () => {
+test('assigns crg.ts only to CRG-enabled kit roles and preserves restricted profiles', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
-  const expected = structuredClone(roles);
   for (const role of ['worker', 'scout', 'reviewer']) {
-    roles[role].tools.push('crg_enable', 'lsp_enable');
-    assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('lsp-lazy.ts')));
-    if (role === 'worker') assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg-lazy.ts')));
-    else assert.ok(roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg-lazy.ts')));
+    if (role === 'worker') assert.ok(!roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg.ts')));
+    else assert.ok(roles[role].subagentOnlyExtensions.some(p => p.endsWith('crg.ts')));
   }
-  // Simulate previous kit signature with crg_enable inside graph list + lsp_enable + lsp-lazy.ts.
-  const graphWithLoader = ['crg_enable', 'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'];
-  roles.worker.tools = [...roles.worker.tools.filter(t => t !== 'crg_enable' && t !== 'lsp_enable'), 'lsp_enable'];
-  const scoutBase = roles.scout.tools.filter(t => !t.startsWith('crg_') && t !== 'lsp_enable');
-  roles.scout.tools = [...scoutBase, ...graphWithLoader, 'lsp_enable'];
-  const reviewerBase = roles.reviewer.tools.filter(t => !t.startsWith('crg_') && t !== 'lsp_enable');
-  roles.reviewer.tools = [...reviewerBase, ...graphWithLoader];
-  configureAgents(settings, managed);
-  assert.deepEqual(roles, expected);
   roles.scout.tools = ['read', 'lsp_hover'];
   roles.scout.subagentOnlyExtensions.pop();
   const restricted = structuredClone(roles.scout);
@@ -203,29 +187,39 @@ test('migrates legacy lazy LSP and CRG loaders on kit roles without modifying re
   assert.deepEqual(roles.scout, restricted);
 });
 
-test('strips legacy loaders from custom profiles without adding or escalating access', () => {
+test('strips legacy loader names and retired stubs, and migrates crg-lazy.ts to crg.ts', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
   const settings = {};
   configureAgents(settings, managed);
   const roles = settings.subagents.agentOverrides;
   const tools = roles.worker.tools.filter(name => !name.startsWith('crg_'));
   const adapter = roles.worker.subagentOnlyExtensions.find(path => path.includes('pi-lsp-adapter'));
-  const lazyLspPath = adapter.replace(/npm[\\/]node_modules[\\/].*/, 'extensions/lsp-lazy.ts');
-  roles.architect = { tools: [...tools, 'lsp_enable', 'crg_enable'], extensions: [adapter, lazyLspPath], excludeTools: false };
-  roles.mapper = { tools: [...tools, 'lsp_enable', lazyLspPath], subagentOnlyExtensions: [adapter] };
+  const extDir = roles.worker.subagentOnlyExtensions.find(path => path.endsWith('workflow.ts')).replace(/workflow\.ts$/, '');
+  const legacyCrg = extDir + 'crg-lazy.ts';
+  const crg = extDir + 'crg.ts';
+  const legacyLsp = extDir + 'lsp-lazy.ts';
+  const legacyOpenui = extDir + 'openui-lazy.ts';
+  const legacySub = extDir + 'subagents-lazy.ts';
+  roles.oracle.subagentOnlyExtensions = roles.oracle.subagentOnlyExtensions.map(p => p === crg ? legacyCrg : p);
+  roles.architect = { tools: [...tools, 'lsp_enable', 'crg_enable'], extensions: [adapter, legacyLsp, legacyCrg], excludeTools: false };
+  roles.mapper = { tools: [...tools, 'lsp_enable'], subagentOnlyExtensions: [adapter, legacyOpenui, legacySub] };
   roles.partial = { tools: tools.slice(0, -1), extensions: [adapter] };
-  roles.blocked = { tools: [...tools, 'lsp_enable'], excludeTools: [' lsp_enable '], extensions: [adapter] };
+  roles.blocked = { tools: [...tools, 'lsp_enable'], excludeTools: [' lsp_enable ', 'grep'], extensions: [adapter] };
   roles.plain = { tools, extensions: [] };
   const before = structuredClone(roles);
   configureAgents(settings, managed);
   configureAgents(settings, managed);
-  for (const key of ['partial', 'blocked', 'plain']) assert.deepEqual(roles[key], before[key]);
+  for (const key of ['partial', 'plain']) assert.deepEqual(roles[key], before[key]);
+  assert.ok(roles.oracle.subagentOnlyExtensions.includes(crg));
+  assert.ok(!roles.oracle.subagentOnlyExtensions.includes(legacyCrg));
+  assert.deepEqual(roles.blocked.tools, tools);
+  assert.deepEqual(roles.blocked.excludeTools, ['grep']);
+  assert.deepEqual(roles.architect.extensions, [adapter, crg]);
+  assert.deepEqual(roles.mapper.subagentOnlyExtensions, [adapter]);
   for (const key of ['architect', 'mapper']) {
     assert.deepEqual(roles[key].tools, tools);
     assert.ok(!roles[key].tools.includes('lsp_enable'));
     assert.ok(!roles[key].tools.includes('crg_enable'));
-    const paths = roles[key].extensions ?? roles[key].subagentOnlyExtensions;
-    assert.deepEqual(paths, [adapter]);
   }
 });
 
@@ -290,29 +284,29 @@ test('migrates real pre-debloat and shipped kit profiles to current role tools',
   configureAgents(fresh, managed, 'linux');
   const expected = fresh.subagents.agentOverrides;
   const [lsp, workflow, rtk] = expected.worker.subagentOnlyExtensions;
-  const lazyCrg = expected.scout.subagentOnlyExtensions[3];
+  const crg = expected.scout.subagentOnlyExtensions[3];
   const read = ['read', 'grep', 'find', 'ls'];
   const legacyNavigation = ['lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references',
     'lsp_document_symbols', 'lsp_workspace_symbols', 'lsp_more'];
-  const graphWithLoader = ['crg_enable', 'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'];
+  const graph = ['crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'];
   const cases = [
     ['worker unplaced pre-debloat', { worker: {
-      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation, 'lsp_enable'],
+      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation],
       subagentOnlyExtensions: [lsp, workflow, rtk],
     } }],
     ['worker placed pre-debloat', { worker: {
       machine: 'local',
-      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation, 'lsp_enable'],
+      tools: [...read, 'bash', 'edit', 'write', 'contact_supervisor', 'kit_tasks', 'kit_worker_status', ...legacyNavigation],
       subagentOnlyExtensions: ['npm:pi-lsp-adapter'],
     } }],
-    ['scout unplaced pre-debloat with CRG loader', { scout: {
-      tools: [...read, 'bash', 'write', 'contact_supervisor', ...legacyNavigation, ...graphWithLoader, 'lsp_enable'],
-      subagentOnlyExtensions: [lsp, workflow, rtk, lazyCrg],
+    ['scout unplaced pre-debloat with CRG', { scout: {
+      tools: [...read, 'bash', 'write', 'contact_supervisor', ...legacyNavigation, ...graph],
+      subagentOnlyExtensions: [lsp, workflow, rtk, crg],
     } }],
     ['reviewer shipped without lsp_more', { reviewer: {
       tools: [...read, 'watchdog_diff', 'contact_supervisor', 'lsp_diagnostics', 'lsp_hover', 'lsp_definition', 'lsp_references',
         'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture'],
-      subagentOnlyExtensions: [lsp, workflow, lazyCrg],
+      subagentOnlyExtensions: [lsp, workflow, crg],
     } }],
   ];
   for (const [name, overrides] of cases) {
@@ -383,6 +377,7 @@ test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-se
     { source: 'npm:pi-web-access@1.0.0', extensions: [] },
     'npm:pi-subagents@1.0.0',
   ]);
+  assert.deepEqual(read(settingsPath).extensions, ['-builtin:tool-search']);
   assert.equal(existsSync(sub), false);
   // Respect explicit toolExposure: 'deferred' to avoid pi-web-access startup error.
   writeFileSync(web, '{"localOnly":true,"toolExposure":"deferred","toolActivation":"dynamic"}');
@@ -391,11 +386,14 @@ test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-se
   writeFileSync(web, '{"localOnly":true,"toolActivation":"auto"}');
   run('install', '--offline');
   assert.deepEqual(read(web), { localOnly: true, toolActivation: 'auto' });
+  const localSettings = read(settingsPath);
+  writeFileSync(settingsPath, JSON.stringify({ ...localSettings, extensions: ['-builtin:mcp', '+builtin:tool-search', '/custom/ext.ts'] }));
   mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
   writeFileSync(sub, '{"toolActivation":"dynamic","localOnly":true}');
   assert.deepEqual(read(codex), { imageGeneration: false });
   writeFileSync(codex, JSON.stringify({ imageGeneration: true, speed: 'fast' }));
   run('update', '--no-pull');
+  assert.deepEqual(read(settingsPath).extensions, ['-builtin:mcp', '/custom/ext.ts', '-builtin:tool-search']);
   assert.deepEqual(read(sub), { localOnly: true });
   assert.deepEqual(read(codex), { imageGeneration: false, speed: 'fast' });
   run('capture');
@@ -650,13 +648,13 @@ test('doctor detects mismatched configured pins and incomplete foreground profil
       json: path => path.endsWith('kit.json')
         ? { pi: '1.10.0', settings: { packages: ['npm:pi-subagents@0.91.0'] } }
         : { packages: [{ source: 'npm:pi-subagents@0.90.0' }],
-            subagents: { agentOverrides: { scout: { tools: ['lsp_enable', 'lsp_hover'] } } } },
+            subagents: { agentOverrides: { scout: { tools: ['lsp_hover'] } } } },
       pkgName: spec => spec.split('@')[0], pluginVersion: () => '0.91.0',
     });
     assert.equal(process.exitCode, 1);
     assert.match(logs.join('\n'), /\[FAIL\] Pinned plugins.*0\.91\.0/);
     assert.match(logs.join('\n'), /scout:.*pi-lsp-adapter/);
-    assert.match(logs.join('\n'), /scout:.*lsp-lazy/);
+    assert.doesNotMatch(logs.join('\n'), /lsp-lazy/);
   } finally { process.exitCode = prev; }
 });
 

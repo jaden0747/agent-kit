@@ -1,18 +1,5 @@
 export type NavigationMode = "auto" | "text" | "semantic" | "off";
 
-export const EXCLUDED_TOOLS = new Set([
-  "lsp_document_symbols",
-  "lsp_workspace_symbols",
-  "render_widget",
-  "kit_tasks",
-]);
-
-export const EXCLUDED_MAIN_TOOLS = new Set([
-  "contact_supervisor",
-  "subagent_agents",
-  "subagent_workflow",
-]);
-
 export const MAIN_ROUTING_POLICY =
   "Routing: simple tasks direct; web->researcher, discovery/CRG->scout, edits->worker, review->reviewer, decisions->oracle. Pass leads; verify results.";
 
