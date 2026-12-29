@@ -227,10 +227,10 @@ test("rtk Pi extension rewrites bash tool_call, ignores powershell/user_bash, an
   await cmd.handler("status", session.ctx);
   assert.match(session.notifications.at(-1).message, /rewrites this session: 3/);
 
-  // /rtk gain invokes rtk gain --text
+  // RTK prints text by default and rejects --text.
   await cmd.handler("gain", session.ctx);
   assert.match(session.notifications.at(-1).message, /Saved 12,345 tokens/);
-  assert.ok(calls.some((c) => c[1] === "gain" && c[2] === "--text"));
+  assert.ok(calls.some((c) => c[1] === "gain" && c.length === 2));
 
   // /rtk off disables rewriting and persists across session_start
   await cmd.handler("off", session.ctx);

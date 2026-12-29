@@ -128,7 +128,7 @@ export function createRtkExtension(deps: RtkExtensionDeps = {}) {
             if (ctx.hasUI) ctx.ui.notify("RTK binary not found. Install rtk to view token savings.", "warning");
             return;
           }
-          const result = await runner(cachedBin, ["gain", "--text"], commandTimeoutMs);
+          const result = await runner(cachedBin, ["gain"], commandTimeoutMs);
           const output = (result.stdout || result.stderr).trim();
           if (ctx.hasUI) {
             ctx.ui.notify(
