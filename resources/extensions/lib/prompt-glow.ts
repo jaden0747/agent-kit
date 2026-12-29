@@ -242,9 +242,8 @@ function isIdle(mode: GlowMode) {
 }
 
 export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"], env = process.env): GlowBorderPainter {
-  // Windows Terminal can render fine gradients. The 30-run cap makes wide borders visibly step.
-  const reduceRedraws = Boolean(env.TMUX) ||
-    (!env.WT_SESSION && (process.platform === "win32" || process.platform === "linux"));
+  // SSH often drops WT_SESSION. Limit color runs only for tmux, not by host OS.
+  const reduceRedraws = Boolean(env.TMUX);
   const dimColor = theme.colors?.dim ?? theme.colors?.border ?? rgbColor(134, 134, 134);
   const railBase = theme.colors?.borderMuted ?? mixColors(dimColor, rgbColor(36, 38, 44), 0.55, "srgb");
 

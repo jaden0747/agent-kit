@@ -709,7 +709,7 @@ test("dashboard renders sanitized overview rows, scrolls, and closes on Escape",
   setStubMatchesKey(null);
 });
 
-test("prompt-glow keeps fine gradients in Windows Terminal and limits runs under tmux", () => {
+test("prompt-glow keeps fine gradients over SSH and in Windows Terminal but limits runs under tmux", () => {
   const snapshot = { mode: "THINKING", started: 0, elapsed: 800, active: true };
   function countRuns(env) {
     let runs = 0;
@@ -721,6 +721,7 @@ test("prompt-glow keeps fine gradients in Windows Terminal and limits runs under
     return runs;
   }
   assert.ok(countRuns({ WT_SESSION: "test" }) > 30);
+  assert.ok(countRuns({ TERM: "xterm-256color", SSH_TTY: "/dev/pts/1" }) > 30);
   assert.ok(countRuns({ WT_SESSION: "test", TMUX: "test" }) <= 30);
 });
 
@@ -813,9 +814,9 @@ test("insert wave batches borders and manages timers across mode and FPS changes
   assert.equal(session.tui.renderRequests, before + 2);
   assert.equal(getPromptGlowState(), idleClock);
   assert.equal(editor.render(160)[0].length, 160);
-  if (process.env.WT_SESSION && !process.env.TMUX)
+  if (!process.env.TMUX)
     assert.ok(calls > 64 && calls < 320, `expected fine, batched borders, got ${calls} styles`);
-  else if (process.platform === "win32" || process.platform === "linux" || process.env.TMUX)
+  else
     assert.ok(calls <= 64, `expected batched borders, got ${calls} styles`);
   assert.equal(getPromptGlowState()?.active, false);
   glow.setFps(10);
@@ -932,4 +933,3 @@ test("prompt-glow uses Apple Intelligence for THINKING and COMPACTING, and Refin
     assert.deepEqual(endColor, restColor, `${pulse} should settle back to resting color`);
   }
 });
-
