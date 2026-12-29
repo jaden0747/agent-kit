@@ -6,7 +6,7 @@ import { checkGraphify, ensureGraphify, installGraphify, probeGraphify } from '.
 test('installGraphify runs only the pinned uv tool install and surfaces missing uv', () => {
   const calls = [];
   installGraphify((...args) => calls.push(args));
-  assert.deepEqual(calls, [['uv', ['tool', 'install', 'graphifyy==0.9.137']]]);
+  assert.deepEqual(calls, [['uv', ['tool', 'install', '--no-config', '--default-index', 'https://pypi.org/simple', 'graphifyy==0.9.137']]]);
   assert.throws(() => installGraphify(() => { throw Object.assign(Error(), { code: 'ENOENT' }); }), /Install uv/);
 });
 
@@ -97,7 +97,7 @@ test('ensureGraphify installs pinned Graphify when CLI is missing and uv is avai
   assert.deepEqual(calls, [
     ['graphify', ['--version']],
     ['uv', ['--version']],
-    ['uv', ['tool', 'install', 'graphifyy==0.9.137']],
+    ['uv', ['tool', 'install', '--no-config', '--default-index', 'https://pypi.org/simple', 'graphifyy==0.9.137']],
   ]);
   assert.deepEqual(warnings, []);
 });

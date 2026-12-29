@@ -6,7 +6,7 @@ import { checkCrg, ensureCrg, installCrg, probeCrg } from '../lib/crg.mjs';
 test('installCrg runs only the pinned uv tool install and surfaces missing uv', () => {
   const calls = [];
   installCrg((...args) => calls.push(args));
-  assert.deepEqual(calls, [['uv', ['tool', 'install', 'code-review-graph==2.4.0.1']]]);
+  assert.deepEqual(calls, [['uv', ['tool', 'install', '--no-config', '--default-index', 'https://pypi.org/simple', 'code-review-graph==2.4.0.1']]]);
   assert.throws(() => installCrg(() => { throw Object.assign(Error(), { code: 'ENOENT' }); }), /Install uv/);
 });
 
@@ -94,7 +94,7 @@ test('ensureCrg installs pinned CRG when CLI is missing and uv is available', ()
   assert.deepEqual(calls, [
     ['code-review-graph', ['--version']],
     ['uv', ['--version']],
-    ['uv', ['tool', 'install', 'code-review-graph==2.4.0.1']],
+    ['uv', ['tool', 'install', '--no-config', '--default-index', 'https://pypi.org/simple', 'code-review-graph==2.4.0.1']],
   ]);
   assert.deepEqual(warnings, []);
 });
