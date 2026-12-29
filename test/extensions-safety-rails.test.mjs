@@ -709,6 +709,21 @@ test("dashboard renders sanitized overview rows, scrolls, and closes on Escape",
   setStubMatchesKey(null);
 });
 
+test("prompt-glow keeps fine gradients in Windows Terminal and limits runs under tmux", () => {
+  const snapshot = { mode: "THINKING", started: 0, elapsed: 800, active: true };
+  function countRuns(env) {
+    let runs = 0;
+    const painter = createGlowBorderPainter({
+      ...createMockTheme(),
+      style(text) { runs++; return text; },
+    }, env);
+    assert.equal(painter.paintRule(160, 0, 160, snapshot, false, { edgeFade: true }), "─".repeat(160));
+    return runs;
+  }
+  assert.ok(countRuns({ WT_SESSION: "test" }) > 30);
+  assert.ok(countRuns({ WT_SESSION: "test", TMUX: "test" }) <= 30);
+});
+
 test("prompt-glow classifies toolActivity safely, renders gradients, and transitions installGlow modes", () => {
   assert.equal(toolActivity("read", { path: "/tmp/secret/\x1b[31mapp.ts" }), "Reading app.ts");
   assert.equal(toolActivity("bash", { command: "node --test test/kit.test.mjs" }), "Running tests");
@@ -798,7 +813,9 @@ test("insert wave batches borders and manages timers across mode and FPS changes
   assert.equal(session.tui.renderRequests, before + 2);
   assert.equal(getPromptGlowState(), idleClock);
   assert.equal(editor.render(160)[0].length, 160);
-  if (process.platform === "win32" || process.platform === "linux" || process.env.TMUX)
+  if (process.env.WT_SESSION && !process.env.TMUX)
+    assert.ok(calls > 64 && calls < 320, `expected fine, batched borders, got ${calls} styles`);
+  else if (process.platform === "win32" || process.platform === "linux" || process.env.TMUX)
     assert.ok(calls <= 64, `expected batched borders, got ${calls} styles`);
   assert.equal(getPromptGlowState()?.active, false);
   glow.setFps(10);

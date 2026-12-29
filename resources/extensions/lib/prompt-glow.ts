@@ -46,7 +46,6 @@ const transitionMs = 320;
 const pulseTransitionMs = 200;
 const RAMP_STEPS = 64;
 const DIAGONAL_SLOPE = 0.18;
-const reduceRedraws = process.platform === "win32" || process.platform === "linux" || Boolean(process.env.TMUX);
 
 const verbs = {
   THINKING: ["Pondering", "Musing", "Percolating", "Imagining", "Contemplating", "Noodling"],
@@ -242,7 +241,10 @@ function isIdle(mode: GlowMode) {
   return mode === "READY" || mode === "WAITING";
 }
 
-export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"]): GlowBorderPainter {
+export function createGlowBorderPainter(theme: ExtensionContext["ui"]["theme"], env = process.env): GlowBorderPainter {
+  // Windows Terminal can render fine gradients. The 30-run cap makes wide borders visibly step.
+  const reduceRedraws = Boolean(env.TMUX) ||
+    (!env.WT_SESSION && (process.platform === "win32" || process.platform === "linux"));
   const dimColor = theme.colors?.dim ?? theme.colors?.border ?? rgbColor(134, 134, 134);
   const railBase = theme.colors?.borderMuted ?? mixColors(dimColor, rgbColor(36, 38, 44), 0.55, "srgb");
 
