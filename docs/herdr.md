@@ -60,7 +60,7 @@ stay open; close an idle tab with `herdr tab close <tab_id>`.
 Linux, macOS, and Windows (skip with `--no-herdr`, `--offline`, or `PI_OFFLINE=1`):
 
 - **Binary install (when missing):** Runs the official `https://herdr.dev/install.sh` on
-  Linux/macOS (`~/.local/bin/herdr`) or `irm https://releases.herdr.dev/app/install.ps1 | iex` on Windows
+  Linux/macOS (`~/.local/bin/herdr`) or `irm https://herdr.dev/install.ps1 | iex` on Windows
   (`%LOCALAPPDATA%\Programs\Herdr\bin\herdr.exe` and
   `%USERPROFILE%\.herdr\packages\standalone\current\herdr.exe`). Failures warn without aborting the
   rest of the install.
