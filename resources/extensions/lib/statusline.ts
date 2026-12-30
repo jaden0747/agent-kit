@@ -533,17 +533,20 @@ function formatTokenStat(
   return paint(text, mixColors(muted, accentColor, strength, "srgb"));
 }
 
-function composeUsageStats(budget: number, state: State, painter: StatuslinePainter): string {
-  if (budget <= 0) return "";
-  const { paint, space, dot } = painter;
+function composeTokenFlow(state: State, painter: StatuslinePainter): string {
+  const { paint, space } = painter;
   const { totals } = state;
-  const stats: string[] = [];
-
-  const tokenFlow = [
+  return [
     totals.input > 0 && formatTokenStat("↑", totals.input, state.tokenPulse?.input, cyan, state.tokenEstimated?.input, paint),
     totals.output > 0 && formatTokenStat("↓", totals.output, state.tokenPulse?.output, mint, state.tokenEstimated?.output, paint),
   ].filter(Boolean).join(space(1));
-  if (tokenFlow) stats.push(tokenFlow);
+}
+
+function composeUsageStats(budget: number, state: State, painter: StatuslinePainter): string {
+  if (budget <= 0) return "";
+  const { paint, dot } = painter;
+  const { totals } = state;
+  const stats: string[] = [];
 
   const hit = totals.latestCacheHit;
   if (hit === 0) stats.push(paint(`${ICONS.cache} 0%`, amber));
@@ -599,7 +602,7 @@ function composeQuotaBar(budget: number, state: State, painter: StatuslinePainte
   return "";
 }
 
-function composeWorkspaceAndQuota(room: number, leftRoom: number, width: number, state: State, painter: StatuslinePainter): [string, string] {
+function composeWorkspaceAndQuota(room: number, leftRoom: number, width: number, state: State, painter: StatuslinePainter, tokenWidth: number): [string, string] {
   const { paint, space, sep, dot } = painter;
   const fullPath = clean(state.path);
   const path = fullPath.split(/[/\\]/).filter(Boolean).at(-1) ?? fullPath;
@@ -612,7 +615,7 @@ function composeWorkspaceAndQuota(room: number, leftRoom: number, width: number,
   const statsBudget = width < 44 ? 0 : Math.max(0, room - leftFloor - (leftFloor ? 3 : 0));
 
   const usage = composeUsageStats(Math.min(statsBudget, Math.max(0, leftRoom - Math.min(leftFloor, Math.floor(leftRoom / 2)) - 3)), state, painter);
-  const quotaBudget = statsBudget - (usage ? visibleWidth(usage) + 2 : 0);
+  const quotaBudget = statsBudget - tokenWidth - (usage ? visibleWidth(usage) + 2 : 0);
   const right = composeQuotaBar(quotaBudget, state, painter);
   const usageGap = usage ? sep() : "";
 
@@ -722,11 +725,17 @@ export function renderStatusline(width: number, theme: Theme, state: State): str
   const machine = machineName && clean(state.path) && machineBudget >= 4
     ? painter.paint(truncateToWidth(machineName, machineBudget, "…"), muted) + painter.sep()
     : "";
-  const [workspace, quota] = composeWorkspaceAndQuota(room, workspaceRoom - visibleWidth(machine), width, state, painter);
+  const tokenFlow = composeTokenFlow(state, painter);
+  const tokenGap = painter.sep();
+  const tokenWidth = tokenFlow ? visibleWidth(tokenGap + tokenFlow) : 0;
+  const [workspace, quota] = composeWorkspaceAndQuota(room, workspaceRoom - visibleWidth(machine), width, state, painter, tokenWidth);
   const topLeft = workspace ? machine + workspace : "";
-  const [identity] = composePrimaryRow(room, { ...state, vimMode: undefined }, painter, quota);
+  const identityRoom = room - (quota ? visibleWidth(quota) + 2 : 0);
+  const showTokens = !!tokenFlow && identityRoom - tokenWidth >= 28;
+  const [identity] = composePrimaryRow(room - (showTokens ? tokenWidth : 0), { ...state, vimMode: undefined }, painter, quota);
+  const bottomLeft = showTokens ? identity + (identity ? tokenGap : "") + tokenFlow : identity;
   return [
     composeSplitRow(room, pad, painter, mode + (topLeft ? modeSep + topLeft : ""), telemetry),
-    composeSplitRow(room, pad, painter, identity, quota),
+    composeSplitRow(room, pad, painter, bottomLeft, quota),
   ];
 }

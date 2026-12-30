@@ -151,15 +151,15 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
 
   const [wideRow1, wideRow2] = renderStatusline(140, theme, baseState).map((l) => stripVTControlCharacters(l));
   assert.match(wideRow2, /anthropic\/claude-sonnet-4/);
-  assert.match(wideRow2, /█+░+\s+45k\/200k \(23%\)/);
+  assert.match(wideRow2, /█+░+\s+45k\/200k \(23%\) │ ↑30k ↓15k/);
   assert.match(wideRow1, /✓ Done/);
-  assert.match(wideRow1, /^ agent-kit · feature\/clean-code\* │ ↑30k ↓15k · ⚡ 82% · \$0\.14/);
+  assert.match(wideRow1, /^ agent-kit · feature\/clean-code\* │ ⚡ 82% · \$0\.14/);
   assert.match(wideRow1, /\uf2db 1/);
   assert.match(wideRow1, /\uf0ad 3/);
   assert.match(wideRow2, /\uf252 5h .*72%/);
   const [insertTop, insertBottom] = renderStatusline(140, theme, { ...baseState, vimMode: "insert" })
     .map(stripVTControlCharacters);
-  assert.match(insertTop, /INSERT.*agent-kit · feature\/clean-code\* │ ↑30k/);
+  assert.match(insertTop, /INSERT.*agent-kit · feature\/clean-code\* │ ⚡ 82%/);
   assert.doesNotMatch(insertBottom, /INSERT/);
   const [machineTop, machineBottom] = renderStatusline(140, theme, {
     ...baseState, vimMode: "insert", machineName: "pi-box",
@@ -228,7 +228,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     idle: { text: "◇ Idle 12s", tone: "muted" },
   }).map((l) => stripVTControlCharacters(l));
   assert.equal(meterPriorityRow1.length, 80);
-  assert.match(meterPriorityRow1, /32k\/200k \(16%\)/);
+  assert.match(meterPriorityRow1, /16%\)? │ ↑30k ↓15k/);
 
   // Verify Stopped/Error outcomes, live sparkline, and estimated token counters.
   const [stoppedRow1] = renderStatusline(100, theme, { ...baseState, outcome: "Stopped" }).map((l) =>
@@ -239,7 +239,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     stripVTControlCharacters(l),
   );
   assert.match(errorRow1, /✕ Error/);
-  const [runningRow1] = renderStatusline(120, theme, {
+  const [runningRow1, runningRow2] = renderStatusline(120, theme, {
     ...baseState,
     outcome: undefined,
     elapsed: undefined,
@@ -248,7 +248,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     tokenEstimated: { input: true, output: true },
   }).map((l) => stripVTControlCharacters(l));
   assert.match(runningRow1, /48 tok\/s.*▁▃▅▇/);
-  assert.match(runningRow1, /↑~30k ↓~15k/);
+  assert.match(runningRow2, /↑~30k ↓~15k/);
 
   // Verify empty path + git branch has no stray leading gap on Row 1.
   const [emptyPathRow2] = renderStatusline(80, theme, { ...baseState, path: "", branch: "main" }).map((l) =>
