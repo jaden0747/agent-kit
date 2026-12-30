@@ -1,6 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
+import { ensureFresh } from "./lib/navigation-state.ts";
 import { isCrgWriteDisabled, runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
 export { runCodeReviewGraph };
 
@@ -8,7 +9,7 @@ const LIMIT = Type.Optional(Type.Number({ minimum: 1, maximum: 50, description: 
 const MAX_CHARS = Type.Optional(Type.Number({ minimum: 500, maximum: 20000, description: "Char budget (default 4000)." }));
 const EXPAND = Type.Optional(Type.Boolean({ description: "Full JSON instead of compact lines." }));
 
-export function createCrgExtension(options: { run: CrgRun }) {
+export function createCrgExtension(options: { run: CrgRun; guard?: typeof ensureFresh }) {
   return function crg(pi: ExtensionAPI) {
     if (!isChildSession()) return;
 
@@ -28,7 +29,14 @@ export function createCrgExtension(options: { run: CrgRun }) {
         parameters,
         async execute(_toolCallId: string, params: CrgRequest, _signal, _onUpdate, ctx) {
           try {
-            const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly });
+            await options.guard?.(ctx.cwd, "crg", readOnly);
+            const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly: readOnly || !!options.guard });
+            if (options.guard && (text.startsWith(`[crg ${op} · commit-freshness: stale]`) || text.startsWith(`[crg ${op} · commit-freshness: incomplete]`))) {
+              throw new Error("The CRG index became stale or incomplete; retry to check recovery instructions.");
+            }
+            if (/^(?:No existing CRG index|Refusing to use unsafe CRG path|CRG \S+ failed:|CRG build (?:produced|did not create))/.test(text)) {
+              return { content: [{ type: "text", text }], details: { op, failed: true } };
+            }
             return { content: [{ type: "text", text }], details: { op } };
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -57,4 +65,4 @@ export function createCrgExtension(options: { run: CrgRun }) {
   };
 }
 
-export default createCrgExtension({ run: runCodeReviewGraph });
+export default createCrgExtension({ run: runCodeReviewGraph, guard: ensureFresh });

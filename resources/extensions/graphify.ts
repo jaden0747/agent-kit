@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { ensureFresh } from "./lib/navigation-state.ts";
 import {
   isGraphifyWriteDisabled,
   runGraphifyCli,
@@ -14,7 +15,7 @@ const LIMIT = Type.Optional(Type.Number({ minimum: 1, maximum: 50, description: 
 const MAX_CHARS = Type.Optional(Type.Number({ minimum: 500, maximum: 20000, description: "Char budget (default 4000)." }));
 const EXPAND = Type.Optional(Type.Boolean({ description: "Full JSON instead of compact lines." }));
 
-export function createGraphifyExtension(options: { run: GraphifyRun }) {
+export function createGraphifyExtension(options: { run: GraphifyRun; guard?: typeof ensureFresh }) {
   return function graphify(pi: ExtensionAPI) {
     let readOnly = false;
     pi.on("session_start", () => {
@@ -39,7 +40,14 @@ export function createGraphifyExtension(options: { run: GraphifyRun }) {
         parameters,
         async execute(_toolCallId: string, params: GraphifyRequest, _signal, _onUpdate, ctx) {
           try {
-            const text = await runGraphifyOperation(op, params, ctx.cwd, options.run, { readOnly });
+            await options.guard?.(ctx.cwd, "graphify", readOnly);
+            const text = await runGraphifyOperation(op, params, ctx.cwd, options.run, { readOnly: readOnly || !!options.guard });
+            if (options.guard && text.startsWith(`[graphify ${op} · freshness: stale]`)) {
+              throw new Error("The Graphify index became stale; retry to check recovery instructions.");
+            }
+            if (/^(?:No existing Graphify index|Refusing to use unsafe Graphify path|Graphify \S+ failed:|Graphify build (?:produced|did not create))/.test(text)) {
+              return { content: [{ type: "text", text }], details: { op, failed: true } };
+            }
             return { content: [{ type: "text", text }], details: { op } };
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
@@ -105,4 +113,4 @@ export function createGraphifyExtension(options: { run: GraphifyRun }) {
   };
 }
 
-export default createGraphifyExtension({ run: runGraphifyCli });
+export default createGraphifyExtension({ run: runGraphifyCli, guard: ensureFresh });

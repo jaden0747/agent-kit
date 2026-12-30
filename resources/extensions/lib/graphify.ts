@@ -80,6 +80,8 @@ interface GraphifyHyperedge {
 
 interface CachedGraph {
   mtimeMs: number;
+  ctimeMs: number;
+  ino: number;
   size: number;
   nodes: GraphifyNode[];
   nodesById: Map<string, GraphifyNode>;
@@ -194,7 +196,8 @@ function loadGraph(cwd: string): CachedGraph {
   }
 
   const cached = graphCache.get(indexPath);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size
+      && cached.ctimeMs === stat.ctimeMs && cached.ino === stat.ino) {
     graphCache.delete(indexPath);
     graphCache.set(indexPath, cached);
     return cached;
@@ -268,6 +271,8 @@ function loadGraph(cwd: string): CachedGraph {
 
   const entry: CachedGraph = {
     mtimeMs: stat.mtimeMs,
+    ctimeMs: stat.ctimeMs,
+    ino: stat.ino,
     size: stat.size,
     nodes,
     nodesById,

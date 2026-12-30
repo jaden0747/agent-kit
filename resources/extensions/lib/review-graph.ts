@@ -26,7 +26,8 @@ export function reviewRequest(prompt: string): string | undefined {
 const git: CrgRun = async (args, cwd) =>
   (await promisify(execFile)("git", ["--no-optional-locks", ...args], { cwd, timeout: 5000 })).stdout;
 
-export async function reviewGraph(cwd: string, task: string, run = runCodeReviewGraph, vcs = git, isRepo = isGitRepo) {
+export async function reviewGraph(cwd: string, task: string, run = runCodeReviewGraph, vcs = git, isRepo = isGitRepo,
+  { preflighted = false } = {}) {
   try {
     const dirStatus = crgDirStatus(cwd);
     if (dirStatus === "unsafe") return;
@@ -35,7 +36,11 @@ export async function reviewGraph(cwd: string, task: string, run = runCodeReview
     let refresh = false;
     let action: "checked" | "updated" | "built" = "checked";
     let changes = "";
-    if (dirStatus === "missing") {
+    if (preflighted) {
+      // The shared preflight already established freshness; dirty paths only scope the query.
+      if (dirStatus !== "ready") return;
+      changes = await vcs(["status", "--porcelain=v1", "--no-renames", "-z"], cwd);
+    } else if (dirStatus === "missing") {
       if (!isRepo(cwd) || isCrgWriteDisabled(task)) return;
       await call(["build", "--no-follow-symlinks", "--quiet"]);
       if (crgDirStatus(cwd) !== "ready" || await status() !== "current") return;

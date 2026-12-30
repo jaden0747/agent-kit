@@ -142,14 +142,14 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 
 For optional graph navigation, online install/update attempts CRG and Graphify setup when `uv` is available; offline runs skip installation. Retry with `node kit.mjs install-crg` or `node kit.mjs install-graphify`. Existing installations and indexes can be used offline. See the [graph guide](code-review-graph.html) for index setup, options, and troubleshooting.
 
-In `auto` or `semantic`, use an existing usable Graphify index for broad discovery and CRG for review or impact; use LSP for precise symbols. Graph results are leads: verify against source and tests, and fall back to targeted search when data or tools are unavailable. See [workflow](workflow.md) for role-specific routing.
+Scout automatically queries Graphify for qualifying discovery requests. Worker checks LSP readiness before edits to existing source targets and reports diagnostics for changed files afterward. If a required graph or LSP check fails, the agent pauses affected work, tries permitted repository-documented recovery, and verifies the result. If it cannot recover, you choose whether to retry, continue unverified, or cancel; agents do not silently switch tools. See [recovery and user decisions](workflow.md#recovery-and-user-decisions) for the exact messages.
+
+Use an existing usable Graphify index for broad discovery and CRG for review or impact; use LSP for precise symbols. Graph results are leads: verify successful results against source and tests. If a required provider is unavailable, unverified, or fails, follow recovery and user decisions rather than falling back silently. See [workflow](workflow.md) for role-specific routing.
 
 :::split
-:::card Advisory Navigation Modes (`workflow.ts`)
-- `/navigation [auto|text|semantic|off]` — Session-local advisory mode. Flags repeated lookups, large reads (>8,000 chars), and LSP failures without blocking calls.
-- `/navigation stats` — Reports `grep`/`find`/`ls` counts, bounded vs unbounded reads, LSP calls, and estimated result tokens.
-- `/navigation reset` — Clears counters for the current session.
-- Benchmark workers can pin a mode by placing `[kit-navigation:auto|text|semantic|off]` on its own line and inspect active status via `kit_worker_status`.
+:::card Automatic Navigation (`workflow.ts`)
+
+Navigation is automatic: LSP syncs and graph indexes are checked before queries. Edits trigger batched refreshes of existing indexes unless read-only or opted out of updates. While recovery is pending, edits and unauthorized shell commands are paused until verification succeeds or the user decides. The local JSONL audit records query attempts and results separately from refreshes.
 :::
 :::card Project Memory & Checklists (`workflow.ts`)
 - **Project Memory:** `/project-memory add <note>` or `remember: <note>` stores durable per-directory notes in `~/.pi/agent/memory` (max 30 notes per directory; up to 1,200 chars ranked by word overlap are injected into prompts). Inspect with `/project-memory` or wipe with `/project-memory clear`. Never store secrets.

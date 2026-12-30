@@ -70,18 +70,18 @@ You can also run `node kit.mjs install-crg` manually (`uv tool install code-revi
 Ensure the CLI is on PATH and restart Pi. `doctor` checks its version without failing if unavailable.
 Offline installs skip CRG installation; existing indexes stay queryable offline.
 
-Inside a git repository root, `crg_*` tools and review/blast-radius preflight auto-build a
-missing local index and auto-update stale/incomplete indexes unless the request is read-only
-or opted out (`--no-crg-update`, `--no-crg-build`, or `--no-crg`). You can still run
-`code-review-graph build` manually. Reviewer can query callers, callees, impact and tests,
-then fall back to targeted source search. Scout handles Graphify discovery. Main delegates
-these tasks and has no active graph or LSP tools.
+Main delegates code navigation: Scout automatically queries Graphify for qualifying
+discovery requests, Reviewer uses CRG for impact and review, and Worker checks LSP
+readiness before editing existing source targets and reports diagnostics after edits.
+Verify graph leads against source and tests.
 
-In `/navigation auto` or `semantic`, use an existing, usable Graphify `graphify-out/graph.json`
-for architecture, onboarding, broad explanations and docs. Prefer CRG for impact, dependencies,
-refactors and reviews. Use both only for distinct questions. Use LSP for precise symbols,
-verify against source/tests and fall back to search for missing or stale data.
-`/skill:call-graph` keeps its own first-turn probe and lookup order.
+The kit checks freshness before graph queries and can refresh existing indexes, but never
+auto-builds a missing index. If navigation fails, the agent pauses affected work, follows
+applicable repository recovery docs within its permissions, and verifies the result. If
+that fails, is unavailable, or needs approval, the user decides whether to retry, continue
+unverified, or cancel. There is no silent fallback to another tool or to source search.
+See [automatic code navigation](docs/workflow.md#automatic-code-navigation) for the exact
+decision syntax, read-only behavior, and audit command.
 
 ## Safety model
 
@@ -109,7 +109,7 @@ dependencies and run without `npm install`. See [`AGENTS.md`](AGENTS.md) and
 - [Installer, backups, drift & capture](docs/installer.md) — install/update contract, `--dry-run`,
   `status`, `doctor`, `kit.json` schema, Windows tips, Ponytail, and Codex `imageGeneration`.
 - [Coding workflow (Pi 1.10)](docs/workflow.md) — LSP servers, static tool profiles,
-  `/project-memory`, `/checklist`, `/taskbox`, `/navigation`, and native/external subagents.
+  automatic navigation, `/project-memory`, `/checklist`, `/taskbox`, and native/external subagents.
 - [Statusline, dashboard & notifications](docs/statusline-and-dashboard.md) — live footer, quotas,
   idle compaction, `/dashboard` estimates, and `PI_KIT_NOTIFY_AFTER`.
 - [Herdr TUI & Herdr Core](docs/herdr.md) — `repair-herdr`, tab placement, `config.toml` sync, and

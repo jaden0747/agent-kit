@@ -1271,16 +1271,12 @@ $env:PI_KIT_NOTIFY_AFTER = '60'; pi.cmd</code></pre><figcaption>Enable 60-second
 <div class="hd-table compact"><table><thead><tr><th>Language</th><th>Server</th><th>Manual Install Command</th><th>Notes</th></tr></thead><tbody><tr><td>Python</td><td>Pyright</td><td><code>/lsp install pyright</code></td><td>Managed under <code>~/.pi/agent/lsp/</code></td></tr><tr><td>C / C++</td><td><code>clangd</code></td><td><code>/lsp install clangd</code></td><td>Uses <code>PATH</code> or managed release; generate <code>compile_commands.json</code></td></tr><tr><td>TypeScript / JavaScript</td><td>VTSLS + TypeScript</td><td><code>/lsp install vtsls</code></td><td>Semantic navigation and diagnostics</td></tr><tr><td>Bash &amp; <code>.sh</code></td><td>Bash Language Server</td><td><code>/lsp install bashls</code></td><td>Excludes PowerShell scripts</td></tr></tbody></table></div>
 <h3>Navigation Modes, Project Memory &amp; Branch Checklists</h3>
 <p>For optional graph navigation, online install/update attempts CRG and Graphify setup when <code>uv</code> is available; offline runs skip installation. Retry with <code>node kit.mjs install-crg</code> or <code>node kit.mjs install-graphify</code>. Existing installations and indexes can be used offline. See the <a href="code-review-graph.html">graph guide</a> for index setup, options, and troubleshooting.</p>
-<p>In <code>auto</code> or <code>semantic</code>, use an existing usable Graphify index for broad discovery and CRG for review or impact; use LSP for precise symbols. Graph results are leads: verify against source and tests, and fall back to targeted search when data or tools are unavailable. See <a href="workflow.md">workflow</a> for role-specific routing.</p>
+<p>Scout automatically queries Graphify for qualifying discovery requests. Worker checks LSP readiness before edits to existing source targets and reports diagnostics for changed files afterward. If a required graph or LSP check fails, the agent pauses affected work, tries permitted repository-documented recovery, and verifies the result. If it cannot recover, you choose whether to retry, continue unverified, or cancel; agents do not silently switch tools. See <a href="workflow.md#recovery-and-user-decisions">recovery and user decisions</a> for the exact messages.</p>
+<p>Use an existing usable Graphify index for broad discovery and CRG for review or impact; use LSP for precise symbols. Graph results are leads: verify successful results against source and tests. If a required provider is unavailable, unverified, or fails, follow recovery and user decisions rather than falling back silently. See <a href="workflow.md">workflow</a> for role-specific routing.</p>
 <div class="split">
 <article class="card">
-<h3>Advisory Navigation Modes (<code>workflow.ts</code>)</h3>
-<ul>
-  <li><code>/navigation [auto|text|semantic|off]</code> — Session-local advisory mode. Flags repeated lookups, large reads (&gt;8,000 chars), and LSP failures without blocking calls.</li>
-  <li><code>/navigation stats</code> — Reports <code>grep</code>/<code>find</code>/<code>ls</code> counts, bounded vs unbounded reads, LSP calls, and estimated result tokens.</li>
-  <li><code>/navigation reset</code> — Clears counters for the current session.</li>
-  <li>Benchmark workers can pin a mode by placing <code>[kit-navigation:auto|text|semantic|off]</code> on its own line and inspect active status via <code>kit_worker_status</code>.</li>
-</ul>
+<h3>Automatic Navigation (<code>workflow.ts</code>)</h3>
+<p>Navigation is automatic: LSP syncs and graph indexes are checked before queries. Edits trigger batched refreshes of existing indexes unless read-only or opted out of updates. While recovery is pending, edits and unauthorized shell commands are paused until verification succeeds or the user decides. The local JSONL audit records query attempts and results separately from refreshes.</p>
 </article>
 <article class="card">
 <h3>Project Memory &amp; Checklists (<code>workflow.ts</code>)</h3>

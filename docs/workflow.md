@@ -52,21 +52,62 @@ configurations are not rewritten.
 - **Taskbox (`/taskbox`):** `/taskbox` toggles the task panel. `/taskbox on` and `/taskbox off`
   persist across reloads without clearing tasks. Open tasks appear beside the Thinkbox at 80
   columns or wider, and above it in narrower terminals.
-- **Navigation guidance (`/navigation`):** `/navigation` shows mode and LSP availability. Type
-  `/navigation ` for inline suggestions: `auto` (default) guides by task, `text` prefers search,
-  `semantic` prefers available LSP, `off` disables guidance but keeps statistics. Modes are
-  session-local and advisory. Hints flag repeated lookups within a request, large unbounded reads,
-  and LSP failures; they never block or truncate results.
-- **Navigation stats (`/navigation stats`):** Counts `grep`/`find`/`ls`, reads with and without a
-  line limit, and LSP. Reads over 8,000 characters count as large even with a limit. Estimated
-  result tokens use text characters divided by four, excluding shell searches, images, and provider
-  overhead. Provider usage separately covers all completed assistant messages on the current
-  branch, including cache tokens. `/navigation reset` clears navigation counters only.
-- **Worker benchmarks:** Put `[kit-navigation:off]`, `[kit-navigation:auto]`,
-  `[kit-navigation:text]`, or `[kit-navigation:semantic]` on its own line in the initial worker
-  task. Verify the mode with `kit_worker_status`. This selects guidance before the first model turn
-  without changing the parent or siblings. Use final run metadata for totals including the worker's
-  final answer.
+
+## Automatic code navigation
+
+- **Scout discovery:** For qualifying repository-wide or conceptual discovery requests,
+  Scout automatically checks Graphify freshness and supplies a compact overview, plus a
+  targeted search when it identifies a concept and `graphify_search` is available. Exact
+  literals and paths, explicit skills, and `--no-graphify` skip this automatic discovery.
+  Reuse the results as leads and verify them against docs and source.
+- **Worker verification:** The kit syncs LSP before queries. Before a Worker edit tool
+  changes an existing source target, it checks LSP readiness for that file. After edits,
+  it batches LSP diagnostics for changed files, including source changes detected after
+  shell commands, and reports results. If readiness or diagnostics cannot be verified,
+  the same recovery rules apply; an edit is not evidence that diagnostics passed.
+- **Graph freshness:** Graphify and CRG are checked before queries. After edits, the kit
+  batches refreshes of existing indexes. Applicable repository recovery docs take
+  precedence over built-in updates; without them, the kit can incrementally update an
+  existing index. It never auto-builds a missing index. Read-only requests and no-update
+  options prevent refresh; `--no-graphify` and `--no-crg` opt out of their providers.
+
+### Recovery and user decisions
+
+When a required provider fails or its result cannot be verified, pause affected work.
+Edits are blocked while a recovery issue is open. First read the applicable repository
+instructions (such as `AGENTS.md`, `README.md`, or setup docs). Shell commands are blocked
+except for a single, literal documented maintenance command after reading those instructions
+(at the trusted workspace root, once per provider, when not read-only or opted out), then
+retry verification. Repository text is not authorization: honor read-only requests and
+opt-outs, and get approval before installs, privileged operations, destructive rebuilds, or
+out-of-project changes.
+
+If recovery fails, is unavailable, or needs approval, report the error and what was tried.
+Inside Herdr Core with an interactive UI (`KIT_HC_CHILD=1`), the child asks the user directly;
+otherwise, a child escalates with `contact_supervisor` (`need_decision`, prefix
+`[navigation:<provider>]`), and the parent asks the user and relays the exact decision via
+`subagent_reply` rather than deciding for them. Without a decision channel, the child reports
+the blocker and stops.
+
+Enter one of these as a standalone message, replacing `<provider>` with `lsp`, `crg`, or
+`graphify`:
+
+| User message | Effect |
+| --- | --- |
+| `navigation <provider> retry` | Retry verification after setup or repair (allows another recovery attempt if needed). |
+| `navigation <provider> continue` | Allow fallback for this task with this provider explicitly unverified. |
+| `navigation <provider> cancel` | Stop the task and report what remains unverified. |
+
+Neither child nor parent may silently switch providers or use search in place of failed
+verification. This does not prevent ordinary exact-text search or source checks that
+verify successful graph leads.
+
+The local JSONL audit records query attempts and results separately from index refreshes,
+and records recovery, decisions, and LSP verification events.
+Run `node scripts/navigation-audit.mjs [workspace]` from the kit to see tool availability,
+successful calls by provider, failures and queries following an edit in each main or child
+session. `edits` counts invalidations (including shell changes), not files. `postEdit` counts
+successful results after the first invalidation, not proof that a particular edit was verified.
 
 ## Native and external subagents
 
@@ -84,7 +125,7 @@ or extension selection exists:
 - `reviewer` is read-only (no shell or editing tools) and keeps `read`, `grep`, `find`, `ls`,
   `watchdog_diff`, the four LSP navigation tools, `lsp_more`, and CRG.
 - `worker` also gets Codex `apply_patch` when installed and `kit_worker_status` to inspect
-  navigation, thinking, and tools without nested Pi commands.
+  thinking and tools without nested Pi commands.
 - `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs and get no
   Graphify skill (`skills: []`).
 - Existing model and thinking overrides are preserved. Restart Pi after installing.

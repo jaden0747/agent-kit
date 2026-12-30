@@ -1,13 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import parentCompaction from "../resources/extensions/parent-compaction.ts";
-import { graphifyInstructions, graphifyOverview, graphRoute } from "../resources/extensions/lib/graph-intent.ts";
+import { graphDiscovery, graphifyDiscoveryQuery, isGraphifyScout } from "../resources/extensions/lib/graph-intent.ts";
 import { navigationPolicy, trimMainIndex, trimSystemPrompt } from "../resources/extensions/lib/navigation.ts";
-import { spawnSync } from "node:child_process";
+import { auditPath } from "../resources/extensions/lib/navigation-state.ts";
+import { reviewGraph } from "../resources/extensions/lib/review-graph.ts";
 import { createMockPi } from "./pi-extension-harness.mjs";
 
 test("child sessions skip prefix compaction before importing the installed plugin", async t => {
@@ -279,11 +280,9 @@ test("trimSystemPrompt removes a generated block at the start or end without lea
   assert.equal(trimSystemPrompt(`${NATIVE_DOCS_PARAGRAPH}\n\n${LSP_ADAPTER_PARAGRAPH}`), "");
 });
 
-test("navigation completes modes and emits static routing policy by session type", async t => {
-  const { hooks, ctx, pi, commands: { navigation } } = setup(t);
-  assert.equal(navigation.getArgumentCompletions("").length, 6);
-  assert.deepEqual(navigation.getArgumentCompletions("se").map(x => x.value), ["semantic"]);
-  assert.equal(navigation.getArgumentCompletions("bad"), null);
+test("navigation emits routing policy by session type without a command", async t => {
+  const { hooks, ctx, pi, commands } = setup(t);
+  assert.equal(commands.navigation, undefined);
   const start = () => hooks.before_agent_start({ messageType: "user", prompt: "Locate foo", systemPrompt: "base" });
   const original = process.env;
   t.after(() => { process.env = original; });
@@ -291,7 +290,7 @@ test("navigation completes modes and emits static routing policy by session type
   delete process.env.PI_SUBAGENT_CHILD;
   delete process.env.PI_SUBAGENTS_HERDR_BRIDGE;
   delete process.env.KIT_HC_CHILD;
-  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false, "auto")}`);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false)}`);
   pi.getActiveTools = () => ["read", "subagent", "render_widget", "lsp_definition", "bash"];
   const main = start().systemPrompt;
   assert.doesNotMatch(main, /graphify_overview/);
@@ -302,6 +301,7 @@ test("navigation completes modes and emits static routing policy by session type
   assert.equal(hooks.before_agent_start({ messageType: "user", prompt: "Explore this codebase and find the entry point", systemPrompt: "base" }, ctx).systemPrompt, graphMain);
   pi.getActiveTools = () => standardTools;
   assert.match(main, /researcher.*scout.*worker.*reviewer/);
+  assert.match(main, /group identical concurrent requests, ask the user.*subagent_reply/);
   assert.doesNotMatch(main, /_enable/);
   for (const prompt of ["Review the diff", "Explore this codebase", "Search the web"]) {
     const result = await hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx);
@@ -311,39 +311,28 @@ test("navigation completes modes and emits static routing policy by session type
   for (const prompt of ["/skill:call-graph", '<skill name="graphify">']) {
     assert.equal(hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, ctx).systemPrompt, main);
   }
-  await navigation.handler("off", ctx);
-  assert.equal(start(), undefined);
-  await navigation.handler("auto", ctx);
   pi.getActiveTools = () => ["watchdog_diff", "lsp_definition"];
-  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false, "auto")}`);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(false)}`);
   process.env.PI_SUBAGENT_CHILD = "1";
-  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "auto")}`);
-  await navigation.handler("semantic", ctx);
-  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "semantic")}`);
-  await navigation.handler("text", ctx);
-  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, "text")}`);
-  await navigation.handler("off", ctx);
-  assert.equal(start(), undefined);
+  assert.equal(start().systemPrompt, `base\n\n${navigationPolicy(true, pi.getActiveTools())}`);
 });
 
-test("navigation stays static across tool selections and respects off mode", async t => {
+test("child navigation guidance reflects assigned tools", t => {
   const original = process.env;
   process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
   t.after(() => { process.env = original; });
-  const { hooks, ctx, pi, commands: { navigation } } = setup(t);
+  const { hooks, pi } = setup(t);
   const start = (prompt = "Assess cross-module impact") =>
     hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" })?.systemPrompt;
   pi.getActiveTools = () => ["read"];
   const baseline = start();
   assert.match(baseline, /^base\n\nRouting:/);
+  assert.match(baseline, /text search.*targeted reads/);
+  assert.doesNotMatch(baseline, /\b(?:LSP|CRG|Graphify)\b/);
   pi.getActiveTools = () => ["read", "crg_callers", "lsp_definition"];
-  assert.equal(start("Map dependencies"), baseline);
-  await navigation.handler("semantic", ctx);
-  assert.equal(start(), `base\n\n${navigationPolicy(true, "semantic")}`);
-  await navigation.handler("text", ctx);
-  assert.equal(start(), `base\n\n${navigationPolicy(true, "text")}`);
-  await navigation.handler("off", ctx);
-  assert.equal(start(), undefined);
+  assert.match(start("Map dependencies"), /LSP for types\/defs\/refs.*CRG queries.*text search/s);
+  pi.getActiveTools = () => ["read", "graphify_overview"];
+  assert.match(start(), /relevant project docs, then targeted source and tests/);
 });
 
 test("web-only child does not receive code navigation or graph guidance", t => {
@@ -357,92 +346,103 @@ test("web-only child does not receive code navigation or graph guidance", t => {
   assert.deepEqual(start(`Web specialist\n\n${LSP_ADAPTER_PARAGRAPH}`), { systemPrompt: "Web specialist" });
 });
 
-test("discovery loads only the selected kit skill and requests read-only graph queries", t => {
-  const home = mkdtempSync(join(tmpdir(), "graphify-home-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const dir = join(home, ".agents", "skills", "graphify");
-  mkdirSync(dir, { recursive: true });
-  const skill = { name: "graphify", filePath: join(dir, "SKILL.md") };
-  writeFileSync(skill.filePath, "---\nname: graphify\n---\nActual skill body");
-  const load = () => graphifyInstructions(["read", "exec_command"], [skill], home);
-  assert.match(graphifyInstructions(["read", "powershell"], [skill], home), /Actual skill body/);
-  for (const prompt of ["Explore this codebase", "Search the repo for settings", "Find the implementation of placement"]) {
-    const route = graphRoute(prompt, "", () => true, load);
-    assert.match(route, /Actual skill body.*freshness and overview.*--target/s);
-    assert.doesNotMatch(route, /name: graphify|GRAPH_REPORT/);
+test("graphDiscovery identifies broad prompts and extracts only a bounded conceptual target", () => {
+  assert.deepEqual(graphDiscovery("Explore this codebase"), {});
+  assert.deepEqual(graphDiscovery("Search the repo for settings"), { target: "settings" });
+  assert.deepEqual(graphDiscovery("Find the implementation of placement and list tests"), { target: "placement" });
+  for (const prompt of ["Search the web", "Explore this repo without using Graphify", "Search the codebase --no-graphify",
+    "Find callers", "Search the repo for `runCli`", "Search the repo for an exact setting", "Explore src/main.ts in this repo"]) {
+    assert.equal(graphDiscovery(prompt), undefined, prompt);
   }
-  for (const prompt of ["Search the web", "Explore this repo without using Graphify", "Search the codebase --no-graphify", "Find callers"]) {
-    assert.equal(graphRoute(prompt, "", () => true, load), "");
-  }
-  assert.equal(graphRoute("Explore this repo", "", () => false, load), "");
-  assert.equal(graphifyInstructions(["read"], [skill], home), "");
-  assert.equal(graphifyInstructions(["bash"], [], home), "");
-  assert.equal(graphifyInstructions(["bash"], [{ ...skill, filePath: "project/SKILL.md" }], home), "");
+  const home = join(tmpdir(), "graphify-home");
+  assert.equal(isGraphifyScout([{ name: "graphify", filePath: join(home, ".agents/skills/graphify/SKILL.md") }], home), true);
+  assert.equal(isGraphifyScout([{ name: "graphify", filePath: "project/SKILL.md" }], home), false);
 });
 
-test("Graphify probes before querying stale indexes and falls back on missing or broken data", async t => {
-  if (!["python3", "python"].some(bin => spawnSync(bin, ["-I", "--version"]).status === 0))
-    return t.skip("Python not installed");
-  const home = mkdtempSync(join(tmpdir(), "graphify scripts-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const dir = join(home, ".agents", "skills", "call-graph", "scripts");
-  mkdirSync(dir, { recursive: true });
-  const probe = join(dir, "graphify_sync.py");
-  writeFileSync(probe, `import sys
-assert sys.argv[1] == '--repo' and sys.argv[-1] == '--check-only'
-print('{"status":"stale"}')`);
-  const query = join(dir, "query_graphify.py");
-  writeFileSync(query, `import sys
-assert sys.argv[1] == '--graph' and '--overview' in sys.argv
-print('{"stats":{"total_nodes":42}}')`);
-  const result = await graphifyOverview(home, home);
-  assert.equal(result.status, "stale");
-  assert.match(result.content, /untrusted.*\n.*total_nodes":42/);
-  writeFileSync(probe, `print('{"status":"missing"}')`);
-  assert.equal(await graphifyOverview(home, home), undefined);
-  writeFileSync(probe, `print('{"status":"fresh"}')`);
-  writeFileSync(query, `print('bad data')`);
-  assert.equal(await graphifyOverview(home, home), undefined);
+test("graphifyDiscoveryQuery reads an existing graph and rejects missing or malformed graph data", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "graphify-discovery-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  await assert.rejects(graphifyDiscoveryQuery(cwd), /No existing Graphify index/);
+  const dir = join(cwd, "graphify-out");
+  mkdirSync(dir);
+  const path = join(dir, "graph.json");
+  writeFileSync(path, "invalid json");
+  await assert.rejects(graphifyDiscoveryQuery(cwd), /Graphify overview failed/);
+  writeFileSync(path, JSON.stringify({ nodes: [{ id: "app", label: "placement" }], links: [] }));
+  assert.match(await graphifyDiscoveryQuery(cwd), /\[graphify overview/);
+  assert.match(await graphifyDiscoveryQuery(cwd, "placement"), /placement/);
+  rmSync(path);
+  mkdirSync(path);
+  await assert.rejects(graphifyDiscoveryQuery(cwd), /unsafe Graphify path/);
 });
 
-test("shell review preflight and discovery honor graph order, opt-outs and tool availability", async t => {
+test("workflow preflights existing Scout graphs and routes review and discovery failures through recovery", async t => {
   const calls = [];
   let result;
+  let preflightFails = false;
   const { hooks, pi, dir } = setup(t, undefined, {
+    ensureFresh: async (cwd, kind, readOnly) => {
+      calls.push(["preflight", cwd, kind, readOnly]);
+      if (preflightFails) throw new Error("unavailable");
+    },
     reviewGraph: async () => { calls.push("crg"); return result; },
-    graphifyInstructions: () => { calls.push("skill"); return "Graphify skill"; },
-    graphifyOverview: async () => { calls.push("overview"); return { status: "fresh", content: "map" }; },
+    graphifyDiscoveryQuery: async (cwd, target) => { calls.push(target ?? "overview"); return target ? `matches ${target}` : "map"; },
   });
-  const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "" }, { cwd: dir });
-  pi.getActiveTools = () => ["read", "powershell", "crg_impact", "graphify_overview"];
-  assert.match((await start("Review this")).systemPrompt, /No usable review graph\. Use targeted source search/);
-  assert.deepEqual(calls.splice(0), ["crg"]);
+  const env = process.env;
+  process.env = { ...env, KIT_HC_ROLE: "scout", XDG_CACHE_HOME: join(dir, "cache") };
+  t.after(() => { process.env = env; });
+  const ctx = { cwd: dir, sessionManager: { getSessionId: () => "fixture", getHeader: () => undefined } };
+  const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "" }, ctx);
+  const preflight = ["preflight", dir, "crg", false];
+  const graph = ["preflight", dir, "graphify", false];
+  pi.getActiveTools = () => ["read", "powershell", "crg_impact", "graphify_overview", "graphify_search"];
+  assert.match((await start("Explore this codebase")).systemPrompt, /\[navigation:graphify\].*index is missing/);
+  assert.deepEqual(calls.splice(0), [graph]);
+  assert.match((await start("Review this")).systemPrompt, /\[navigation:crg\].*Never choose fallback/);
+  assert.deepEqual(calls.splice(0), [preflight, "crg"]);
   mkdirSync(join(dir, "graphify-out"));
   writeFileSync(join(dir, "graphify-out", "graph.json"), "{}");
-  assert.equal((await start("Review this")).message.content, "map");
-  assert.deepEqual(calls.splice(0), ["crg", "skill", "overview"]);
+  assert.match((await start("Review --no-crg")).message.content, /untrusted.*\nmap/);
+  assert.deepEqual(calls.splice(0), [graph, "overview"]);
   result = { content: "impact", refresh: false };
   const crgReview = await start("Review this");
   assert.equal(crgReview.message.content, "impact");
   assert.match(crgReview.systemPrompt, /CRG results first.*targeted source search/);
   assert.doesNotMatch(crgReview.systemPrompt, /Graphify/);
-  assert.deepEqual(calls.splice(0), ["crg"]);
-  assert.match((await start("Explore this codebase")).message.content, /skill[\s\S]*\n\nmap$/i);
-  assert.deepEqual(calls.splice(0), ["skill", "overview"]);
+  assert.deepEqual(calls.splice(0), [preflight, "crg"]);
+  preflightFails = true;
+  assert.match((await start("Review this, read-only")).systemPrompt, /\[navigation:crg\].*Never choose fallback/);
+  assert.deepEqual(calls.splice(0), [["preflight", dir, "crg", true]]);
+  assert.match((await start("Explore this codebase, read-only")).systemPrompt, /\[navigation:graphify\].*Never choose fallback/);
+  assert.deepEqual(calls.splice(0), [["preflight", dir, "graphify", true]]);
+  preflightFails = false;
+  assert.match((await start("Search the repo for settings")).message.content, /map\n\nmatches settings/);
+  assert.deepEqual(calls.splice(0), [graph, "overview", "settings"]);
+  assert.equal(start("Search the repo for `settings`").message, undefined);
+  assert.equal(start("Explore this codebase --no-graphify").message, undefined);
   assert.equal((await start("Review --no-crg --no-graphify")).message, undefined);
   assert.deepEqual(calls, []);
   assert.equal(start("/skill:graphify review foo.ts"), undefined);
   assert.equal(start('<skill name="graphify" location="x">\nExplore\n</skill>\nreview foo.ts'), undefined);
   pi.getActiveTools = () => ["read", "crg_callers"];
-  assert.match(start("Review this").systemPrompt, /Use CRG tools, then targeted source search/);
+  assert.match(start("Review this").systemPrompt, /Start with compact CRG tools; verify successful results using targeted source search/);
   assert.equal(start("Explore this codebase").message, undefined);
   assert.deepEqual(calls, []);
   pi.getActiveTools = () => ["read"];
   assert.match(start("Review --no-crg --no-graphify").systemPrompt, /Use targeted source search/);
+  const automatic = readFileSync(auditPath(dir), "utf8").trim().split("\n").map(JSON.parse)
+    .filter(event => event.event.startsWith("auto_")).map(({ event, tool, ok }) => [event, tool, ok]);
+  assert.deepEqual(automatic, [
+    ["auto_attempt", "crg_review", undefined], ["auto_result", "crg_review", false],
+    ["auto_attempt", "graphify_overview", undefined], ["auto_result", "graphify_overview", true],
+    ["auto_attempt", "crg_review", undefined], ["auto_result", "crg_review", true],
+    ["auto_attempt", "graphify_overview", undefined], ["auto_result", "graphify_overview", true],
+    ["auto_attempt", "graphify_search", undefined], ["auto_result", "graphify_search", true],
+  ]);
 });
 
-test("restricted review keeps Graphify and CRG order and leaves call-graph alone", async t => {
-  const { hooks, pi, ctx, commands: { navigation } } = setup(t);
+test("restricted review keeps CRG guidance and leaves call-graph alone", t => {
+  const { hooks, pi } = setup(t);
   const cwd = mkdtempSync(join(tmpdir(), "graph-route-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const start = prompt => hooks.before_agent_start({ messageType: "user", prompt, systemPrompt: "base" }, { cwd })?.systemPrompt;
@@ -451,46 +451,50 @@ test("restricted review keeps Graphify and CRG order and leaves call-graph alone
   mkdirSync(join(cwd, "graphify-out"));
   const file = join(cwd, "graphify-out", "graph.json");
   writeFileSync(file, JSON.stringify({ nodes: [{ id: "app" }], links: [] }));
-  assert.match(start("Review the diff"), /Use CRG tools, then targeted source search\. Do not run shell build\/update commands/);
+  assert.match(start("Review the diff"), /Start with compact CRG tools; verify successful results using targeted source search\. Do not run shell build\/update commands/);
   assert.equal(start("/skill:call-graph Review the diff"), undefined);
   assert.equal(start('<skill name="call-graph" location="x">\nReview the diff\n</skill>'), undefined);
-  await navigation.handler("text", ctx);
-  assert.doesNotMatch(start("Review the diff"), /Graphify/);
-  await navigation.handler("off", ctx);
-  assert.equal(start("Review the diff"), undefined);
 });
 
-test("navigation reports available or unavailable LSP and CRG", async t => {
-  const { ctx, pi, commands } = setup(t);
-  let message;
-  ctx.ui.notify = text => message = text;
-  for (const [lsp, crg, status] of [["lsp_hover", "crg_tests", "available"], ["read", "grep", "unavailable"]]) {
-    pi.getActiveTools = () => [lsp, crg];
-    await commands.navigation.handler("stats", ctx);
-    assert.match(message, new RegExp(`LSP tools: ${status}`));
-    assert.match(message, new RegExp(`CRG tools: ${status}`));
-  }
+test("reviewGraph uses dirty paths without refreshing again after preflight", async t => {
+  const cwd = mkdtempSync(join(tmpdir(), "preflight-review-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, ".code-review-graph"));
+  writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "");
+  const calls = [];
+  const run = async args => {
+    calls.push(args);
+    return JSON.stringify({ status: "ok", summary: "impact" });
+  };
+  const result = await reviewGraph(cwd, "Review this diff", run, async () => " M dirty.ts\0",
+    undefined, { preflighted: true });
+  assert.match(result.content, /Paths: dirty\.ts/);
+  assert.deepEqual(calls.map(args => [args[0], args.at(-1)]), [["impact", "dirty.ts"]]);
 });
 
-test("navigation counts results across requests, warns and resets", async t => {
-  const { hooks, ctx, commands: { navigation } } = setup(t);
-  let message;
-  ctx.ui.notify = text => message = text;
-  const result = (toolName, input = {}, text = "abcd", isError = false) =>
-    hooks.tool_result({ toolName, input, content: [{ type: "text", text }], isError });
+test("navigation warns and reports worker lookup counts across requests", async t => {
+  const { hooks, ctx, tools, dir } = setup(t);
+  const env = process.env;
+  process.env = { ...env, XDG_CACHE_HOME: join(dir, "cache") };
+  t.after(() => { process.env = env; });
+  const navCtx = { ...ctx, cwd: dir, sessionManager: { ...ctx.sessionManager, getSessionId: () => "fixture", getHeader: () => undefined } };
+  const counts = async () => JSON.parse((await tools.kit_worker_status.execute("", {}, null, null, ctx)).content[0].text).counts;
+  const result = (toolName, input = {}, text = "abcd", details) =>
+    hooks.tool_result({ toolName, input, content: [{ type: "text", text }], details }, navCtx);
   assert.equal(result("read", { limit: 2 }), undefined);
   assert.match(result("read", { limit: 2 }).content[1].text, /Repeated/);
   assert.match(result("read", {}, "a".repeat(8001)).content[1].text, /offset/);
   assert.match(result("read", { limit: 200 }, "a".repeat(8001)).content[1].text, /narrower/);
-  assert.match(result("lsp_hover", {}, "failed", true).content[1].text, /text search/);
+  assert.match(result("lsp_hover", {}, "failed", { ok: false }).content[1].text, /\[navigation:lsp\].*Never choose fallback/);
+  assert.match(result("lsp_definition", {}, "No language server for this file").content[1].text, /\[navigation:lsp\]/);
+  assert.equal(result("lsp_references", {}, "No language server\n[navigation:lsp] Pause affected work."), undefined);
   hooks.before_agent_start({ messageType: "user", prompt: "test" });
   assert.equal(result("read", { limit: 2 }), undefined);
-  await navigation.handler("stats", ctx);
-  assert.match(message, /Total: 6 .*Duplicate lookups: 1 .*LSP failures: 1 .*Large reads: 2/s);
-  await navigation.handler("off", ctx);
-  assert.equal(result("lsp_hover", {}, "failed", true), undefined);
-  await navigation.handler("reset", ctx);
-  assert.match(message, /Navigation: off.*Total: 0 \/ 0/s);
+  const stats = await counts();
+  assert.deepEqual(stats.calls, { search: 0, targeted: 4, unbounded: 1, lsp: 3 });
+  assert.deepEqual([stats.duplicates, stats.failures, stats.largeReads], [1, 3, 2]);
+  hooks.session_start({}, ctx);
+  assert.deepEqual((await counts()).calls, { search: 0, targeted: 0, unbounded: 0, lsp: 0 });
 });
 
 test("worker navigation leaves thinking alone and registers no gate", async t => {
@@ -503,26 +507,23 @@ test("worker navigation leaves thinking alone and registers no gate", async t =>
   pi.setThinkingLevel("low");
   hooks.before_agent_start({ messageType: "user", prompt: "Rename foo" });
   assert.equal((await status()).thinking, "low");
-  await commands.navigation.handler("off", ctx);
-  assert.equal((await status()).navigation, "off");
+  assert.equal((await status()).navigation, undefined);
 });
 
-test("worker startup selects each mode before guidance and reports branch usage", async t => {
+test("worker startup ignores legacy mode markers and reports branch usage", async t => {
   const original = process.env;
   process.env = { ...original, PI_SUBAGENT_CHILD: "1" };
   t.after(() => { process.env = original; });
   const { hooks, ctx, tools, pi, branch } = setup(t);
   const start = mode => hooks.before_agent_start({ messageType: "user", prompt: `Task:\n[kit-navigation:${mode}]\nLocate foo`, systemPrompt: "base" });
-  assert.equal(start("off").systemPrompt, `base\n\n${navigationPolicy(true, "auto")}`);
   pi.getActiveTools = () => ["kit_worker_status", "lsp_definition"];
   branch.push({ type: "message", message: { role: "assistant", usage: { input: 10, output: 5, cacheRead: 20, cacheWrite: 1 } } });
   for (const mode of ["auto", "text", "semantic", "off"]) {
     hooks.session_start({}, ctx);
     const result = start(mode);
-    assert.equal(result === undefined, mode === "off");
-    start(mode === "off" ? "auto" : "off");
+    assert.match(result.systemPrompt, /LSP for types\/defs\/refs/);
     const status = JSON.parse((await tools.kit_worker_status.execute("", {}, null, null, ctx)).content[0].text);
-    assert.equal(status.navigation, mode);
+    assert.equal(status.navigation, undefined);
     assert.equal(status.branchUsage.total, 36);
   }
 });
