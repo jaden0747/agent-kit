@@ -4,6 +4,9 @@ import { registerHooks } from "node:module";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  clearProviderOverride, getSessionNavState, NavigationError, recordProviderFailure, setProviderBypass,
+} from "../resources/extensions/lib/navigation-state.ts";
 
 const stub = registerHooks({
   resolve(name, ctx, next) {
@@ -155,6 +158,242 @@ test("registers graphify tools in both parent and child sessions", () => {
   const child = createSession({ PI_SUBAGENT_CHILD: "1" });
   assert.deepEqual([...child.tools.keys()].sort(), [...GRAPHIFY_TOOLS].sort());
   assert.deepEqual(Object.keys(child.hooks).sort(), ["before_agent_start", "session_start"]);
+});
+
+test("guarded main Graphify queries fresh indexes and starts stale repair without waiting", async t => {
+  const cwd = makeTempDir(t);
+  const env = process.env;
+  process.env = { ...env, XDG_CACHE_HOME: join(cwd, "cache") };
+  for (const key of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD", "PI_SUBAGENT_PARENT_SESSION"]) delete process.env[key];
+  t.after(() => { process.env = env; });
+
+  let fresh = false;
+  let attempts = 0;
+  const repair = Promise.withResolvers();
+  const run = async () => assert.fail("main session must not run a repair command");
+  const { hooks, tools } = createSession({}, createGraphifyExtension({
+    run,
+    guard: async () => assert.fail("main session must not await the guard"),
+    isIndexFreshFast(root, provider) {
+      assert.deepEqual([root, provider], [cwd, "graphify"]);
+      return fresh;
+    },
+    async startBackgroundRepair(root, provider, options) {
+      attempts++;
+      assert.deepEqual([root, provider, options.runGraphify, options.sessionKey], [cwd, "graphify", run, "main"]);
+      await repair.promise;
+      options.onComplete("failure", new NavigationError("env", "graphify", "CLI not installed"));
+    },
+  }));
+  const notices = [];
+  const ctx = { cwd, hasUI: true, sessionManager: { getSessionId: () => "main" },
+    ui: { notify: (...args) => notices.push(args) } };
+  const overview = () => tools.get("graphify_overview").execute("1", {}, undefined, undefined, ctx);
+
+  hooks.before_agent_start({ prompt: "read-only inspection" });
+  assert.deepEqual((await overview()).details, { op: "overview", readOnly: true });
+  assert.equal(attempts, 0);
+  hooks.session_start();
+  assert.deepEqual((await overview()).details, { op: "overview", backgroundRepair: true });
+  assert.equal(attempts, 1);
+  assert.deepEqual(notices, []);
+  repair.resolve();
+  await repair.promise;
+  assert.equal(getSessionNavState(cwd, "main").cooldowns.graphify.kind, "env");
+  assert.deepEqual((await overview()).details, { op: "overview", cooldown: true });
+  assert.match(notices[0][0], /background repair failed \(env\): CLI not installed/);
+  assert.match(notices[1][0], /unavailable \(environment\/install error\): CLI not installed/);
+  assert.deepEqual(notices.map(([, level]) => level), ["warning", "warning"]);
+
+  writeGraph(cwd, sampleGraph());
+  fresh = true;
+  // Active cooldown takes precedence even if the stamp looks fresh.
+  assert.deepEqual((await overview()).details, { op: "overview", cooldown: true });
+  clearProviderOverride(cwd, "main", "graphify");
+  const query = await overview();
+  assert.deepEqual(query.details, { op: "overview" });
+  assert.match(query.content[0].text, /^\[graphify overview/);
+  setProviderBypass(cwd, "main", "graphify");
+  assert.deepEqual((await overview()).details, { op: "overview", bypassed: true });
+  assert.equal(attempts, 1);
+});
+
+test("guarded main Graphify checks cooldown before isIndexFreshAsync and uses async freshness check", async t => {
+  const cwd = makeTempDir(t);
+  const env = process.env;
+  process.env = { ...env, XDG_CACHE_HOME: join(cwd, "cache") };
+  for (const key of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD", "PI_SUBAGENT_PARENT_SESSION"]) delete process.env[key];
+  t.after(() => { process.env = env; });
+
+  writeGraph(cwd, sampleGraph());
+  let asyncChecks = 0;
+  const { tools } = createSession({}, createGraphifyExtension({
+    run: async () => assert.fail("main session must not run CLI"),
+    guard: async () => assert.fail("main session must not await the guard"),
+    isIndexFreshFast: () => assert.fail("must prefer isIndexFreshAsync when provided"),
+    async isIndexFreshAsync(root, provider) {
+      asyncChecks++;
+      assert.deepEqual([root, provider], [cwd, "graphify"]);
+      return true;
+    },
+  }));
+  const notices = [];
+  const ctx = { cwd, hasUI: true, sessionManager: { getSessionId: () => "main-async" },
+    ui: { notify: (...args) => notices.push(args) } };
+  const overview = () => tools.get("graphify_overview").execute("1", {}, undefined, undefined, ctx);
+
+  recordProviderFailure(cwd, "main-async", "graphify", "timeout", "repair timed out");
+  const cooled = await overview();
+  assert.deepEqual(cooled.details, { op: "overview", cooldown: true });
+  assert.equal(asyncChecks, 0);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][1], "warning");
+
+  clearProviderOverride(cwd, "main-async", "graphify");
+  const query = await overview();
+  assert.equal(asyncChecks, 1);
+  assert.deepEqual(query.details, { op: "overview" });
+  assert.match(query.content[0].text, /^\[graphify overview/);
+});
+
+test("guarded child Graphify repairs before querying and closes on failure or parent cooldown", async t => {
+  const cwd = makeTempDir(t);
+  const env = process.env;
+  process.env = { ...env, PI_SUBAGENT_CHILD: "1", PI_SUBAGENT_PARENT_SESSION: "parent",
+    KIT_HC_ROLE: "scout", XDG_CACHE_HOME: join(cwd, "cache") };
+  delete process.env.PI_SUBAGENTS_HERDR_RUN_ID;
+  t.after(() => { process.env = env; });
+
+  const attempts = [];
+  let fail = false;
+  const { tools } = createSession({ PI_SUBAGENT_CHILD: "1" }, createGraphifyExtension({
+    run: async () => assert.fail("only the guard may repair"),
+    guard: async (...args) => {
+      attempts.push(args);
+      if (fail) throw new NavigationError("timeout", "graphify", "repair deadline reached");
+      writeGraph(cwd, sampleGraph());
+    },
+    isIndexFreshFast: () => assert.fail("child must use the guard"),
+  }));
+  const closed = [];
+  const ctx = { cwd, sessionManager: { getSessionId: () => "child" },
+    abort: () => closed.push("abort"), shutdown: () => closed.push("shutdown") };
+  const overview = () => tools.get("graphify_overview").execute("1", {}, undefined, undefined, ctx);
+  assert.match((await overview()).content[0].text, /^\[graphify overview/);
+  assert.deepEqual(attempts.splice(0), [[cwd, "graphify", false, { sessionKey: "parent" }]]);
+  assert.deepEqual(closed, []);
+
+  fail = true;
+  const failed = await overview();
+  assert.match(failed.content[0].text, /^\[navigation-closed:graphify\].*\(timeout\): repair deadline reached/);
+  assert.deepEqual(failed.details, { op: "overview", failed: true, closed: true, kind: "timeout" });
+  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  const state = getSessionNavState(cwd, "parent");
+  assert.equal(state.cooldowns.graphify.kind, "timeout");
+  assert.deepEqual(state.pendingFailures.map(({ provider, agents, count }) => [provider, agents, count]), [["graphify", ["scout"], 1]]);
+  assert.deepEqual(attempts.splice(0), [[cwd, "graphify", false, { sessionKey: "parent" }]]);
+  assert.deepEqual((await overview()).details, failed.details);
+  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(getSessionNavState(cwd, "parent").cooldowns.graphify, state.cooldowns.graphify);
+  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+
+  setProviderBypass(cwd, "parent", "graphify");
+  assert.deepEqual((await overview()).details, { op: "overview", bypassed: true });
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(closed, []);
+});
+
+test("guarded Graphify awaits resolveGitMetadataAsync and passes it to runGraphifyOperation in main and child sessions", async t => {
+  const cwd = makeTempDir(t);
+  const env = process.env;
+  process.env = { ...env, PATH: "", XDG_CACHE_HOME: join(cwd, "cache") };
+  for (const key of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD", "PI_SUBAGENT_PARENT_SESSION"]) delete process.env[key];
+  t.after(() => { process.env = env; });
+
+  writeGraph(cwd, sampleGraph());
+  const resolvedCwds = [];
+  const resolveGitMetadataAsync = async root => {
+    resolvedCwds.push(root);
+    return {
+      isGitRepo: () => true,
+      gitHead: () => "aaa1111111111111111111111111111111111111",
+    };
+  };
+
+  // Main session: awaits resolveGitMetadataAsync without needing sync git on PATH.
+  const main = createSession({}, createGraphifyExtension({
+    run: async () => assert.fail("main session must not run CLI"),
+    guard: async () => assert.fail("main session must not await guard"),
+    isIndexFreshAsync: async () => true,
+    resolveGitMetadataAsync,
+  }));
+  const mainRes = await main.tools.get("graphify_overview").execute("1", {}, undefined, undefined, {
+    cwd,
+    sessionManager: { getSessionId: () => "main-git-meta" },
+  });
+  assert.deepEqual(mainRes.details, { op: "overview" });
+  assert.match(mainRes.content[0].text, /^\[graphify overview · freshness: current\]/);
+  assert.deepEqual(resolvedCwds, [cwd]);
+
+  // Child session: also awaits resolveGitMetadataAsync after guard.
+  process.env.PI_SUBAGENT_CHILD = "1";
+  process.env.PI_SUBAGENT_PARENT_SESSION = "parent-git-meta";
+  const child = createSession({ PI_SUBAGENT_CHILD: "1" }, createGraphifyExtension({
+    run: async () => assert.fail("child query must not run CLI"),
+    guard: async () => {},
+    resolveGitMetadataAsync,
+  }));
+  const childRes = await child.tools.get("graphify_overview").execute("2", {}, undefined, undefined, {
+    cwd,
+    sessionManager: { getSessionId: () => "child-git-meta" },
+  });
+  assert.deepEqual(childRes.details, { op: "overview" });
+  assert.match(childRes.content[0].text, /^\[graphify overview · freshness: current\]/);
+  assert.deepEqual(resolvedCwds, [cwd, cwd]);
+});
+
+test("guarded main Graphify falls back to background repair or read-only notice on stale race after isIndexFreshAsync", async t => {
+  const cwd = makeTempDir(t);
+  const env = process.env;
+  process.env = { ...env, XDG_CACHE_HOME: join(cwd, "cache") };
+  for (const key of ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD", "PI_SUBAGENT_PARENT_SESSION"]) delete process.env[key];
+  t.after(() => { process.env = env; });
+
+  writeGraph(cwd, sampleGraph());
+  let bgCalls = 0;
+  let head = "aaa1111111111111111111111111111111111111";
+  const { hooks, tools } = createSession({}, createGraphifyExtension({
+    run: async () => assert.fail("main session must not run CLI"),
+    guard: async () => assert.fail("main session must not await guard"),
+    async isIndexFreshAsync() {
+      // Simulate workspace advancing to a new commit right after freshness check succeeds.
+      head = "bbb2222222222222222222222222222222222222";
+      return true;
+    },
+    async resolveGitMetadataAsync() {
+      return { isGitRepo: () => true, gitHead: () => head };
+    },
+    async startBackgroundRepair(root, provider, opts) {
+      bgCalls++;
+      assert.deepEqual([root, provider, opts.sessionKey], [cwd, "graphify", "main-stale-race"]);
+    },
+  }));
+  const ctx = { cwd, hasUI: true, sessionManager: { getSessionId: () => "main-stale-race" } };
+  const overview = () => tools.get("graphify_overview").execute("1", {}, undefined, undefined, ctx);
+
+  // Writable main session: must not return stale graph as success; triggers background repair instead.
+  const writableRes = await overview();
+  assert.deepEqual(writableRes.details, { op: "overview", backgroundRepair: true });
+  assert.doesNotMatch(writableRes.content[0].text, /freshness: stale/);
+  assert.equal(bgCalls, 1);
+
+  // Read-only main session: returns readOnly fallback without starting background repair.
+  hooks.before_agent_start({ prompt: "read-only inspection" });
+  const readOnlyRes = await overview();
+  assert.deepEqual(readOnlyRes.details, { op: "overview", readOnly: true });
+  assert.doesNotMatch(readOnlyRes.content[0].text, /freshness: stale/);
+  assert.equal(bgCalls, 1);
 });
 
 test("isGraphifyWriteDisabled matches opt-out flags and read-only wording", () => {

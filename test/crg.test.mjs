@@ -4,6 +4,7 @@ import { registerHooks } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearProviderOverride, getSessionNavState, NavigationError, setProviderBypass } from "../resources/extensions/lib/navigation-state.ts";
 import { reviewGraph, reviewRequest } from "../resources/extensions/lib/review-graph.ts";
 
 const stub = registerHooks({
@@ -97,7 +98,7 @@ function fmt(op, data, freshness, request) {
   return formatCrgResult(op, data, freshness, request, CWD);
 }
 
-function createCrgSession(env = {}, initialActive = ["read"]) {
+function createCrgSession(env = {}, initialActive = ["read"], extension = crgExtension) {
   const original = process.env;
   const hooks = {};
   const tools = new Map();
@@ -108,7 +109,7 @@ function createCrgSession(env = {}, initialActive = ["read"]) {
   delete process.env.KIT_HC_CHILD;
   Object.assign(process.env, env);
   try {
-    crgExtension({
+    extension({
       on(event, fn) { hooks[event] = fn; },
       registerTool(tool) { tools.set(tool.name, tool); },
       getActiveTools: () => active,
@@ -183,6 +184,74 @@ test("child sessions register CRG tools statically with read-only hooks and no a
     assert.deepEqual(Object.keys(session.hooks), ["session_start", "before_agent_start"]);
     assert.deepEqual(session.active(), restricted);
   }
+});
+
+test("guarded child CRG repairs before querying and bypasses or closes on shared session state", async t => {
+  const cwd = makeProject({ index: false });
+  const env = process.env;
+  process.env = { ...env, KIT_HC_ROLE: "reviewer", XDG_CACHE_HOME: join(cwd, "cache") };
+  delete process.env.PI_SUBAGENT_PARENT_SESSION;
+  delete process.env.PI_SUBAGENTS_HERDR_RUN_ID;
+  t.after(() => {
+    process.env = env;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  let incomplete = false;
+  let repairError;
+  const commands = [];
+  const guards = [];
+  const { hooks, tools } = createCrgSession({ PI_SUBAGENT_CHILD: "1" }, ["read"], createCrgExtension({
+    run: async ([command]) => {
+      commands.push(command);
+      if (command === "status") return JSON.stringify({ build_incomplete: incomplete, built_at_commit: "a", current_sha: "a" });
+      return JSON.stringify({ results: [] });
+    },
+    guard: async (...args) => {
+      guards.push(args);
+      if (repairError) throw repairError;
+      mkdirSync(join(cwd, ".code-review-graph"), { recursive: true });
+      writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "");
+    },
+  }));
+  const closed = [];
+  const ctx = { cwd, sessionManager: { getSessionId: () => "child", getHeader: () => ({ parentSession: "parent" }) },
+    abort: () => closed.push("abort"), shutdown: () => closed.push("shutdown") };
+  const search = () => tools.get("crg_search").execute("1", { query: "app" }, undefined, undefined, ctx);
+
+  setProviderBypass(cwd, "parent", "crg");
+  assert.deepEqual((await search()).details, { op: "search", bypassed: true });
+  assert.deepEqual([guards, commands, closed], [[], [], []]);
+  clearProviderOverride(cwd, "parent", "crg");
+  assert.match((await search()).content[0].text, /^\[crg search · commit-freshness: current\]/);
+  assert.deepEqual(guards.splice(0), [[cwd, "crg", false, { sessionKey: "parent" }]]);
+  assert.deepEqual(commands.splice(0), ["status", "search"]);
+  assert.deepEqual(closed, []);
+
+  incomplete = true;
+  const failed = await search();
+  assert.match(failed.content[0].text, /^\[navigation-closed:crg\].*commit-freshness: incomplete/);
+  assert.deepEqual(failed.details, { op: "search", failed: true, closed: true, kind: "repair" });
+  assert.deepEqual(guards.splice(0), [[cwd, "crg", false, { sessionKey: "parent" }]]);
+  assert.deepEqual(commands.splice(0), ["status", "search"]);
+  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  const state = getSessionNavState(cwd, "parent");
+  assert.equal(state.cooldowns.crg.kind, "repair");
+  assert.deepEqual(state.pendingFailures.map(({ provider, agents, count }) => [provider, agents, count]), [["crg", ["reviewer"], 1]]);
+  assert.deepEqual((await search()).details, failed.details);
+  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual([guards, commands], [[], []]);
+  assert.deepEqual(getSessionNavState(cwd, "parent").cooldowns.crg, state.cooldowns.crg);
+  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+
+  clearProviderOverride(cwd, "parent", "crg");
+  hooks.before_agent_start({ prompt: "read-only check" });
+  repairError = new NavigationError("read_only", "crg", "refresh disabled");
+  assert.deepEqual((await search()).details, failed.details);
+  assert.deepEqual(guards, [[cwd, "crg", true, { sessionKey: "parent" }]]);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(closed, ["abort", "shutdown"]);
+  assert.equal(getSessionNavState(cwd, "parent").cooldowns.crg, undefined);
+  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].reason, "refresh disabled");
 });
 
 // ---- no indexing / load-time behavior ----

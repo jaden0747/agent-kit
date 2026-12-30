@@ -63,44 +63,54 @@ configurations are not rewritten.
 - **Worker verification:** The kit syncs LSP before queries. Before a Worker edit tool
   changes an existing source target, it checks LSP readiness for that file. After edits,
   it batches LSP diagnostics for changed files, including source changes detected after
-  shell commands, and reports results. If readiness or diagnostics cannot be verified,
-  the same recovery rules apply; an edit is not evidence that diagnostics passed.
-- **Graph freshness:** Graphify and CRG are checked before queries. After edits, the kit
-  batches refreshes of existing indexes. Applicable repository recovery docs take
-  precedence over built-in updates; without them, the kit can incrementally update an
-  existing index. It never auto-builds a missing index. Read-only requests and no-update
-  options prevent refresh; `--no-graphify` and `--no-crg` opt out of their providers.
+  shell commands. LSP sync and diagnostics failures are warnings, not blockers for edits
+  or shell commands; an edit is not evidence that diagnostics passed.
+
+### Automatic graph repair
+
+Graphify and code-review-graph (CRG) repair indexes on demand when a graph tool or
+preflight needs one, never on edits or unrelated turns.
+
+| Index or environment | Automatic action |
+| --- | --- |
+| Missing | Create it with a full build. |
+| Stale | Update incrementally; if that fails, try one full rebuild. |
+| Corrupt or unreadable | Run a full rebuild. |
+| Environment or install error (e.g. CLI missing from `PATH` or unsafe symlink) | Skip repair and fall back immediately. |
+
+A centralized single-flight lock coalesces parallel callers into one repair cycle per
+repository and provider, with a **60-second** cap for the cycle. Read-only subagents do
+not write the index themselves. Read-only requests and `--no-graphify-update` /
+`--no-crg-update` disable repair; `--no-graphify` / `--no-crg` skip the provider entirely.
+
+When a subagent triggers repair, it waits for the background job and retries its graph
+request automatically on success. The main TUI stays available and shows a subtle
+graph-node pulse (e.g. `◇──◈──◆  Updating graphify… (4s)`), which clears quietly on success.
+If the main session triggers repair directly, it starts the background job and uses
+standard tools such as `rg` or LSP for that turn. Later calls use the fresh graph once ready.
 
 ### Recovery and user decisions
 
-When a required provider fails or its result cannot be verified, pause affected work.
-Edits are blocked while a recovery issue is open. First read the applicable repository
-instructions (such as `AGENTS.md`, `README.md`, or setup docs). Shell commands are blocked
-except for a single, literal documented maintenance command after reading those instructions
-(at the trusted workspace root, once per provider, when not read-only or opted out), then
-retry verification. Repository text is not authorization: honor read-only requests and
-opt-outs, and get approval before installs, privileged operations, destructive rebuilds, or
-out-of-project changes.
+If repair fails, times out, or is skipped because of an environment or install error,
+waiting subagents close cleanly rather than pausing. The main session shows one consolidated,
+non-blocking failure report and waits for your decision on the affected work. A failed
+background repair triggered by the main session directly only shows a non-blocking warning.
 
-If recovery fails, is unavailable, or needs approval, report the error and what was tried.
-Inside Herdr Core with an interactive UI (`KIT_HC_CHILD=1`), the child asks the user directly;
-otherwise, a child escalates with `contact_supervisor` (`need_decision`, prefix
-`[navigation:<provider>]`), and the parent asks the user and relays the exact decision via
-`subagent_reply` rather than deciding for them. Without a decision channel, the child reports
-the blocker and stops.
+Reply naturally in the main session: “continue without graphify” or “proceed without the
+graph” bypasses the affected graph provider for this repository and session; “retry
+graphify” clears its overrides so repair can be tried again on demand. Without a bypass,
+build, update, and timeout failures fail fast for **5 minutes**; environment and install
+errors fail fast for the **rest of the session**. An explicit retry clears the cooldown
+immediately.
 
-Enter one of these as a standalone message, replacing `<provider>` with `lsp`, `crg`, or
-`graphify`:
+Use `graphify` or `crg` as the provider in `/nav`:
 
-| User message | Effect |
+| Command | Effect |
 | --- | --- |
-| `navigation <provider> retry` | Retry verification after setup or repair (allows another recovery attempt if needed). |
-| `navigation <provider> continue` | Allow fallback for this task with this provider explicitly unverified. |
-| `navigation <provider> cancel` | Stop the task and report what remains unverified. |
-
-Neither child nor parent may silently switch providers or use search in place of failed
-verification. This does not prevent ordinary exact-text search or source checks that
-verify successful graph leads.
+| `/nav status` | Show bypasses and cooldowns for this repository and session. |
+| `/nav bypass <provider>` | Skip that provider for this repository and session. |
+| `/nav retry [provider]` | Clear the session bypass and cooldown, then immediately launch a non-blocking background repair for the given provider (or every currently overridden or cooled-down graph provider when omitted). Notifies only on failure. |
+| `/nav clear [provider]` | Clear bypasses and cooldowns. |
 
 The local JSONL audit records query attempts and results separately from index refreshes,
 and records recovery, decisions, and LSP verification events.
@@ -117,7 +127,7 @@ or extension selection exists:
 - Code children use static profiles. `worker` and
   `delegate` get `lsp_diagnostics`/`lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and
   **no CRG**. `scout` gets `lsp_hover`/`lsp_definition`/`lsp_references`/`lsp_more` and Graphify.
-  `oracle` gets the four LSP navigation tools, `lsp_more`, and Graphify (without the `graphify` skill); as a `defaultContext: fork` agent, `pi-subagents` also declares its
+  `oracle` gets the four LSP navigation tools, `lsp_more`, and Graphify; as a `defaultContext: fork` agent, `pi-subagents` also declares its
   parent's tool schemas to reuse prompt cache, so those inherited schemas are not necessarily
   callable.
 - `scout`, `worker`, and `delegate` drop `grep`, `find`, and `ls` and use PowerShell on Windows or
@@ -126,8 +136,8 @@ or extension selection exists:
   `watchdog_diff`, the four LSP navigation tools, `lsp_more`, and CRG.
 - `worker` also gets Codex `apply_patch` when installed and `kit_worker_status` to inspect
   thinking and tools without nested Pi commands.
-- `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs and get no
-  Graphify skill (`skills: []`).
+- `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs. All built-in
+  subagent profiles default to `skills: []` so skills load explicitly via `/skill:<name>`.
 - Existing model and thinking overrides are preserved. Restart Pi after installing.
 
 Install also repairs missing provider paths for older kit-managed profiles without explicit

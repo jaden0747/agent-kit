@@ -1,16 +1,14 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { isChildSession } from "./child-compaction.ts";
 import { runGraphifyOperation } from "./graphify.ts";
 
 export const skipGraphify = /--no-graphify|\b(?:without(?: using)?|skip|avoid|do not use|don't use|no) graphify\b/i;
 export const skipCrg = /--no-crg\b(?!-)|\b(?:without(?: using)?|skip|avoid|do not use|don't use|no) crg\b/i;
 export const hasShell = (tools: string[]) => tools.some(t => ["bash", "exec_command", "shell_command", "powershell"].includes(t));
 
-type Skill = { name: string; filePath: string };
-
-export function isGraphifyScout(skills: Skill[], home = homedir()) {
-  return process.env.KIT_HC_ROLE === "scout" ||
-    skills.some(skill => skill.name === "graphify" && skill.filePath === join(home, ".agents", "skills", "graphify", "SKILL.md"));
+export function isGraphifyScout(tools: readonly string[], isChild = isChildSession()): boolean {
+  if (!tools.includes("read") || !tools.includes("graphify_overview")) return false;
+  if (process.env.KIT_HC_ROLE) return process.env.KIT_HC_ROLE === "scout";
+  return isChild;
 }
 
 const broadCue = /\b(?:architecture|onboarding|(?:repo(?:sitory)?|codebase|project) overview|how (?:the |this |our )?(?:repo(?:sitory)?|codebase|system|project|application|service) (?:works|fits together)|(?:explore|search|scan|inspect|map|look (?:in|through)|dig (?:into|through))\s+(?:(?:in|through|across|the|this|our|my|entire|whole|current|local)\s+)*(?:code\s*base|repo(?:sitory)?|project|source(?: code)?|code))\b/i;

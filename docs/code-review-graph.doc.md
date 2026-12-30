@@ -3,9 +3,9 @@ title: CRG & Graphify — Local Graph Navigation Guide
 archetype: feature-map
 register: blueprint
 eyebrow: Agent Kit · Optional Local Graph Navigation
-lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, scoped refresh of existing indexes, and an exploratory single-snapshot benchmark.
-meta: CRG 2.4.0.1 · Graphify Routing · 6 Bounded Tools · Docs-First Recovery · Offline & Print-Ready
-tldr: Online install/update installs CRG when uv is on PATH. Scout automatically queries Graphify for qualifying discovery; Reviewer uses CRG for impact. Missing indexes are not built automatically. Recover using repository docs first; only the user can approve proceeding unverified.
+lead: How Agent Kit integrates code-review-graph 2.4.0.1 alongside Graphify (graphify-out/graph.json) routing—with static code-child tool profiles, strict output budgets, preserved /skill:call-graph behavior, on-demand index repair, and an exploratory single-snapshot benchmark.
+meta: CRG 2.4.0.1 · Graphify Routing · 6 Bounded Tools · Automatic Repair · Offline & Print-Ready
+tldr: Online install/update installs CRG when uv is on PATH. Scout queries Graphify for qualifying discovery; Reviewer uses CRG for impact. The kit repairs indexes on demand in the background; use /nav to inspect bypasses and cooldowns.
 toc: auto
 ---
 
@@ -22,8 +22,8 @@ Agent Kit ships an optional integration for **code-review-graph (CRG)**—a loca
 
 As shown in [Fig. 1](#fig-crg-arch), `crg.ts` queries the local `.code-review-graph/graph.db` index. It invokes the CLI via `execFile` without a shell, strips `CRG_DATA_DIR`, pins `--repo <cwd>`, queries `status --json` for commit freshness, and clips the output to your character budget.
 
-```hd-flow id="fig-crg-arch" dir="LR" label="Code Review Graph architecture from CLI indexing to bounded Pi responses" caption="Queries require a verified local index and return bounded text. Missing indexes are not built automatically."
-cli: Manual CLI | build / update
+```hd-flow id="fig-crg-arch" dir="LR" label="Code Review Graph architecture from CLI indexing to bounded Pi responses" caption="Graph use can trigger on-demand repair of the local index. Queries return bounded text."
+cli: CRG CLI | build / update
 db [store]: .code-review-graph/ | graph.db (SQLite)
 pi [hot]: crg.ts | execFile · no shell
 out [key]: Bounded Text | freshness + ≤ maxChars
@@ -35,14 +35,14 @@ pi -> out: Dedupe & clip
 ### What Agent Kit Guarantees
 
 - **Automatic optional install:** Online `node kit.mjs install` and `update` install `code-review-graph==2.4.0.1` when `uv` is on PATH (warning cleanly without failing if `uv` is missing or installation errors); `node kit.mjs install-crg` remains available manually. Offline installs skip CRG installation.
-- **Scoped refresh:** Graphify and CRG check freshness before queries and batch refreshes of existing indexes after edits. Applicable repository recovery docs take precedence over automatic incremental updates. Read-only requests and no-update options prevent refresh.
-- **Hard execution bounds:** Each CLI call uses `execFile("code-review-graph", args, ...)` with no shell, timeouts of `120 s` for `build`, `60 s` for `update`, and `15 s` for queries, a `2 MB` stdout buffer limit, and `windowsHide: true` to avoid console pop-ups on Windows.
+- **On-demand repair:** Graph tools and preflights trigger repair, not edits or unrelated turns. Missing indexes get a full build; stale ones get an incremental update with one full rebuild fallback; corrupt or unreadable ones get a full rebuild. Environment or install errors, such as a missing CLI or unsafe symlink, skip repair and fall back immediately.
+- **Hard execution bounds:** Automatic repair is limited to one cycle capped at `60 s`. CRG queries have a `15 s` timeout. CLI calls use `execFile` with no shell, a `2 MB` stdout buffer limit, and `windowsHide: true` to avoid console pop-ups on Windows.
 - **Repo-pinned reads:** `crg.ts` deletes `CRG_DATA_DIR` from the subprocess environment and passes `--repo <cwd>` on every call so the CLI cannot silently query a different repository's index.
-- **No silent fallback:** A failed or unverified provider pauses affected work. Try permitted documented recovery, then ask the user if verification cannot be restored.
+- **Read-only and opt-outs:** A centralized lock shares one repair cycle per repository and provider without giving read-only subagents write tools. Read-only requests and `--no-crg-update` / `--no-graphify-update` prevent repairs; `--no-crg` / `--no-graphify` skip the provider.
 
 ## 02 · Setup | Install with uv, Build, Update & Reload {#sec-setup}
 
-CRG runs as an isolated Python tool managed by `uv`. Follow these steps once per machine and once per repository you want to query.
+CRG runs as an isolated Python tool managed by `uv`. Install it once per machine. The kit builds or updates the local index on demand; you can also do that manually.
 
 :::steps
 1. **Confirm `uv` is on `PATH`.**
@@ -61,13 +61,13 @@ CRG runs as an isolated Python tool managed by `uv`. Follow these steps once per
    node kit.mjs doctor
    ```
    `doctor` runs `checkCrg()` as an optional check: it prints `[OK] code-review-graph 2.4.0.1` on an exact match, or `[WARN]` if missing, unreadable, or a different version. Missing CRG never fails `doctor`.
-4. **Build the local index at your target repository root.**
+4. **Optional: build the local index manually.**
    From the root of the project you plan to inspect:
    ```sh
    code-review-graph build
    ```
    This creates `.code-review-graph/graph.db`. Add `.code-review-graph/` to `.gitignore` so the local SQLite database is never committed.
-5. **Update the index after commits or pulls.**
+5. **Optional: update the index manually after commits or pulls.**
    Run an incremental refresh from the same repository root (or re-run `build` for a full rebuild):
    ```sh
    code-review-graph update
@@ -79,11 +79,11 @@ CRG runs as an isolated Python tool managed by `uv`. Follow these steps once per
    graphify update .
    ```
 6. **Restart or reload Pi from the repository root.**
-   Restart Pi after installing CRG so it sees the updated `PATH`. Open Pi with its working directory at the repo root containing `.code-review-graph/graph.db`. If you also updated `agent-kit` itself locally, sync kit files first with `node kit.mjs update --no-pull --offline`.
+   Restart Pi after installing CRG so it sees the updated `PATH`. Open Pi with its working directory at the target repo root. If you also updated `agent-kit` itself locally, sync kit files first with `node kit.mjs update --no-pull --offline`.
 :::
 
 :::warn Working-Directory Rule & Offline Setup
-`install-crg` (and automatic CRG install during online `install`/`update`) needs network access to fetch `code-review-graph==2.4.0.1` via `uv`. Querying a verified local index works offline. Start Pi from the repository root containing `.code-review-graph/graph.db`; the kit will not build a missing index in your current directory.
+`install-crg` (and automatic CRG install during online `install`/`update`) needs network access to fetch `code-review-graph==2.4.0.1` via `uv`. Querying a verified local index works offline. Start Pi from the target repository root so queries and repairs use the intended local index.
 :::
 
 ### Quick CLI Check
@@ -105,17 +105,19 @@ Only `reviewer` gets CRG by default: callers, callees, impact, and tests. `scout
 
 ### Graphify vs CRG Routing
 
-The main orchestrator delegates rather than preparing graphs itself. A code session uses the tools its profile permits:
+The main session normally delegates graph queries. Each session uses the tools its profile permits:
 
-- **Review:** Start with permitted CRG. If CRG is not exposed or is opted out, review can start with permitted Graphify when its index exists, or with targeted source search. If the chosen provider fails, pause for recovery rather than switching. Restricted reviewers do not run shell build or update commands.
+- **Review:** Start with permitted CRG. If CRG is not exposed or is opted out, review can start with permitted Graphify or with targeted source search. Restricted reviewers do not run shell build or update commands.
 - **Scout discovery:** For qualifying broad or conceptual discovery, Scout automatically checks Graphify freshness and receives a compact overview plus a targeted search when a concept and search tool are available. Verify leads in docs and source. Exact lookups and `--no-graphify` skip automatic discovery.
 - **Routine lookups:** Use LSP or targeted text search directly. The kit syncs LSP before queries. Use `--no-crg` or `--no-graphify` to opt out for a request.
 
 :::note Manual Skill Bypass
-Explicit `/skill:call-graph` and `/skill:graphify` prompts skip automatic graph routing and preflight; follow the skill's own instructions within tool permissions. Runtime checks still apply to navigation tool calls.
+Explicit `/skill:call-graph` prompts skip automatic graph routing and preflight; follow the skill's own instructions within tool permissions. Runtime checks still apply to navigation tool calls.
 :::
 
-If a required index is missing, stale, or unverified, follow [docs-first recovery](workflow.md#recovery-and-user-decisions). While recovery is pending, edits are blocked and shell commands are limited to a single literal documented maintenance command after reading the applicable instructions (trusted workspace root, once per provider, when not read-only or opted out). If permitted documented steps cannot restore verification, only the user can choose `navigation <provider> retry`, `navigation <provider> continue` (explicitly unverified for this task), or `navigation <provider> cancel`. Use `crg`, `graphify`, or `lsp` for `<provider>`. The local JSONL audit distinguishes queries, refreshes, recovery, and decisions.
+Subagents wait for the shared background repair and retry automatically on success. The main TUI stays usable and shows a graph-node pulse that clears quietly on success. If the main session triggers repair directly, it uses `rg` or LSP for that turn and uses the fresh index on later calls once ready.
+
+On failure, timeout, or an environment or install error, waiting subagents close cleanly and the main session shows one consolidated, non-blocking report and waits for your decision. Failures of repairs triggered directly by the main session only show a warning. Say “continue without CRG” to bypass CRG for this repository and session, or “retry CRG” to clear its overrides. See [recovery and user decisions](workflow.md#recovery-and-user-decisions) for `/nav` and cooldowns. The local JSONL audit distinguishes queries from repairs.
 
 ## 04 · Tool Reference & Budgets | The Six Read-Only CRG Tools {#sec-tools}
 
@@ -194,16 +196,16 @@ createCrgExtension [function] resources/extensions/crg.ts:34
 
 ## 05 · Natural-Language Workflows | Practical Graphify vs CRG Examples {#sec-workflows}
 
-Use an existing, usable Graphify graph for context questions and CRG for change analysis. Always verify leads against live code, LSP, or tests.
+Use Graphify for context questions and CRG for change analysis. Always verify leads against live code, LSP, or tests.
 
 :::bento .dense
 :::card Context, Onboarding & Discovery (Graphify)
 **Prompts:** *"Explain this codebase"*, *"Onboarding"*, *"Search the repo for settings"*.
-**Flow:** `graphDiscovery()` matches on an eligible `scout` session → checks Graphify freshness and supplies a compact overview (plus a targeted search when a concept and `graphify_search` are available). Verify leads in docs and source; missing or failed indexes trigger recovery rather than silent fallback.
+**Flow:** `graphDiscovery()` matches on an eligible `scout` session → checks Graphify freshness, repairs the index if needed, and supplies a compact overview (plus a targeted search when a concept and `graphify_search` are available). Verify leads in docs and source.
 :::
 :::card Review, Refactor & Blast Radius (CRG)
 **Prompts:** *"Review the diff"*, *"Plan a refactor"*, *"Assess the blast radius of changing `lib/crg.mjs`"*.
-**Flow:** `reviewRequest()` matches → on code-child profiles with CRG, checks freshness and runs `crg_impact` first, then inspects real files and tests. Failures pause for recovery and user decisions rather than switching providers.
+**Flow:** `reviewRequest()` matches → on code-child profiles with CRG, checks freshness, repairs the index if needed, and runs `crg_impact` first, then inspects real files and tests.
 :::
 :::card Mixed Question (Both for Distinct Gaps)
 **Prompt:** *"Explain the architecture and assess impact."*
@@ -233,7 +235,7 @@ New users sometimes confuse CRG, Graphify, LSP, and RTK because all relate to ag
 
 :::split
 :::card Quick Rule of Thumb
-- **Architecture, onboarding, broad explanation, or docs?** Consult existing `graphify-out/graph.json` when usable (add `--no-graphify` to suppress routing).
+- **Architecture, onboarding, broad explanation, or docs?** Use Graphify (add `--no-graphify` to suppress routing).
 - **Impact, dependencies, refactor, or review?** Use active CRG tools on code-child profiles, then verify.
 - **Types, definitions, or diagnostics?** Ask `worker` to run LSP checks.
 - **Exact text or file path?** Use `grep` / `find`.
@@ -251,14 +253,14 @@ Two manual skills and the subagent router integrate CRG **purely as an optional,
 ### Bundled Skills Using CRG
 
 - **`call-graph` (`resources/skills/call-graph/SKILL.md`):** Keeps its own first-turn probe. On **Turn 2+ only**, it may use permitted `crg_callers` or `crg_callees` for unresolved cross-module hops. Verify each included edge independently via LSP or source.
-- **`blast-radius` (`resources/skills/blast-radius/SKILL.md`):** May use permitted `crg_impact`, `crg_callers`, or `crg_tests` for unresolved cross-module risk leads. Graph results **never** replace proving the safety fact by running real code. A navigation failure still requires recovery or a user decision.
+- **`blast-radius` (`resources/skills/blast-radius/SKILL.md`):** May use permitted `crg_impact`, `crg_callers`, or `crg_tests` for unresolved cross-module risk leads. Graph results **never** replace proving the safety fact by running real code.
 
 ### Static Subagent Handoffs
 
 Static delegation routing replaces conditional per-prompt routing. When delegating cross-module work (via `hc` inside Herdr Core with a shell tool, or via `pi-subagents` elsewhere), pass already-verified file, symbol, and test leads so child agents avoid repeating discovery:
 
-- **No launch delay or escalation:** Do not run CRG solely before launching children or widen child permissions.
-- **Permission-respecting children:** Children verify leads in current source/tests without repeating discovery and use CRG only when their own tool set permits it. If it fails, they escalate unresolved recovery to the parent for a user decision.
+- **No launch delay:** Do not run CRG solely before launching children or widen child permissions.
+- **Permission-respecting children:** Children verify leads in current source/tests without repeating discovery and use CRG only when their own tool set permits it. If automatic repair fails, waiting children close and the main session reports the failure once.
 - **Static role scoping:** `worker`, `scout`, `reviewer`, `delegate`, and `oracle` have LSP access, including `lsp_more`. Only `reviewer` gets CRG by default; `scout` and `oracle` get Graphify tools.
 
 ## 08 · Limits, Freshness & Privacy | What CRG Guarantees — and Misses {#sec-limits}
@@ -268,12 +270,12 @@ After a successful query, `runCrgOperation()` calls `code-review-graph status --
 | Header Label | Condition | Recommended Action |
 | --- | --- | --- |
 | {ok:current} | `built_at_commit === current_sha` | Commit matches—still check uncommitted edits in working tree |
-| {warn:stale} | `built_at_commit !== current_sha` | Follow repository recovery docs and verify freshness before relying on the index |
-| {risk:incomplete} | `build_incomplete === true` | Follow repository recovery docs; get approval before any destructive rebuild |
+| {warn:stale} | `built_at_commit !== current_sha` | Verify against source; the next eligible graph use can trigger an incremental update |
+| {risk:incomplete} | `build_incomplete === true` | Verify against source; an unusable index can trigger a full rebuild |
 | {neutral:unknown} | Missing fields or `status --json` failed | Query result is still returned; verify carefully against live source |
 
 :::warn Commit-Only Freshness Blind Spot
-The `commit-freshness` label compares commits; it does not certify that the index includes uncommitted edits. The automatic freshness guard and post-edit refresh are separate from the label. If a required refresh is skipped or fails, follow the recovery process instead of silently substituting live source.
+The `commit-freshness` label compares commits; it does not certify that the index includes uncommitted edits. The on-demand freshness check is separate from the label. Edits do not trigger repairs by themselves.
 :::
 
 Note also that `status --json` runs before the query (and again after an applicable refresh). When a query returns an error payload (such as `status: "not_found"` or an `error` field—other than `ambiguous` with candidates), `crg.ts` returns `CRG <op> failed: ...` clipped to `maxChars` without making an extra post-query `status --json` call.
@@ -351,7 +353,7 @@ The `crg.ts` subprocess could not locate `code-review-graph`. Verify `code-revie
 :::
 
 :::fold `No existing CRG index at <cwd>/.code-review-graph/graph.db.`
-Agent Kit never auto-builds missing indexes. Either no index has been built yet, Pi was launched from a subdirectory rather than the repository root, or you built the index into an external `CRG_DATA_DIR` (which `crg.ts` intentionally strips). Follow applicable repository docs to build the index at the repo root (for example, `code-review-graph build` when permitted), verify recovery, or enter a user decision (`navigation crg retry|continue|cancel`).
+An eligible graph tool or preflight builds the missing index automatically. If it does not, check `/nav status`, read-only or opt-out settings, and whether Pi is running at the intended repository root. An index built into an external `CRG_DATA_DIR` is not used; `crg.ts` strips that variable.
 :::
 
 :::fold `doctor` prints `[WARN] Optional code-review-graph X.Y.Z (kit tested with 2.4.0.1)`
@@ -359,11 +361,11 @@ This is a non-failing warning. Re-run `node kit.mjs install-crg` to install the 
 :::
 
 :::fold `CRG tools are unavailable or restricted.`
-Check the current tool allowlist. Main has no `crg_*` tools, and `reviewer` has four of the six (`crg_callers`, `crg_callees`, `crg_impact`, `crg_tests`). Delegate impact analysis to `reviewer`. If a permitted CRG check fails, follow docs-first recovery rather than silently substituting search.
+Check the current tool allowlist. The default main profile has no `crg_*` tools, and `reviewer` has four of the six (`crg_callers`, `crg_callees`, `crg_impact`, `crg_tests`). Delegate impact analysis to `reviewer`.
 :::
 
 :::fold `CRG <op> failed: ...` (timeout, non-JSON output, or buffer limit)
-Verify the command manually from the repo root (e.g., `code-review-graph status --repo . --json`). Each tool call is capped at `15 s` timeout and `2 MB` stdout. Follow applicable repository recovery docs first; get user approval before any destructive rebuild (`code-review-graph build`, or `--skip-flows` for faster signatures + FTS) and lower `limit` / `maxChars`.
+Verify the command manually from the repo root (e.g., `code-review-graph status --repo . --json`). Query CLI calls are capped at `15 s` and `2 MB` stdout; automatic repair has its own `60 s` cycle cap. Lower `limit` or `maxChars` for smaller tool output.
 :::
 
 :::fold Validation errors (`must not start with "-"`, `single line`, `1-300 characters`, `50 or fewer`)
@@ -371,18 +373,21 @@ Verify the command manually from the repo root (e.g., `code-review-graph status 
 :::
 
 :::fold `commit-freshness: stale`, `incomplete`, or `unknown`
-Follow applicable repository recovery docs first and verify freshness before retrying (or enter `navigation crg retry|continue|cancel`). Get user approval before any destructive rebuild for `incomplete`. For `unknown`, check `code-review-graph status --repo . --json`—either the CLI omitted `built_at_commit`/`current_sha` or the status probe threw (the query result itself still succeeds).
+Check `code-review-graph status --repo . --json` and verify results against live source. For `unknown`, the CLI may have omitted `built_at_commit`/`current_sha` or the status probe may have failed. If an automatic repair failed, `/nav retry crg` clears the cooldown and immediately starts a non-blocking background repair (notifying only on failure). Saying “retry CRG” in natural language only clears the bypass and cooldown, so the next navigation call attempts a fresh repair.
 :::
 
 ## Sources
 
 - `lib/crg.mjs` — Pinned version (`2.4.0.1`), `installCrg()` (`uv tool install`), `probeCrg()`, `ensureCrg()`, and `checkCrg()`.
 - `kit.mjs`, `lib/apply.mjs` & `doctor.mjs` — `install-crg` CLI dispatch (no flags), automatic online `ensureCrg()` during `install`/`update`, and optional `doctor` probe.
-- `resources/extensions/crg.ts` — CRG tool registration, `execFile` runner, `CRG_DATA_DIR` stripping, `120 s` build / `60 s` update / `15 s` query timeouts, `2 MB` stdout cap, `windowsHide: true`, and six tool definitions.
+- `resources/extensions/crg.ts` — CRG tool registration, `execFile` runner, `CRG_DATA_DIR` stripping, `15 s` query timeout, `2 MB` stdout cap, `windowsHide: true`, and six tool definitions.
 - `resources/extensions/lib/crg.ts` — Argument builders, `--repo` pinning, `validateCrgText()`, `crgFreshness()`, `formatCrgResult()`, and `runCrgOperation()`.
 - `resources/extensions/lib/graph-intent.ts` — `graphDiscovery()`, `isGraphifyScout()`, `graphifyDiscoveryQuery()`, `hasShell()`, `skipCrg`, and `skipGraphify`.
-- `resources/extensions/lib/navigation-runtime.ts`, `navigation-recovery.ts`, `navigation-state.ts`, `navigation-docs.ts` — freshness verification, docs-first recovery gating, Worker LSP preflight/diagnostics, and user decisions.
-- `resources/extensions/workflow.ts` — Scout automatic discovery, review preflight, profile-aware routing, and `/skill:call-graph` / `/skill:graphify` bypass.
+- `resources/extensions/lib/navigation-runtime.ts` — Navigation hooks, background repair coordination, and non-blocking Worker LSP verification.
+- `resources/extensions/lib/navigation-state.ts` — Freshness checks, single-flight repairs, repair activity, and per-session bypasses and cooldowns.
+- `resources/extensions/lib/navigation-recovery.ts` — Consolidated failure reporting, natural-language follow-ups, and `/nav` controls.
+- `resources/extensions/lib/navigation-animation.ts` — Animated graph-node pulse for active repairs in the main TUI.
+- `resources/extensions/workflow.ts` — Scout automatic discovery, review preflight, profile-aware routing, and `/skill:call-graph` bypass.
 - `resources/extensions/rtk.ts` — RTK (`Rust Token Killer`) shell-command rewriting scope and `/rtk` subcommands.
 - `resources/skills/call-graph/SKILL.md` & `resources/skills/blast-radius/SKILL.md` — Optional Turn 2+ / Step 2 CRG integration rules and preserved `/skill:call-graph` contract.
 - `README.md` & `docs/workflow.md` — Official Agent Kit documentation for CRG, Graphify routing, LSP, navigation, and static tool profiles.

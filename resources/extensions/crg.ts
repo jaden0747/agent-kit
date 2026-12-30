@@ -1,7 +1,12 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
-import { ensureFresh } from "./lib/navigation-state.ts";
+import { readSubagentStatusHint } from "./lib/herdr-subagent-title.ts";
+import {
+  classifyNavigationError, ensureFresh, getProviderCooldown, isProviderBypassed,
+  recordPendingFailure, recordProviderFailure, rootSessionKey,
+} from "./lib/navigation-state.ts";
+import type { CooldownEntry } from "./lib/navigation-state.ts";
 import { isCrgWriteDisabled, runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
 export { runCodeReviewGraph };
 
@@ -28,19 +33,54 @@ export function createCrgExtension(options: { run: CrgRun; guard?: typeof ensure
         description,
         parameters,
         async execute(_toolCallId: string, params: CrgRequest, _signal, _onUpdate, ctx) {
+          const result = (text: string, details: object = {}) => ({
+            content: [{ type: "text" as const, text }], details: { op, ...details },
+          });
+          const failed = (text: string) =>
+            /^(?:No existing CRG index|Refusing to use unsafe CRG path|CRG \S+ failed:|CRG build (?:produced|did not create))/.test(text);
+          const { guard } = options;
+          if (guard) {
+            const sessionKey = rootSessionKey(ctx.sessionManager?.getSessionId?.(),
+              process.env.PI_SUBAGENT_PARENT_SESSION ?? ctx.sessionManager?.getHeader?.()?.parentSession);
+            if (isProviderBypassed(ctx.cwd, sessionKey, "crg")) {
+              return result("code-review-graph is bypassed for this session. Continue with standard search, read, and LSP tools.", { bypassed: true });
+            }
+            const closeChildFailure = (kind: CooldownEntry["kind"], message: string) => {
+              const agent = readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx.sessionManager?.getSessionFile?.())?.agent
+                ?? process.env.KIT_HC_ROLE ?? "subagent";
+              try { recordPendingFailure(ctx.cwd, sessionKey, "crg", kind, message, agent); }
+              catch { /* A cache write failure must not prevent the child from closing. */ }
+              queueMicrotask(() => {
+                try { ctx.abort?.(); } catch { /* Still request shutdown. */ }
+                try { ctx.shutdown?.(); } catch { /* Already closing. */ }
+              });
+              return result(`[navigation-closed:crg] code-review-graph unavailable (${kind}): ${message}. Closing subagent so the orchestrator can report this to the user.`,
+                { failed: true, closed: true, kind });
+            };
+            const cd = getProviderCooldown(ctx.cwd, sessionKey, "crg");
+            if (cd) return closeChildFailure(cd.kind, cd.reason);
+            try {
+              await guard(ctx.cwd, "crg", readOnly, { sessionKey });
+              const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly: true });
+              if (failed(text) || text.startsWith(`[crg ${op} · commit-freshness: stale]`)
+                || text.startsWith(`[crg ${op} · commit-freshness: incomplete]`)) throw new Error(text);
+              return result(text);
+            } catch (error) {
+              const classified = classifyNavigationError(error, "crg");
+              const kind = classified.kind === "env" ? "env" : classified.kind === "timeout" ? "timeout" : "repair";
+              if (classified.kind !== "read_only") {
+                try { recordProviderFailure(ctx.cwd, sessionKey, "crg", kind, classified.message); }
+                catch { /* Still close the child. */ }
+              }
+              return closeChildFailure(kind, classified.message);
+            }
+          }
           try {
-            await options.guard?.(ctx.cwd, "crg", readOnly);
-            const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly: readOnly || !!options.guard });
-            if (options.guard && (text.startsWith(`[crg ${op} · commit-freshness: stale]`) || text.startsWith(`[crg ${op} · commit-freshness: incomplete]`))) {
-              throw new Error("The CRG index became stale or incomplete; retry to check recovery instructions.");
-            }
-            if (/^(?:No existing CRG index|Refusing to use unsafe CRG path|CRG \S+ failed:|CRG build (?:produced|did not create))/.test(text)) {
-              return { content: [{ type: "text", text }], details: { op, failed: true } };
-            }
-            return { content: [{ type: "text", text }], details: { op } };
+            const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly });
+            return result(text, failed(text) ? { failed: true } : undefined);
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            return { content: [{ type: "text", text: `CRG ${op} failed: ${message}` }], details: { op, failed: true } };
+            return result(`CRG ${op} failed: ${message}`, { failed: true });
           }
         },
       });

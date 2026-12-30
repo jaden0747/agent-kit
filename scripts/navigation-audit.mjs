@@ -17,7 +17,7 @@ try {
     if (!sessions.has(row.session)) {
       sessions.set(row.session, {
         scope: row.scope, role: row.role ?? "", session: row.session.slice(-12), available: new Set(),
-        edits: 0, attempts: 0, graphify: 0, crg: 0, lsp: 0, failed: 0, blocked: 0, postEdit: 0,
+        edits: 0, attempts: 0, graphify: 0, crg: 0, lsp: 0, skipped: 0, failed: 0, blocked: 0, postEdit: 0,
       });
     }
     const stats = sessions.get(row.session);
@@ -27,7 +27,8 @@ try {
     if (row.event === "attempt") stats.attempts++;
     if (row.event === "blocked") stats.blocked++;
     if (row.event === "result") {
-      if (!row.ok) stats.failed++;
+      if (row.skipped === true) stats.skipped++;
+      else if (!row.ok) stats.failed++;
       else {
         stats[row.tool.split("_")[0]]++;
         if (stats.edits) stats.postEdit++;

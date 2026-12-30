@@ -14,7 +14,7 @@ export function trimMainIndex(prompt: string): string {
 }
 
 export const MAIN_ROUTING_POLICY =
-  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle. Pass leads; verify results. When a child reports [navigation:<provider>] via contact_supervisor, group identical concurrent requests, ask the user, and never choose for them. Relay the user's exact `navigation <provider> retry|continue|cancel` decision via subagent_reply.";
+  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle. Pass leads; verify results. If a subagent closes due to a broken graph provider, surface the failure once and wait for the user.";
 
 export const CHILD_ROUTING_POLICY =
   "Routing: child — use assigned tools only. If grep/find/ls are missing, use an available shell for search. Verify against source/tests.";
@@ -39,8 +39,11 @@ export function trimSystemPrompt(systemPrompt: string | undefined): string {
 
 export function navigationPolicy(child: boolean, tools: readonly string[] = []): string {
   if (!child) return MAIN_ROUTING_POLICY;
+  const hasGraphify = tools.some(t => t.startsWith("graphify_"));
   const guidance = [
-    "For broad discovery, start verification with relevant project docs, then targeted source and tests.",
+    hasGraphify
+      ? "Start broad or structural discovery with Graphify tools (graphify_overview, graphify_search, graphify_neighbors, graphify_path), then verify leads in relevant docs, source, and tests."
+      : "For broad discovery, start verification with relevant project docs, then targeted source and tests.",
     tools.some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics") && "LSP for types/defs/refs; use text search for gaps in successful results.",
     tools.includes("lsp_diagnostics") && "After code edits, check diagnostics for changed files when supported.",
     tools.some(t => t.startsWith("crg_")) && "Use compact CRG queries for impact and relationships; verify graph leads in source.",

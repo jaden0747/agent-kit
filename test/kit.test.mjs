@@ -20,8 +20,7 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     const roles = settings.subagents.agentOverrides;
     assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
     assert.equal(roles['reporter'].machine, 'local');
-    assert.deepEqual(roles.scout.skills, ['graphify']);
-    for (const name of ['worker', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
+    for (const name of ['scout', 'worker', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
       assert.deepEqual(roles[name].skills, []);
     assert.equal(roles['antigravity-agent'], undefined);
     assert.equal(roles['antigravity-agent-writer'], undefined);
@@ -350,13 +349,15 @@ test('migrates real pre-debloat and shipped kit profiles to current role tools',
   }
 });
 
-test('migrates research graphify skills while preserving custom skills', () => {
+test('migrates legacy graphify skills while preserving custom skills', () => {
   const settings = { subagents: { agentOverrides: {
+    scout: { skills: ['graphify'] },
     researcher: { skills: ['graphify'] },
     'evidence-auditor': { skills: ['custom'] },
   } } };
   configureAgents(settings, new Set(['pi-subagents']));
   const roles = settings.subagents.agentOverrides;
+  assert.deepEqual(roles.scout.skills, []);
   assert.deepEqual(roles.researcher.skills, []);
   assert.deepEqual(roles['evidence-auditor'].skills, ['custom']);
 });

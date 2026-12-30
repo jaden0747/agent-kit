@@ -25,7 +25,7 @@ test('ordinary prompts and custom messages get no skill reminder', () => {
   assert.deepEqual(start(undefined, 'custom').sections, {});
 });
 
-test('only graph-enabled children advertise Graphify', t => {
+test('hides automatic skill index in both parent and child sessions', t => {
   const graphify = { name: 'graphify', description: 'Explore a codebase', filePath: '/skills/graphify/SKILL.md' };
   assert.deepEqual(start('Find callers', 'user', [graphify, { name: 'call-graph' }]).skills, []);
   assert.deepEqual(start('Find callers').skills, []);
@@ -33,5 +33,5 @@ test('only graph-enabled children advertise Graphify', t => {
   t.after(() => { process.env = env; });
   process.env = { ...env, PI_SUBAGENT_CHILD: '1' };
   assert.deepEqual(start('Find callers', 'user', [graphify], ['crg_tests']).skills, []);
-  assert.deepEqual(start('Find callers', 'user', [graphify], ['graphify_overview']).skills, [graphify]);
+  assert.deepEqual(start('Find callers', 'user', [graphify], ['graphify_overview']).skills, []);
 });

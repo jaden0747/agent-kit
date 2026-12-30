@@ -72,16 +72,18 @@ Offline installs skip CRG installation; existing indexes stay queryable offline.
 
 Main delegates code navigation: Scout automatically queries Graphify for qualifying
 discovery requests, Reviewer uses CRG for impact and review, and Worker checks LSP
-readiness before editing existing source targets and reports diagnostics after edits.
+readiness before editing existing source targets and reports diagnostics after edits
+without blocking work.
 Verify graph leads against source and tests.
 
-The kit checks freshness before graph queries and can refresh existing indexes, but never
-auto-builds a missing index. If navigation fails, the agent pauses affected work, follows
-applicable repository recovery docs within its permissions, and verifies the result. If
-that fails, is unavailable, or needs approval, the user decides whether to retry, continue
-unverified, or cancel. There is no silent fallback to another tool or to source search.
-See [automatic code navigation](docs/workflow.md#automatic-code-navigation) for the exact
-decision syntax, read-only behavior, and audit command.
+On demand, the kit builds missing Graphify and CRG indexes, updates stale ones
+(rebuilding once if the update fails), and rebuilds unreadable indexes. Repair runs
+in the background: subagents wait and retry, while the main session stays responsive.
+If a subagent's repair fails, it closes cleanly and the main session reports the failure
+once so you can choose whether to retry or proceed without the graph. Use `/nav status`
+to inspect session bypasses and cooldowns. See
+[automatic code navigation](docs/workflow.md#automatic-code-navigation) for repair
+limits, opt-outs, and `/nav` commands.
 
 ## Safety model
 

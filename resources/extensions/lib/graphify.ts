@@ -36,7 +36,7 @@ export interface GraphifyRequest {
   expand?: boolean;
 }
 
-export type GraphifyRun = (args: string[], cwd: string) => Promise<string>;
+export type GraphifyRun = (args: string[], cwd: string, options?: { timeoutMs?: number }) => Promise<string>;
 
 export interface GraphifyOptions {
   autoBuild?: boolean;
@@ -121,14 +121,18 @@ export function graphifyDirStatus(cwd: string): GraphifyDirStatus {
   return "ready";
 }
 
-export const runGraphifyCli: GraphifyRun = (args, cwd) =>
+export const runGraphifyCli: GraphifyRun = (args, cwd, options) =>
   new Promise((resolvePromise, reject) => {
-    execFile("graphify", args, { cwd, timeout: 120_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    const timeout = options?.timeoutMs ?? 120_000;
+    execFile("graphify", args, { cwd, timeout, killSignal: "SIGKILL", maxBuffer: 2 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) return resolvePromise(stdout);
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         return reject(new Error("graphify CLI not found on PATH. Run node kit.mjs install-graphify, then restart Pi."));
       }
-      reject(new Error(String(stderr || error.message).trim().slice(0, 300) || "graphify failed."));
+      if (error.killed && error.signal === "SIGKILL") {
+        return reject(new Error(`graphify timed out after ${timeout / 1000}s`));
+      }
+      reject(new Error(String(stderr || error.message).trim().slice(0, 300) || "graphify failed.", { cause: error }));
     });
   });
 
