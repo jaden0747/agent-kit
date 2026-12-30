@@ -41,6 +41,7 @@ export function resolveRoleModel<T extends { provider: string; id: string }>(
   if (!model) throw new Error(`Unknown or ambiguous model ${name}. Configure a provider/model ID.`);
 
   const value = suffix ?? override?.thinking ?? agent.thinking;
-  const thinking = value === false ? "off" : levels.find(level => level === value);
+  // A false override clears the role's preset. Only "off" disables thinking.
+  const thinking = levels.find(level => level === value);
   return { model, thinking };
 }

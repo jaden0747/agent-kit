@@ -117,6 +117,16 @@ function createHarness(t, {
   };
 }
 
+test("clearing role thinking preserves session effort, unlike explicit off", async (t) => {
+  for (const [thinking, expected] of [[false, "medium"], ["off", "off"]]) {
+    const scout = { model: "openai/gpt-5.4", thinking };
+    const h = createHarness(t, { settings: { subagents: { agentOverrides: { scout } } } });
+    await h.start();
+    assert.equal(h.thinking, expected);
+    assert.equal(h.shutdownCalls, 0);
+  }
+});
+
 function hasWarningOrError(notifications) {
   return notifications.some((n) => n.level === "warning" || n.level === "error");
 }

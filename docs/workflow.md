@@ -103,6 +103,23 @@ warnings manually for custom profiles.
 
 Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
 
+## Subagent model and effort dashboard
+
+Run `/profile` to edit the current settings or `/profile status` to view them.
+Use ↑/↓ to select a role and ←/→ to adjust its effort. Press **m** to pick
+a model. Type a provider or model name to filter, then press Enter to stage
+the selection or Esc to go back.
+
+Choose **Inherit** independently for model and effort. Model follows the live
+parent. Effort clears the role override and uses Pi's default, which can differ
+from a temporary parent setting. The standalone Herdr Core daemon has no live parent session;
+use an explicit model there or launch with `--model`.
+
+On the dashboard, Enter saves changes **globally** for future launches.
+Esc discards the draft. The dashboard uses current role overrides in
+`~/.pi/agent/settings.json`, not numbered presets. Tools, permissions,
+placement and the parent session are unchanged.
+
 ## Static tool profiles
 
 Static role profiles keep tool schemas stable across a session:

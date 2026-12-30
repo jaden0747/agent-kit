@@ -277,7 +277,11 @@ export class Input {
   }
   getValue() { return this.value; }
   setValue(v) { this.value = String(v ?? ""); }
-  handleInput(data) { this.value += data; }
+      handleInput(data) {
+        if (data === String.fromCharCode(21)) this.value = "";
+        else if (data === String.fromCharCode(127)) this.value = this.value.slice(0, -1);
+        else this.value += data;
+      }
   render(width) { return [truncateToWidth("> " + this.value, width, "…")]; }
 }
 
