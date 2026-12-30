@@ -327,7 +327,7 @@ function pickerCandidateLines(lines) {
   return lines.filter((line) => !/Current:/i.test(line) && /[a-z][a-z0-9-]*\/[a-z0-9.-]+/i.test(line));
 }
 
-test("dashboard removes all numbered profiles/tiers, starts on first role, navigates 8 roles, adjusts effort, resets with r, and rejects tier arguments", async (t) => {
+test("dashboard removes all numbered profiles/tiers, starts on first role, navigates native roles, adjusts effort, resets with r, and rejects tier arguments", async (t) => {
   const ui = await mountProfileDashboard(t);
   t.after(() => ui.close());
 
@@ -347,7 +347,7 @@ test("dashboard removes all numbered profiles/tiers, starts on first role, navig
   assert.match(lines[0], /saved/);
   assert.match(rowText(lines, "scout"), /▸.*scout\s+openai-codex\/gpt-6-luna\s+‹ low ›/);
 
-  // Navigate down through the remaining 7 native roles and clamp on oracle.
+  // Navigate down through the remaining native roles and clamp on oracle.
   for (const role of NATIVE_ROLES.slice(1)) {
     await ui.press("down");
     lines = ui.renderPlain(80);
@@ -555,7 +555,7 @@ test("model picker prepends synthetic Inherit option with muted resolved parent 
     if (confirm) {
       assert.equal(ui.notifications.length, 1);
       assert.equal(ui.notifications[0].level, "info");
-      assert.match(ui.notifications[0].message, /Applied subagent settings \(8 roles\)/);
+      assert.match(ui.notifications[0].message, /Applied subagent settings \(9 roles\)/);
 
       const savedSettings = ui.readJson(ui.settingsPath);
       assert.equal(savedSettings.theme, "keep-me");

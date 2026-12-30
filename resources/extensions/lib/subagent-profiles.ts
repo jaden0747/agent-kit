@@ -13,6 +13,7 @@ export const NATIVE_ROLES = [
   "delegate",
   "reviewer",
   "evidence-auditor",
+  "maintainer",
   "oracle",
 ] as const;
 

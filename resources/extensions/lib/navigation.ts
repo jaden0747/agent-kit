@@ -14,7 +14,7 @@ export function trimMainIndex(prompt: string): string {
 }
 
 export const MAIN_ROUTING_POLICY =
-  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle. Pass leads; verify results. If a subagent closes due to a broken graph provider, surface the failure once and wait for the user.";
+  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle, graph index and language server setup/maintenance->maintainer. Pass leads; verify results. If a subagent closes due to a broken graph provider, surface the failure once and wait for the user.";
 
 export const CHILD_ROUTING_POLICY =
   "Routing: child — use assigned tools only. If grep/find/ls are missing, use an available shell for search. Verify against source/tests.";

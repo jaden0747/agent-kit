@@ -32,13 +32,21 @@ installing.
 ### Static LSP and CRG for subagents
 
 Install and update configure user `subagents.agentOverrides` profiles with static tool sets.
-Only `scout` receives Graphify tools and its automatic skill. Only `reviewer` receives
+`scout`, `oracle` and `maintainer` receive Graphify tools. `reviewer` and `maintainer` receive
 CRG callers, callees, impact and tests. LSP is restricted to `lsp_diagnostics`, `lsp_hover`, `lsp_definition`,
 `lsp_references`, and `lsp_more` pagination (`scout` omits `lsp_diagnostics`; document/workspace
 symbol tools are excluded). Partial
 permissions and explicit exclusions are respected. After adding a profile, run
 `node kit.mjs install --offline` and restart Pi. Inherited, project-only, and Markdown-only
 configurations are not rewritten.
+
+### Project maintainer
+
+Ask “Use maintainer to set up and verify Graphify, LSP and CRG for this project”
+or scope the task to one provider. This is an on-demand Pi subagent, not a background
+service. It checks prerequisites, uses built-in index repair and reports verification
+evidence per provider. Software installs, shared configuration changes and destructive
+repairs need explicit approval. Request a read-only audit to skip index writes.
 
 ## Workflow commands and tools
 

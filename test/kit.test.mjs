@@ -6,6 +6,25 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { files, configureAgents, configureHerdrTabs, findHerdrBin, languageConfig, resolveRootDir } from '../kit.mjs';
 
+test('maintainer has project navigation providers and preserves explicit restrictions', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
+  const definition = readFileSync('resources/agents/maintainer.md', 'utf8');
+  assert.match(definition, /^defaultContext: fresh$/m);
+  assert.doesNotMatch(definition, /^machine:/m);
+  for (const platform of ['linux', 'win32']) {
+    const settings = {};
+    configureAgents(settings, managed, platform);
+    const profile = settings.subagents.agentOverrides.maintainer;
+    assert.deepEqual(profile.tools, definition.match(/^tools: (.+)$/m)[1].split(', ').map(t =>
+      t === 'bash' && platform === 'win32' ? 'powershell' : t));
+    for (const provider of ['graphify.ts', 'crg.ts', 'workflow.ts', 'pi-lsp-adapter/src/index.ts'])
+      assert.ok(profile.subagentOnlyExtensions.some(p => p.replaceAll('\\', '/').endsWith(provider)));
+    profile.tools = ['read'];
+    configureAgents(settings, managed, platform);
+    assert.deepEqual(profile.tools, ['read']);
+  }
+});
+
 test('Herdr placement migrates kit paths on macOS and Linux, not native Windows', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter', 'pi-web-access', 'pi-openai-codex-compat']);
   for (const platform of ['darwin', 'linux', 'win32']) {
@@ -18,7 +37,9 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
       continue;
     }
     const roles = settings.subagents.agentOverrides;
-    assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 7);
+    assert.equal(Object.values(roles).filter(r => r.machine === 'local').length, 8);
+    assert.equal(roles.maintainer.machine, 'local');
+    assert.deepEqual(roles.maintainer.subagentOnlyExtensions, ['npm:pi-lsp-adapter']);
     assert.equal(roles['reporter'].machine, 'local');
     for (const name of ['scout', 'worker', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
       assert.deepEqual(roles[name].skills, []);
@@ -908,6 +929,7 @@ test('install runs herdr integration install pi, respects --no-herdr, and captur
   assert.equal(repaired.theme, 'custom');
   assert.equal(repaired.subagents.agentOverrides.scout.machine, 'local');
   assert.equal(repaired.subagents.agentOverrides['reporter'].machine, 'local');
+  assert.equal(repaired.subagents.agentOverrides.maintainer.machine, 'local');
   assert.equal(repaired.subagents.agentOverrides['antigravity-agent'], undefined);
   assert.equal(repaired.subagents.agentOverrides.delegate, undefined);
   assert.equal(statSync(join(agent, 'pi-subagents')).mode & 0o777, 0o700);

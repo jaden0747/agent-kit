@@ -16,7 +16,7 @@ export function wantsGraphOverview(tools: readonly string[], role: string, promp
   if (!tools.includes("read") || !tools.includes("graphify_overview")) return false;
   const assigned = process.env.KIT_HC_ROLE ?? role;
   const oracleProfile = assigned === "subagent" && hasShell(tools) && tools.includes("lsp_diagnostics")
-    && !tools.includes("write") && !tools.includes("edit");
+    && !tools.includes("write") && !tools.includes("edit") && !tools.some(t => t.startsWith("crg_"));
   if (assigned !== "oracle" && !oracleProfile) return false;
   return /\b(?:architectur\w*|subsystems?|dependencies|relationships?|cross-module|fit together|codebase overview)\b/i.test(prompt);
 }

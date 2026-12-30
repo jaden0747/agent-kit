@@ -133,7 +133,8 @@ test("defaults all native roles to literal inherit without prefs/tiers, populate
   );
 
   assert.equal(INHERIT, "inherit");
-  assert.equal(NATIVE_ROLES.length, 8);
+  assert.equal(NATIVE_ROLES.length, 9);
+  assert.ok(NATIVE_ROLES.includes("maintainer"));
   assert.equal("model" in state, false);
   assert.equal("defaults" in state, false);
   assert.equal("prefsPath" in state, false);

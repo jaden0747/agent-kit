@@ -303,6 +303,7 @@ test("navigation emits routing policy by session type without a command", async 
   assert.equal(hooks.before_agent_start({ messageType: "user", prompt: "Explore this codebase and find the entry point", systemPrompt: "base" }, ctx).systemPrompt, graphMain);
   pi.getActiveTools = () => standardTools;
   assert.match(main, /simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle/);
+  assert.match(main, /setup\/maintenance->maintainer/);
   assert.match(main, /subagent closes due to a broken graph provider, surface the failure once and wait for the user/);
   assert.doesNotMatch(main, /subagent_reply|group identical concurrent requests/);
   assert.doesNotMatch(main, /_enable/);
@@ -390,6 +391,7 @@ test("Scout defaults to an overview and extracts only a bounded conceptual targe
   assert.equal(wantsGraphOverview(graphTools, "oracle", "Choose a variable name"), false);
   assert.equal(wantsGraphOverview(graphTools, "main", "Explain the architecture"), false);
   assert.equal(wantsGraphOverview([...graphTools, "bash", "lsp_diagnostics"], "subagent", "Explain the architecture"), true);
+  assert.equal(wantsGraphOverview([...graphTools, "bash", "lsp_diagnostics", "crg_callers"], "subagent", "Explain the architecture"), false);
   assert.equal(wantsGraphOverview(["read"], "oracle", "Explain the architecture"), false);
   assert.equal(isGraphifyScout(["read", "graphify_overview"], "subagent"), false);
   assert.equal(isGraphifyScout(["read", "write", "graphify_overview"], "subagent"), true);
