@@ -2,6 +2,10 @@ import { runGraphifyOperation } from "./graphify.ts";
 
 export const skipGraphify = /--no-graphify|\b(?:without(?: using)?|skip|avoid|do not use|don't use|no) graphify\b/i;
 export const skipCrg = /--no-crg\b(?!-)|\b(?:without(?: using)?|skip|avoid|do not use|don't use|no) crg\b/i;
+export function skipAutomaticTools(prompt: string): boolean {
+  const instructions = prompt.replace(/"[^"\r\n]*"|`[^`\r\n]*`|(?<!\w)'[^'\r\n]*'(?!\w)|“[^”\r\n]*”|‘[^’\r\n]*’/g, " ");
+  return /\b(?:no (?:tool calls|tools)(?=[ \t]*(?:[.,;:!?\r\n]|$))|without (?:using )?(?:any )?tools\b|(?:do not|don't) (?:use|call) (?:any )?tools\b)/i.test(instructions);
+}
 export const hasShell = (tools: readonly string[]) => tools.some(t => ["bash", "exec_command", "shell_command", "powershell"].includes(t));
 
 export function isGraphifyScout(tools: readonly string[], role: string): boolean {
@@ -29,7 +33,7 @@ const literalCue = /[`"“]|\b(?:exact(?:ly)?|literal|regex|grep)\b|(?:^|\s)(?:\
 const relationshipCue = /\b(?:trace|find|explain|map|show) (?:the )?(?:connection|relationship|link)s? between `?[\w-]+`? and `?([\w-]+)`?(?=[\s.,?!;]|$)/i;
 
 export function graphDiscovery(prompt: string, cwd?: string): { target?: string } | undefined {
-  if (skipGraphify.test(prompt)) return;
+  if (skipGraphify.test(prompt) || skipAutomaticTools(prompt)) return;
   // pi-subagents adds a destination path, not a literal search request.
   prompt = prompt.split(/\r?\n---\r?\n\*\*Output:\*\*\r?\nWrite your findings to exactly this path:/, 1)[0]
     .replace(/^Task:\s*/i, "");

@@ -11,6 +11,8 @@ import {
   auditPath, clearProviderOverride, getSessionNavState, NavigationError, recordProviderFailure, setProviderBypass,
 } from "../resources/extensions/lib/navigation-state.ts";
 import { reviewGraph } from "../resources/extensions/lib/review-graph.ts";
+import { isCrgWriteDisabled } from "../resources/extensions/lib/crg.ts";
+import { isGraphifyWriteDisabled } from "../resources/extensions/lib/graphify.ts";
 import { createMockPi } from "./pi-extension-harness.mjs";
 
 const stub = registerHooks({
@@ -304,7 +306,7 @@ test("navigation emits routing policy by session type without a command", async 
   pi.getActiveTools = () => standardTools;
   assert.match(main, /simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle/);
   assert.match(main, /setup\/maintenance->maintainer/);
-  assert.match(main, /subagent closes due to a broken graph provider, surface the failure once and wait for the user/);
+  assert.match(main, /graph provider is unavailable, continue with permitted tools/);
   assert.doesNotMatch(main, /subagent_reply|group identical concurrent requests/);
   assert.doesNotMatch(main, /_enable/);
   for (const prompt of ["Review the diff", "Explore this codebase", "Search the web"]) {
@@ -365,6 +367,9 @@ test("Scout discovery distinguishes task intent from workspace and output paths"
   assert.deepEqual(wrapped("Find the project entry point(s) for this repository. Inspect package/scripts and source layout as needed; report exact paths/lines."), { target: "entry point" });
   assert.equal(wrapped("Find the entry point in src/main.ts"), undefined);
   assert.equal(wrapped("Search for entry points --no-graphify"), undefined);
+  assert.equal(wrapped("You are reviving a previous subagent conversation.\n\nFollow-up:\nRecall your token. No tools."), undefined);
+  assert.equal(wrapped("Summarize prior results without using tools."), undefined);
+  assert.deepEqual(wrapped("Explore the repo; no tools are missing."), {});
   assert.equal(wrapped(`Explore this repo at ${cwd}/kit.mjs`), undefined);
   assert.equal(wrapped("Trace the connection between kit and nav --no-graphify"), undefined);
   assert.equal(wrapped("Search the repo for `runCli`"), undefined);
@@ -440,6 +445,14 @@ test("workflow preflights Scout and review graphs, respecting bypass and cooldow
   const preflight = ["preflight", dir, "crg", false];
   const graph = ["preflight", dir, "graphify", false];
   pi.getActiveTools = () => ["read", "powershell", "crg_impact", "graphify_overview", "graphify_search"];
+  await start("Recall your token. No tools\r\nFollow up.");
+  await start("Review this without using tools.");
+  assert.deepEqual(calls, []);
+  const quoted = await start("Review the prompt 'Recall your token. No tools.'");
+  assert.match(quoted.systemPrompt, /Review:/);
+  assert.match(quoted.systemPrompt, /\[navigation-warning:crg\].*no usable graph data/);
+  assert.deepEqual(calls.splice(0), [preflight, "crg"]);
+  clearProviderOverride(dir, "fixture", "crg");
   assert.match((await start("Explore this codebase")).systemPrompt, /\[navigation-warning:graphify\].*index is missing/);
   assert.deepEqual(calls.splice(0), [graph]);
   assert.match((await start("Review --no-crg")).systemPrompt, /\[navigation-warning:graphify\].*index is missing/);
@@ -448,9 +461,6 @@ test("workflow preflights Scout and review graphs, respecting bypass and cooldow
   assert.match((await start("Review --no-crg")).systemPrompt, /\[navigation-warning:graphify\].*index is missing/);
   assert.deepEqual(calls.splice(0), [graph]);
   clearProviderOverride(dir, "fixture", "graphify");
-  assert.match((await start("Review this")).systemPrompt, /\[navigation-warning:crg\].*no usable graph data/);
-  assert.deepEqual(calls.splice(0), [preflight, "crg"]);
-  clearProviderOverride(dir, "fixture", "crg");
   mkdirSync(join(dir, "graphify-out"));
   writeFileSync(join(dir, "graphify-out", "graph.json"), "{}");
   assert.match((await start("Review --no-crg")).message.content, /untrusted.*\nmap/);
@@ -508,7 +518,27 @@ test("workflow preflights Scout and review graphs, respecting bypass and cooldow
   ]);
 });
 
-test("workflow closes a child on classified review preflight failure and on inherited cooldown", async t => {
+test("explicit graph repair can cite a previous read-only failure without overriding current restrictions", () => {
+  for (const disabled of [isCrgWriteDisabled, isGraphifyWriteDisabled]) {
+    const task = "Refresh CRG and Graphify. Both reviewers closed because CRG was missing/stale/unverified in read-only mode.";
+    assert.equal(disabled(task), false);
+    for (const request of [
+      "Refresh CRG. Reviewer reported: crg index is missing, stale or unverified; refresh is disabled in read-only mode.",
+      "Refresh code-review-graph. CRG was stale in read-only mode.",
+      "Repair the graph index. Graphify index is missing, stale, or unverified; refresh is disabled in read-only mode.",
+    ]) {
+      assert.equal(disabled(request), false, request);
+      assert.equal(disabled(`${request} No writes.`), true);
+      assert.equal(disabled(`Read-only inspection. ${request}`), true);
+    }
+    assert.equal(disabled(`${task} Read-only inspection only.`), true);
+    assert.equal(disabled(`${task} Do not build.`), true);
+    assert.equal(disabled("Refresh CRG in read-only mode."), true);
+    assert.equal(disabled("Inspect why CRG was missing in read-only mode."), true);
+  }
+});
+
+test("workflow warns without closing a child on review preflight failure or inherited cooldown", async t => {
   const calls = [];
   const { hooks, pi, dir } = setup(t, undefined, {
     ensureFresh: async (...args) => {
@@ -528,13 +558,12 @@ test("workflow closes a child on classified review preflight failure and on inhe
     abort: () => closed.push("abort"), shutdown: () => closed.push("shutdown") };
   const start = () => hooks.before_agent_start({ messageType: "user", prompt: "Review this", systemPrompt: "" }, ctx);
   pi.getActiveTools = () => ["read", "bash", "crg_impact", "graphify_overview"];
-  assert.match((await start()).systemPrompt, /\[navigation-closed:crg\].*\(timeout\): index did not respond/);
+  assert.match((await start()).systemPrompt, /\[navigation-warning:crg\].*\(timeout\): index did not respond/);
   assert.deepEqual(calls.splice(0), [[dir, "crg", false, { sessionKey: "parent" }]]);
-  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual(closed, []);
   const state = getSessionNavState(dir, "parent");
   assert.equal(state.cooldowns.crg.kind, "timeout");
-  assert.deepEqual(state.pendingFailures.map(({ provider, kind, reason, agents, count }) => ({ provider, kind, reason, agents, count })),
-    [{ provider: "crg", kind: "timeout", reason: "index did not respond", agents: ["reviewer"], count: 1 }]);
+  assert.deepEqual(state.pendingFailures, []);
 
   // A fresh child inherits its parent's cooldown and reports the same failure without extending cooldown.
   const next = setup(t, dir, {
@@ -544,10 +573,10 @@ test("workflow closes a child on classified review preflight failure and on inhe
   });
   next.pi.getActiveTools = pi.getActiveTools;
   assert.match((await next.hooks.before_agent_start({ messageType: "user", prompt: "Review this", systemPrompt: "" }, ctx)).systemPrompt,
-    /\[navigation-closed:crg\].*\(timeout\): index did not respond/);
-  assert.deepEqual(closed, ["abort", "shutdown"]);
+    /\[navigation-warning:crg\].*\(timeout\): index did not respond/);
+  assert.deepEqual(closed, []);
   assert.deepEqual(getSessionNavState(dir, "parent").cooldowns.crg, state.cooldowns.crg);
-  assert.equal(getSessionNavState(dir, "parent").pendingFailures[0].count, 2);
+  assert.deepEqual(getSessionNavState(dir, "parent").pendingFailures, []);
 });
 
 test("workflow preflight cooldown hit does not reset or extend original cooldown expiry", async t => {
@@ -612,6 +641,18 @@ test("reviewGraph uses dirty paths without refreshing again after preflight", as
     undefined, { preflighted: true });
   assert.match(result.content, /Paths: dirty\.ts/);
   assert.deepEqual(calls.map(args => [args[0], args.at(-1)]), [["impact", "dirty.ts"]]);
+});
+
+test("empty LSP references prompt verification instead of discouraging a warm retry", t => {
+  const { hooks, ctx } = setup(t);
+  const references = text => hooks.tool_result({
+    toolName: "lsp_references", input: { path: "sum.mjs", line: 1, column: 17 },
+    content: [{ type: "text", text }],
+  }, ctx);
+  const empty = "No LSP reference locations for sum.mjs.";
+  assert.match(references(empty).content[1].text, /source search.*hover.*retry once/);
+  assert.equal(references("LSP references for sum.mjs (tsls):\nShowing 1-10 of 10."), undefined);
+  assert.match(references(empty).content[1].text, /source search/);
 });
 
 test("navigation warns and reports worker lookup counts across requests", async t => {

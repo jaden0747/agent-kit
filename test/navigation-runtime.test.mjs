@@ -183,7 +183,7 @@ test("maintenance preflight warns without closing or reporting a terminated chil
   assert.ok(handle.cooldown(ctx, "graphify"));
 });
 
-test("unrecoverable child graph failure records root cooldown and pending failure, then closes immediately once", async t => {
+test("child graph outage records a root cooldown but leaves source inspection available", async t => {
   const { ctx, emit, handle, deps, logs } = setup(t, { child: true });
   process.env.PI_SUBAGENT_PARENT_SESSION = "root-123";
   ctx.sessionManager.getHeader = () => ({ parentSession: "child-parent-header" });
@@ -197,17 +197,15 @@ test("unrecoverable child graph failure records root cooldown and pending failur
   const pending = t.mock.method(deps, "recordPendingFailure");
   const reason = "spawn code-review-graph ENOENT";
   const text = handle.failure(ctx, "crg", "fallback message", undefined, { error: new Error(reason) });
-  assert.match(text, /\[navigation-closed:crg\].*\(env\).*Closing subagent/);
-  const blocked = emit("tool_call", "edit");
+  assert.match(text, /\[navigation-warning:crg\].*\(env\).*Continue/);
+  assert.equal(await emit("tool_call", "read"), undefined);
   assert.deepEqual(actions, []);
-  assert.deepEqual(await blocked, { block: true, reason: text });
-  assert.deepEqual(actions, ["abort", "shutdown"]);
   assert.equal(handle.cooldown(ctx, "crg").kind, "env");
-  assert.deepEqual(pending.mock.calls[0].arguments, [ctx.cwd, "root-123", "crg", "env", reason, "scout"]);
-  assert.equal(await emit("tool_result", "crg_impact", { details: { failed: true, closed: true, kind: "env" }, content: content(text) }), undefined);
-  assert.equal(pending.mock.callCount(), 1);
-  assert.equal(logs.filter(row => row.event === "child_closed").length, 1);
-  assert.deepEqual(actions, ["abort", "shutdown"]);
+  assert.equal(handle.cooldown(ctx, "crg").reason, reason);
+  assert.equal(await emit("tool_result", "crg_impact", { details: { unavailable: true, kind: "env" }, content: content(text) }), undefined);
+  assert.equal(pending.mock.callCount(), 0);
+  assert.equal(logs.filter(row => row.event === "child_closed").length, 0);
+  assert.deepEqual(actions, []);
   delete process.env.PI_SUBAGENT_PARENT_SESSION;
   assert.equal(handle.sessionKey(ctx), "child-parent-header");
   await emit("session_start");

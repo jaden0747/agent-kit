@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { withFileLock, writeTextAtomic } from "./lib/atomic-json.ts";
 import { isCrgWriteDisabled } from "./lib/crg.ts";
 import { graphifyDirStatus, isGraphifyWriteDisabled } from "./lib/graphify.ts";
-import { graphDiscovery, graphifyDiscoveryQuery, hasShell, wantsGraphOverview, skipCrg, skipGraphify } from "./lib/graph-intent.ts";
+import { graphDiscovery, graphifyDiscoveryQuery, hasShell, wantsGraphOverview, skipAutomaticTools, skipCrg, skipGraphify } from "./lib/graph-intent.ts";
 import { reviewGraph, reviewRequest } from "./lib/review-graph.ts";
 import { guardChildCompaction, isChildSession } from "./lib/child-compaction.ts";
 import { crgPriority, mainTools, navigationPolicy, trimMainIndex, trimSystemPrompt } from "./lib/navigation.ts";
@@ -95,6 +95,8 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = {
         failed.add(name);
         if (!text.includes("[navigation-warning:lsp]")) hint = navigation.failure(ctx, "lsp", text);
       }
+    } else if (name === "lsp_references" && /^No LSP reference locations for /.test(text)) {
+      hint = "A cold language server can miss callers. Verify with source search; if you find an import, hover there and retry once.";
     } else if (!e.isError && name !== "lsp_more") {
       if (seen.has(id)) {
         counts.duplicates++;
@@ -260,6 +262,7 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = {
     if (/^(?:\/skill:(?:call-graph|graphify)\b|<skill name="(?:call-graph|graphify)")/.test(prompt)) {
       return e.systemPrompt && basePrompt !== e.systemPrompt ? { systemPrompt: basePrompt } : undefined;
     }
+    if (skipAutomaticTools(prompt)) return { systemPrompt: basePrompt };
     const task = reviewRequest(prompt);
     const existingGraph = () => tools.includes("graphify_overview") && ctx?.cwd && graphifyDirStatus(ctx.cwd) === "ready";
     const cooldownErrors = new WeakSet<object>();

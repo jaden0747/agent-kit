@@ -1,4 +1,5 @@
 import { lstatSync } from "node:fs";
+import { graphWritesRestricted } from "./navigation.ts";
 import { execFile } from "node:child_process";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -164,8 +165,9 @@ function factsFrom(op: CrgOperation, data: Record<string, unknown>): string[] {
   return [];
 }
 
-// Ambiguous queries with candidates can be resolved by retrying a qualified name.
+// A lookup miss is not a provider outage. Keep the child alive to refine its query.
 function cliProblem(data: Record<string, unknown>): string | undefined {
+  if (data.status === "not_found" && data.error == null && typeof data.summary === "string" && data.summary.trim()) return undefined;
   if (data.status === "ambiguous" && Array.isArray(data.candidates) && data.candidates.length > 0) return undefined;
   if (data.status !== undefined && data.status !== "ok") {
     return String(data.error ?? data.summary ?? `status ${String(data.status)}`);
@@ -256,7 +258,7 @@ export function isGitRepo(cwd: string): boolean {
 }
 
 export function isCrgWriteDisabled(task: string): boolean {
-  return /--no-crg-(?:update|build)|\b(?:read[- ]only|no writes?|(?:don't|do not|never) (?:update|refresh|modify|build|index))\b/i.test(task);
+  return /--no-crg-(?:update|build)/i.test(task) || graphWritesRestricted(task);
 }
 
 export interface CrgOperationOptions {

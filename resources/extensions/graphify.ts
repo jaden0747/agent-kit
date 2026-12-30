@@ -1,16 +1,17 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
-import { navigationChildRole, maintenanceWarning } from "./lib/navigation-runtime.ts";
+import { graphWarning } from "./lib/navigation-runtime.ts";
 import {
   classifyNavigationError, ensureFresh, getProviderCooldown, isIndexFreshAsync, isProviderBypassed,
-  recordPendingFailure, recordProviderFailure, resolveGitMetadataAsync, rootSessionKey, startBackgroundRepair,
+  recordProviderFailure, resolveGitMetadataAsync, rootSessionKey, startBackgroundRepair,
 } from "./lib/navigation-state.ts";
 import type { CooldownEntry, isIndexFreshFast } from "./lib/navigation-state.ts";
 import {
   isGraphifyWriteDisabled,
   runGraphifyCli,
   runGraphifyOperation,
+  validateGraphifyRequest,
   type GraphifyOperation,
   type GraphifyRequest,
   type GraphifyRun,
@@ -66,21 +67,15 @@ export function createGraphifyExtension(options: {
             if (isProviderBypassed(ctx.cwd, sessionKey, "graphify")) {
               return result("Graphify is bypassed for this session. Continue with standard search, read, and LSP tools.", { bypassed: true });
             }
+            try { validateGraphifyRequest(op, params); }
+            catch (error) {
+              return result(`Invalid Graphify request: ${error instanceof Error ? error.message : String(error)} Correct the arguments and retry.`, { invalidInput: true });
+            }
             if (isChildSession()) {
-              const closeChildFailure = (kind: CooldownEntry["kind"], message: string) => {
-                const agent = navigationChildRole(ctx, pi);
-                if (agent === "maintainer") return result(maintenanceWarning("graphify", message), { unavailable: true, kind });
-                try { recordPendingFailure(ctx.cwd, sessionKey, "graphify", kind, message, agent); }
-                catch { /* A cache write failure must not prevent the child from closing. */ }
-                queueMicrotask(() => {
-                  try { ctx.abort?.(); } catch { /* Still request shutdown. */ }
-                  try { ctx.shutdown?.(); } catch { /* Already closing. */ }
-                });
-                return result(`[navigation-closed:graphify] Graphify unavailable (${kind}): ${message}. Closing subagent so the orchestrator can report this to the user.`,
-                  { failed: true, closed: true, kind });
-              };
+              const unavailable = (kind: CooldownEntry["kind"], message: string) =>
+                result(graphWarning("graphify", kind, message), { unavailable: true, kind });
               const cd = getProviderCooldown(ctx.cwd, sessionKey, "graphify");
-              if (cd) return closeChildFailure(cd.kind, cd.reason);
+              if (cd) return unavailable(cd.kind, cd.reason);
               try {
                 await guard(ctx.cwd, "graphify", readOnly, { sessionKey });
                 const gitMeta = await resolveGitMeta(ctx.cwd);
@@ -92,9 +87,9 @@ export function createGraphifyExtension(options: {
                 const kind = classified.kind === "env" ? "env" : classified.kind === "timeout" ? "timeout" : "repair";
                 if (classified.kind !== "read_only") {
                   try { recordProviderFailure(ctx.cwd, sessionKey, "graphify", kind, classified.message); }
-                  catch { /* Still close the child. */ }
+                  catch { /* A cache failure must not hide the provider warning. */ }
                 }
-                return closeChildFailure(kind, classified.message);
+                return unavailable(kind, classified.message);
               }
             }
 

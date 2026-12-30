@@ -103,10 +103,11 @@ standard tools such as `rg` or LSP for that turn. Later calls use the fresh grap
 
 ### Recovery and user decisions
 
-If repair fails, times out, or is skipped because of an environment or install error,
-waiting subagents close cleanly rather than pausing. The main session shows one consolidated,
-non-blocking failure report and waits for your decision on the affected work. A failed
-background repair triggered by the main session directly only shows a non-blocking warning.
+If repair fails, times out, or is disabled by a read-only request, subagents receive a
+warning and continue with permitted source or LSP tools. They should report any gaps in
+verification. Missing symbols and invalid query arguments can be retried immediately;
+neither puts the provider on cooldown. A failed background repair in the main session
+shows a non-blocking warning.
 
 Reply naturally in the main session: “continue without graphify” or “proceed without the
 graph” bypasses the affected graph provider for this repository and session; “retry

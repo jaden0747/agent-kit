@@ -1,13 +1,13 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
-import { navigationChildRole, maintenanceWarning } from "./lib/navigation-runtime.ts";
+import { graphWarning } from "./lib/navigation-runtime.ts";
 import {
   classifyNavigationError, ensureFresh, getProviderCooldown, isProviderBypassed,
-  recordPendingFailure, recordProviderFailure, rootSessionKey,
+  recordProviderFailure, rootSessionKey,
 } from "./lib/navigation-state.ts";
 import type { CooldownEntry } from "./lib/navigation-state.ts";
-import { isCrgWriteDisabled, runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
+import { buildCrgArgs, isCrgWriteDisabled, runCodeReviewGraph, runCrgOperation, type CrgOperation, type CrgRequest, type CrgRun } from "./lib/crg.ts";
 export { runCodeReviewGraph };
 
 const LIMIT = Type.Optional(Type.Number({ minimum: 1, maximum: 50, description: "Max items (default 10)." }));
@@ -45,20 +45,14 @@ export function createCrgExtension(options: { run: CrgRun; guard?: typeof ensure
             if (isProviderBypassed(ctx.cwd, sessionKey, "crg")) {
               return result("code-review-graph is bypassed for this session. Continue with standard search, read, and LSP tools.", { bypassed: true });
             }
-            const closeChildFailure = (kind: CooldownEntry["kind"], message: string) => {
-              const agent = navigationChildRole(ctx, pi);
-              if (agent === "maintainer") return result(maintenanceWarning("crg", message), { unavailable: true, kind });
-              try { recordPendingFailure(ctx.cwd, sessionKey, "crg", kind, message, agent); }
-              catch { /* A cache write failure must not prevent the child from closing. */ }
-              queueMicrotask(() => {
-                try { ctx.abort?.(); } catch { /* Still request shutdown. */ }
-                try { ctx.shutdown?.(); } catch { /* Already closing. */ }
-              });
-              return result(`[navigation-closed:crg] code-review-graph unavailable (${kind}): ${message}. Closing subagent so the orchestrator can report this to the user.`,
-                { failed: true, closed: true, kind });
-            };
+            try { buildCrgArgs(op, params); }
+            catch (error) {
+              return result(`Invalid CRG request: ${error instanceof Error ? error.message : String(error)} Correct the arguments and retry.`, { invalidInput: true });
+            }
+            const unavailable = (kind: CooldownEntry["kind"], message: string) =>
+              result(graphWarning("crg", kind, message), { unavailable: true, kind });
             const cd = getProviderCooldown(ctx.cwd, sessionKey, "crg");
-            if (cd) return closeChildFailure(cd.kind, cd.reason);
+            if (cd) return unavailable(cd.kind, cd.reason);
             try {
               await guard(ctx.cwd, "crg", readOnly, { sessionKey });
               const text = await runCrgOperation(op, params, ctx.cwd, options.run, { readOnly: true });
@@ -70,9 +64,9 @@ export function createCrgExtension(options: { run: CrgRun; guard?: typeof ensure
               const kind = classified.kind === "env" ? "env" : classified.kind === "timeout" ? "timeout" : "repair";
               if (classified.kind !== "read_only") {
                 try { recordProviderFailure(ctx.cwd, sessionKey, "crg", kind, classified.message); }
-                catch { /* Still close the child. */ }
+                catch { /* A cache failure must not hide the provider warning. */ }
               }
-              return closeChildFailure(kind, classified.message);
+              return unavailable(kind, classified.message);
             }
           }
           try {

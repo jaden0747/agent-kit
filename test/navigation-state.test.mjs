@@ -190,10 +190,10 @@ test("ensureFresh serializes cross-process builds, recovers dead owners, and aud
   writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "externally replaced");
   await assert.rejects(ensureFresh(cwd, "crg", true), /read-only/);
   await ensureFresh(cwd, "crg", false, isWin ? { runCrg } : undefined);
-  assert.deepEqual(log().map(call => call[1]), ["build", "status", "status", "status"]);
+  assert.deepEqual(log().map(call => call[1]), ["build", "status", "status", "update", "status", "status", "update", "status"]);
   audit(cwd, { event: "routing" });
   assert.deepEqual(auditLog(cwd).map(({ event, action, outcome }) => [event, action, outcome]),
-    [["refresh", "build", "success"], ["routing", undefined, undefined]]);
+    [["refresh", "build", "success"], ["refresh", "update", "success"], ["refresh", "update", "success"], ["routing", undefined, undefined]]);
 });
 
 for (const insideGit of [true, false]) {
@@ -266,6 +266,49 @@ test("confirmRecovery checks CRG status for external builds", async t => {
   await confirmRecovery(cwd, "crg", before, fingerprint, isWin ? { runCrg } : undefined);
   await ensureFresh(cwd, "crg", true);
   assert.deepEqual(log().map(call => call[1]), ["status"]);
+});
+
+test("legacy stamps cannot certify workspaces that were never refreshed", async t => {
+  const { cwd } = fixture(t);
+  const runCrg = async () => currentCrg;
+  writeIndex(cwd, "crg");
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  const path = join(dirname(auditPath(cwd)), "crg.json");
+  const { index, fingerprint } = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify({ index, fingerprint }));
+  assert.equal(isIndexFreshFast(cwd, "crg"), false);
+  await assert.rejects(ensureFresh(cwd, "crg", true), hasKind("read_only", "crg"));
+});
+
+test("ensureFresh refreshes a verified current index for dirty workspaces, then reuses clean verification", async t => {
+  const { cwd, source } = fixture(t);
+  writeIndex(cwd, "crg");
+  const calls = [];
+  const runCrg = async ([action]) => { calls.push(action); return currentCrg; };
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  assert.equal(isIndexFreshFast(cwd, "crg"), true);
+  assert.equal(await isIndexFreshAsync(cwd, "crg"), true);
+
+  const untracked = join(cwd, "new-file.txt");
+  writeFileSync(untracked, "new\n");
+  assert.equal(isIndexFreshFast(cwd, "crg"), false);
+  assert.equal(await isIndexFreshAsync(cwd, "crg"), false);
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  assert.deepEqual(calls.splice(0), ["status", "update", "status", "status", "update", "status"]);
+  assert.equal(await isIndexFreshAsync(cwd, "crg"), true);
+
+  appendFileSync(source, "// modified\n");
+  assert.equal(await isIndexFreshAsync(cwd, "crg"), false);
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  assert.deepEqual(calls.splice(0), ["status", "update", "status"]);
+
+  rmSync(untracked);
+  writeFileSync(source, "const a = 1;\n");
+  assert.equal(await isIndexFreshAsync(cwd, "crg"), false);
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  assert.deepEqual(calls.splice(0), ["status", "update", "status"]);
+  await ensureFresh(cwd, "crg", false, { runCrg });
+  assert.deepEqual(calls, []);
 });
 
 test("ensureFresh updates stale CRG in place and accepts verified unchanged index contents", async t => {
@@ -564,20 +607,23 @@ test("ensureFresh does not rebuild or stamp when source changes during an increm
   assert.deepEqual(getActiveRepairs(cwd), []);
 });
 
-test("ensureFresh stamps an already-current Graphify index on a dirty tree without running the CLI", async t => {
-  const { cwd, source, calls } = fixture(t);
-  const index = writeIndex(cwd, "graphify", JSON.stringify({ nodes: [], edges: [], built_at_commit: workspaceHead(cwd) }));
+test("ensureFresh updates an already-current Graphify index on a dirty tree", async t => {
+  const { cwd, source, log, runGraphify } = fixture(t);
+  writeIndex(cwd, "graphify", JSON.stringify({ nodes: [], edges: [], built_at_commit: workspaceHead(cwd) }));
   appendFileSync(source, "// dirty\n");
-  const before = lstatSync(index).mtimeMs;
   assert.equal(isIndexFreshFast(cwd, "graphify"), false);
   await assert.rejects(ensureFresh(cwd, "graphify", true), hasKind("read_only", "graphify"));
   assert.equal(existsSync(dirname(auditPath(cwd))), false);
-  await ensureFresh(cwd, "graphify", false);
-  assert.equal(lstatSync(index).mtimeMs, before);
+  await ensureFresh(cwd, "graphify", false, { runGraphify });
+  assert.deepEqual(log(), [["graphify", "update", cwd]]);
   if (!isWin) assert.equal(lstatSync(join(dirname(auditPath(cwd)), "graphify.json")).mode & 0o777, 0o600);
   await ensureFresh(cwd, "graphify", true);
   assert.equal(isIndexFreshFast(cwd, "graphify"), true);
-  assert.equal(existsSync(calls), false);
+  writeFileSync(join(cwd, "untracked.mjs"), "export const added = 1;");
+  await assert.rejects(ensureFresh(cwd, "graphify", true), hasKind("read_only", "graphify"));
+  await ensureFresh(cwd, "graphify", false, { runGraphify });
+  await ensureFresh(cwd, "graphify", false, { runGraphify });
+  assert.deepEqual(log(), [["graphify", "update", cwd], ["graphify", "update", cwd]]);
 });
 
 test("ensureFresh accepts an unborn CRG repository without rebuilding", async t => {
@@ -589,7 +635,7 @@ test("ensureFresh accepts an unborn CRG repository without rebuilding", async t 
     calls.push(action);
     return '{"vcs":"git","built_at_commit":null,"current_sha":"","build_incomplete":false}';
   } });
-  assert.deepEqual(calls, ["status"]);
+  assert.deepEqual(calls, ["status", "update", "status"]);
   assert.equal(isIndexFreshFast(cwd, "crg"), true);
 });
 

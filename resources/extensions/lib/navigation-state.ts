@@ -388,10 +388,13 @@ export function recoveryIdentity(cwd: string, provider: GraphProvider): string |
   return wal ? `${main}/${wal}` : main;
 }
 
+// Unversioned stamps could be issued from HEAD alone, without indexing local changes.
+const STAMP_VERSION = 2;
+
 function readStamp(state: string): { fingerprint: string; index: string } | undefined {
   try {
     const stamp = readJsonObject(state);
-    if (typeof stamp.fingerprint === "string" && typeof stamp.index === "string") {
+    if (stamp.version === STAMP_VERSION && typeof stamp.fingerprint === "string" && typeof stamp.index === "string") {
       return { fingerprint: stamp.fingerprint, index: stamp.index };
     }
   } catch { /* Treat missing or corrupt stamps as absent. */ }
@@ -606,7 +609,7 @@ async function stampCurrentIndex(cwd: string, provider: GraphProvider, state: st
   const after = await confirmFingerprint(cwd, before, remainingMs);
   if (indexIdentity(cwd, provider) !== index) throw new Error(`${provider} index changed during refresh verification.`);
   remainingMs();
-  writeJsonAtomic(state, { fingerprint: after, index }, { mode: 0o600 });
+  writeJsonAtomic(state, { version: STAMP_VERSION, fingerprint: after, index }, { mode: 0o600 });
   clearLastRepairFailure(cwd, provider);
 }
 
@@ -784,11 +787,8 @@ async function refresh(cwd: string, provider: GraphProvider, options?: EnsureFre
     }
     if (index) {
       const inspection = await inspectIndex(cwd, provider, runCrg, remainingMs);
-      if (inspection === "current") {
-        await stampCurrentIndex(cwd, provider, state, before, index, remainingMs);
-        return;
-      }
-      mode = inspection;
+      // Matching commits don't cover local edits, new files, or reverted changes.
+      mode = inspection === "current" ? "update" : inspection;
     } else {
       mode = "build";
     }

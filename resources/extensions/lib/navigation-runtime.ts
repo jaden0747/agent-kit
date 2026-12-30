@@ -9,7 +9,7 @@ import { cleanNavigationReason, formatConsolidatedFailureReport, formatNavStatus
 import {
   audit, changedSince, classifyNavigationError, cleanupSessionNavState, clearProviderOverride,
   drainPendingFailures, getActiveRepairs, getProviderCooldown, getSessionNavState, isProviderBypassed,
-  recordPendingFailure, recordProviderFailure, rootSessionKey, setProviderBypass, startBackgroundRepair,
+  recordProviderFailure, rootSessionKey, setProviderBypass, startBackgroundRepair,
   subscribeRepairActivity, workspaceFingerprint, workspaceHead,
 } from "./navigation-state.ts";
 import type { CooldownEntry, NavProvider, RepairActivity } from "./navigation-state.ts";
@@ -24,7 +24,7 @@ export interface NavigationHandle {
 const defaults = {
   audit, changedSince, classifyNavigationError, cleanupSessionNavState, clearProviderOverride,
   drainPendingFailures, getActiveRepairs, getProviderCooldown, getSessionNavState, isProviderBypassed,
-  recordPendingFailure, recordProviderFailure, rootSessionKey, setProviderBypass, startBackgroundRepair,
+  recordProviderFailure, rootSessionKey, setProviderBypass, startBackgroundRepair,
   subscribeRepairActivity, workspaceFingerprint, workspaceHead, syncLsp, verifyLsp,
   formatConsolidatedFailureReport, formatNavStatus, parseNavIntent,
 };
@@ -46,11 +46,8 @@ function parentSession(ctx: ExtensionContext) {
   return process.env.PI_SUBAGENT_PARENT_SESSION ?? ctx?.sessionManager?.getHeader?.()?.parentSession;
 }
 
-export function agentRole(ctx: ExtensionContext) {
-  return isChildSession() ? navigationChildRole(ctx) : "main";
-}
-
-export function navigationChildRole(ctx: ExtensionContext, pi?: ExtensionAPI) {
+export function agentRole(ctx: ExtensionContext, pi?: ExtensionAPI) {
+  if (!isChildSession()) return "main";
   const role = readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx?.sessionManager?.getSessionFile?.())?.agent
     ?? process.env.KIT_HC_ROLE;
   if (role) return role;
@@ -60,8 +57,9 @@ export function navigationChildRole(ctx: ExtensionContext, pi?: ExtensionAPI) {
     && !tools.some(t => edits.has(t)) ? "maintainer" : "subagent";
 }
 
-export function maintenanceWarning(provider: NavProvider, reason: string) {
-  return `[navigation-warning:${provider}] ${cleanNavigationReason(reason)} Report the blocker and continue checking other requested providers.`;
+export function graphWarning(provider: NavProvider, kind: FailureKind, reason: string) {
+  const message = cleanNavigationReason(reason).replace(/\.$/, "");
+  return `[navigation-warning:${provider}] ${provider} unavailable (${kind}): ${message}. Continue with permitted source search, read or LSP tools. Report any verification gaps.`;
 }
 
 export function registerNavigation(pi: ExtensionAPI, deps = defaults): NavigationHandle {
@@ -129,14 +127,7 @@ export function registerNavigation(pi: ExtensionAPI, deps = defaults): Navigatio
       try { deps.recordProviderFailure(ctx.cwd, key, provider, kind, classified.message); }
       catch { log(ctx, { event: "state_write_failed", provider }); }
     }
-    if (isChildSession()) {
-      const role = navigationChildRole(ctx, pi);
-      if (role === "maintainer") return maintenanceWarning(provider, classified.message);
-      try { deps.recordPendingFailure(ctx.cwd, key, provider, kind, classified.message, role); }
-      catch { log(ctx, { event: "state_write_failed", provider }); }
-      closeChild(ctx, provider, kind, classified.message);
-      return closedNotice;
-    }
+    if (isChildSession()) return graphWarning(provider, kind, classified.message);
     const message = cleanNavigationReason(classified.message).replace(/\.$/, "");
     const notice = `[navigation-warning:${provider}] ${provider} unavailable (${kind}): ${message}. Continue with standard search/read/LSP tools, or reply "continue without ${provider}" / "retry ${provider}".`;
     if (ctx?.hasUI) ctx.ui?.notify?.(notice, "warning");
@@ -294,7 +285,7 @@ export function registerNavigation(pi: ExtensionAPI, deps = defaults): Navigatio
     ctx.ui?.notify?.(action === "bypass" ? `Bypassed ${names} for this session.` : `Cleared navigation overrides for ${names}.`, "info");
   });
   pi.on("before_agent_start", (_, ctx) => {
-    log(ctx, { event: "turn", role: agentRole(ctx), available: pi.getActiveTools().filter(t => navigation.test(t)) });
+    log(ctx, { event: "turn", role: agentRole(ctx, pi), available: pi.getActiveTools().filter(t => navigation.test(t)) });
   });
   pi.on("tool_call", async (event, ctx) => {
     if (isChildSession() && childClosed) return { block: true, reason: closedNotice };
@@ -328,9 +319,9 @@ export function registerNavigation(pi: ExtensionAPI, deps = defaults): Navigatio
     if (provider) {
       const details = event.details as {
         failed?: boolean; ok?: boolean; closed?: boolean; kind?: FailureKind;
-        bypassed?: boolean; backgroundRepair?: boolean; cooldown?: unknown; readOnly?: boolean; unavailable?: boolean;
+        bypassed?: boolean; backgroundRepair?: boolean; cooldown?: unknown; readOnly?: boolean; unavailable?: boolean; invalidInput?: boolean;
       } | undefined;
-      const skipped = Boolean(details?.bypassed || details?.backgroundRepair || details?.cooldown || details?.readOnly);
+      const skipped = Boolean(details?.bypassed || details?.backgroundRepair || details?.cooldown || details?.readOnly || details?.invalidInput);
       const failed = !!(event.isError || details?.failed || details?.unavailable || details?.ok === false);
       log(ctx, skipped ? { event: "result", tool, id, skipped: true } : { event: "result", tool, id, ok: !failed });
       const text = event.content?.filter(c => c.type === "text").map(c => c.text).join("\n") ?? "";

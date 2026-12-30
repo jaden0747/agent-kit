@@ -186,7 +186,7 @@ test("child sessions register CRG tools statically with read-only hooks and no a
   }
 });
 
-test("guarded child CRG repairs before querying and bypasses or closes on shared session state", async t => {
+test("guarded child CRG repairs before querying and warns on shared session failures", async t => {
   const cwd = makeProject({ index: false });
   const env = process.env;
   process.env = { ...env, KIT_HC_ROLE: "reviewer", XDG_CACHE_HOME: join(cwd, "cache") };
@@ -218,6 +218,14 @@ test("guarded child CRG repairs before querying and bypasses or closes on shared
     abort: () => closed.push("abort"), shutdown: () => closed.push("shutdown") };
   const search = () => tools.get("crg_search").execute("1", { query: "app" }, undefined, undefined, ctx);
 
+  for (const query of ["-bad", "   ", "a\nb"]) {
+    const invalid = await tools.get("crg_callers").execute("1", { query }, undefined, undefined, ctx);
+    assert.deepEqual(invalid.details, { op: "callers", invalidInput: true });
+    assert.match(invalid.content[0].text, /Correct the arguments and retry/);
+  }
+  assert.deepEqual([guards, commands, closed], [[], [], []]);
+  assert.equal(getSessionNavState(cwd, "parent").cooldowns.crg, undefined);
+
   setProviderBypass(cwd, "parent", "crg");
   assert.deepEqual((await search()).details, { op: "search", bypassed: true });
   assert.deepEqual([guards, commands, closed], [[], [], []]);
@@ -229,19 +237,19 @@ test("guarded child CRG repairs before querying and bypasses or closes on shared
 
   incomplete = true;
   const failed = await search();
-  assert.match(failed.content[0].text, /^\[navigation-closed:crg\].*commit-freshness: incomplete/);
-  assert.deepEqual(failed.details, { op: "search", failed: true, closed: true, kind: "repair" });
+  assert.match(failed.content[0].text, /^\[navigation-warning:crg\].*commit-freshness: incomplete/);
+  assert.deepEqual(failed.details, { op: "search", unavailable: true, kind: "repair" });
   assert.deepEqual(guards.splice(0), [[cwd, "crg", false, { sessionKey: "parent" }]]);
   assert.deepEqual(commands.splice(0), ["status", "search"]);
-  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual(closed.splice(0), []);
   const state = getSessionNavState(cwd, "parent");
   assert.equal(state.cooldowns.crg.kind, "repair");
-  assert.deepEqual(state.pendingFailures.map(({ provider, agents, count }) => [provider, agents, count]), [["crg", ["reviewer"], 1]]);
+  assert.deepEqual(state.pendingFailures, []);
   assert.deepEqual((await search()).details, failed.details);
-  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual(closed.splice(0), []);
   assert.deepEqual([guards, commands], [[], []]);
   assert.deepEqual(getSessionNavState(cwd, "parent").cooldowns.crg, state.cooldowns.crg);
-  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+  assert.deepEqual(getSessionNavState(cwd, "parent").pendingFailures, []);
 
   clearProviderOverride(cwd, "parent", "crg");
   hooks.before_agent_start({ prompt: "read-only check" });
@@ -249,15 +257,15 @@ test("guarded child CRG repairs before querying and bypasses or closes on shared
   assert.deepEqual((await search()).details, failed.details);
   assert.deepEqual(guards, [[cwd, "crg", true, { sessionKey: "parent" }]]);
   assert.deepEqual(commands, []);
-  assert.deepEqual(closed, ["abort", "shutdown"]);
+  assert.deepEqual(closed, []);
   assert.equal(getSessionNavState(cwd, "parent").cooldowns.crg, undefined);
   process.env.KIT_HC_ROLE = "maintainer";
   const warning = await search();
   assert.match(warning.content[0].text, /^\[navigation-warning:crg\].*refresh disabled/);
   assert.equal(guards.at(-1)[2], true);
   assert.deepEqual(commands, []);
-  assert.deepEqual(closed, ["abort", "shutdown"]);
-  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].reason, "refresh disabled");
+  assert.deepEqual(closed, []);
+  assert.deepEqual(getSessionNavState(cwd, "parent").pendingFailures, []);
 });
 
 // ---- no indexing / load-time behavior ----
@@ -585,14 +593,42 @@ test("ambiguous callers show distinct retryable qualified names within budget", 
   }
 });
 
+test("a missing CRG node leaves the child and provider available for the next query", async t => {
+  const cwd = makeProject();
+  const env = process.env;
+  process.env = { ...env, XDG_CACHE_HOME: join(cwd, "cache"), PI_SUBAGENT_PARENT_SESSION: "parent" };
+  t.after(() => {
+    process.env = env;
+    rmSync(cwd, { recursive: true, force: true });
+  });
+  const payloads = { data: { status: "not_found", summary: "No node found matching 'abortGraphTool'." } };
+  const { run, calls } = fakeRun(payloads);
+  const { tools } = createCrgSession({ PI_SUBAGENT_CHILD: "1" }, ["read"], createCrgExtension({
+    run, guard: async () => {},
+  }));
+  const close = t.mock.fn();
+  const ctx = { cwd, abort: close, shutdown: close };
+  const callers = query => tools.get("crg_callers").execute("1", { query }, undefined, undefined, ctx);
+  const miss = await callers("abortGraphTool");
+  assert.match(miss.content[0].text, /^\[crg callers .*current\]\nNo node found matching 'abortGraphTool'/);
+  assert.deepEqual(miss.details, { op: "callers" });
+  payloads.data = { status: "ok", summary: "Known symbol" };
+  assert.match((await callers("ensureFresh")).content[0].text, /Known symbol/);
+  assert.equal(close.mock.callCount(), 0);
+  assert.equal(calls.filter(c => c.args[0] === "query").length, 2);
+  const state = getSessionNavState(cwd, "parent");
+  assert.equal(state.cooldowns.crg, undefined);
+  assert.deepEqual(state.pendingFailures, []);
+});
+
 test("CLI error and not-found payloads respect maxChars after pre-query status lookup", async () => {
   const cwd = makeProject();
   try {
     const message = "missing " + "x".repeat(1000);
-    for (const data of [{ error: message }, { status: "not_found", summary: message }]) {
+    for (const data of [{ error: message }, { status: "not_found", error: message }, { status: "not_found", summary: message }]) {
       const { run, calls } = fakeRun({ data });
       const text = await exec(loadTools(run), "crg_callers", { query: "foo", maxChars: 500 }, cwd);
-      assert.match(text, /^CRG callers failed: missing/);
+      assert.match(text, data.error ? /^CRG callers failed: missing/ : /^\[crg callers · commit-freshness: current\]\nmissing/);
       assert.match(text, /truncated$/);
       assert.ok(text.length <= 500);
       assert.deepEqual(calls.map(c => c.args[0]), ["status", "query"]);

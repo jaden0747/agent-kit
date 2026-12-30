@@ -13,8 +13,19 @@ export function trimMainIndex(prompt: string): string {
   return prompt.replace(/^(<tools>\n(?:- (?:read|bash|powershell|edit|write|grep|find|ls|exec_command|write_stdin|apply_patch|lsp_\w+|render_widget): [^\n]+\n)+\nAdditional tools may be available\.\n<\/tools>)(?:\n\n|$)/m, "");
 }
 
+export function graphWritesRestricted(task: string): boolean {
+  // A repair request may quote a previous failed inspection. Keep all other restrictions.
+  const repair = /\b(?:refresh|repair|update|rebuild) (?:the )?(?:crg|code-review-graph|graphify|graph index(?:es)?)\b/i;
+  const request = repair.test(task)
+    ? task
+      .replace(/\bindex is missing, stale,? or unverified; refresh is disabled in read[- ]only mode\b/gi, "")
+      .replace(/\b(?:was|were) (?:missing|stale|unverified)(?:[/, ]+(?:or )?(?:missing|stale|unverified))* in read[- ]only mode\b/gi, "")
+    : task;
+  return /\b(?:read[- ]only|no writes?|(?:don't|do not|never) (?:update|refresh|modify|build|index))\b/i.test(request);
+}
+
 export const MAIN_ROUTING_POLICY =
-  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle, graph index and language server setup/maintenance->maintainer. Pass leads; verify results. If a subagent closes due to a broken graph provider, surface the failure once and wait for the user.";
+  "Routing: simple tasks direct; web->researcher, discovery->scout, edits and LSP checks->worker, review and impact->reviewer, decisions->oracle, graph index and language server setup/maintenance->maintainer. Pass leads; verify results. If a graph provider is unavailable, continue with permitted tools and report verification gaps.";
 
 export const CHILD_ROUTING_POLICY =
   "Routing: child — use assigned tools only. If grep/find/ls are missing, use an available shell for search. Verify against source/tests.";

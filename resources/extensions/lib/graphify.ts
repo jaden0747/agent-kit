@@ -2,6 +2,7 @@ import { execFile, execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { clampInt, isGitRepo } from "./crg.ts";
+import { graphWritesRestricted } from "./navigation.ts";
 
 export const GRAPHIFY_INDEX_RELATIVE = join("graphify-out", "graph.json");
 export const GRAPHIFY_REPORT_RELATIVE = join("graphify-out", "GRAPH_REPORT.md");
@@ -100,7 +101,7 @@ export function clearGraphifyCache(): void {
 }
 
 export function isGraphifyWriteDisabled(task: string): boolean {
-  return /--no-graphify(?:-update|-build)?\b|\b(?:read[- ]only|no writes?|(?:don't|do not|never) (?:update|refresh|modify|build|index))\b/i.test(task);
+  return /--no-graphify(?:-update|-build)?\b/i.test(task) || graphWritesRestricted(task);
 }
 
 export function graphifyDirStatus(cwd: string): GraphifyDirStatus {
@@ -152,6 +153,23 @@ function validateText(value: string | undefined, label: string): string {
   const text = value.trim();
   if (text.length === 0 || text.length > 300) throw new Error(`${label} must be 1-300 characters.`);
   return text;
+}
+
+export function validateGraphifyRequest(op: GraphifyOperation, params: GraphifyRequest): void {
+  switch (op) {
+    case "search":
+      validateText(params.query, "query");
+      return;
+    case "neighbors":
+      validateText(params.target, "target");
+      return;
+    case "path":
+      validateText(params.from, "from");
+      validateText(params.to, "to");
+      return;
+    case "overview":
+      return;
+  }
 }
 
 function str(value: unknown): string {

@@ -79,8 +79,8 @@ Verify graph leads against source and tests.
 On demand, the kit builds missing Graphify and CRG indexes, updates stale ones
 (rebuilding once if the update fails), and rebuilds unreadable indexes. Repair runs
 in the background: subagents wait and retry, while the main session stays responsive.
-If a subagent's repair fails, it closes cleanly and the main session reports the failure
-once so you can choose whether to retry or proceed without the graph. Use `/nav status`
+If repair fails, subagents continue with permitted source and LSP tools and report
+what they could not verify. Use `/nav status`
 to inspect session bypasses and cooldowns. See
 [automatic code navigation](docs/workflow.md#automatic-code-navigation) for repair
 limits, opt-outs, and `/nav` commands.

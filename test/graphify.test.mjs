@@ -29,10 +29,20 @@ const {
   graphifyDirStatus,
   isGraphifyWriteDisabled,
   runGraphifyOperation,
+  validateGraphifyRequest,
 } = await import("../resources/extensions/lib/graphify.ts");
 stub.deregister();
 
 const GRAPHIFY_TOOLS = ["graphify_overview", "graphify_search", "graphify_neighbors", "graphify_path"];
+
+test("validateGraphifyRequest validates only the inputs used by each operation", () => {
+  assert.doesNotThrow(() => validateGraphifyRequest("overview", {}));
+  assert.doesNotThrow(() => validateGraphifyRequest("search", { query: " Alpha " }));
+  assert.throws(() => validateGraphifyRequest("search", {}), /query is required/);
+  assert.throws(() => validateGraphifyRequest("neighbors", { target: "  " }), /target must be 1-300 characters/);
+  assert.throws(() => validateGraphifyRequest("path", { from: "Alpha" }), /to is required/);
+  assert.throws(() => validateGraphifyRequest("search", { query: "bad\0query" }), /NUL bytes/);
+});
 
 function makeTempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), "graphify-test-"));
@@ -256,7 +266,7 @@ test("guarded main Graphify checks cooldown before isIndexFreshAsync and uses as
   assert.match(query.content[0].text, /^\[graphify overview/);
 });
 
-test("guarded child Graphify repairs before querying and closes on failure or parent cooldown", async t => {
+test("guarded child Graphify repairs before querying and warns on failure or parent cooldown", async t => {
   const cwd = makeTempDir(t);
   const env = process.env;
   process.env = { ...env, PI_SUBAGENT_CHILD: "1", PI_SUBAGENT_PARENT_SESSION: "parent",
@@ -279,30 +289,36 @@ test("guarded child Graphify repairs before querying and closes on failure or pa
   const ctx = { cwd, sessionManager: { getSessionId: () => "child" },
     abort: () => closed.push("abort"), shutdown: () => closed.push("shutdown") };
   const overview = () => tools.get("graphify_overview").execute("1", {}, undefined, undefined, ctx);
+  const invalid = await tools.get("graphify_search").execute("1", { query: "   " }, undefined, undefined, ctx);
+  assert.deepEqual(invalid.details, { op: "search", invalidInput: true });
+  assert.match(invalid.content[0].text, /Correct the arguments and retry/);
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(closed, []);
+  assert.equal(getSessionNavState(cwd, "parent").cooldowns.graphify, undefined);
   assert.match((await overview()).content[0].text, /^\[graphify overview/);
   assert.deepEqual(attempts.splice(0), [[cwd, "graphify", false, { sessionKey: "parent" }]]);
   assert.deepEqual(closed, []);
 
   fail = true;
   const failed = await overview();
-  assert.match(failed.content[0].text, /^\[navigation-closed:graphify\].*\(timeout\): repair deadline reached/);
-  assert.deepEqual(failed.details, { op: "overview", failed: true, closed: true, kind: "timeout" });
-  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.match(failed.content[0].text, /^\[navigation-warning:graphify\].*\(timeout\): repair deadline reached/);
+  assert.deepEqual(failed.details, { op: "overview", unavailable: true, kind: "timeout" });
+  assert.deepEqual(closed.splice(0), []);
   const state = getSessionNavState(cwd, "parent");
   assert.equal(state.cooldowns.graphify.kind, "timeout");
-  assert.deepEqual(state.pendingFailures.map(({ provider, agents, count }) => [provider, agents, count]), [["graphify", ["scout"], 1]]);
+  assert.deepEqual(state.pendingFailures, []);
   assert.deepEqual(attempts.splice(0), [[cwd, "graphify", false, { sessionKey: "parent" }]]);
   assert.deepEqual((await overview()).details, failed.details);
-  assert.deepEqual(closed.splice(0), ["abort", "shutdown"]);
+  assert.deepEqual(closed.splice(0), []);
   assert.deepEqual(attempts, []);
   assert.deepEqual(getSessionNavState(cwd, "parent").cooldowns.graphify, state.cooldowns.graphify);
-  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+  assert.deepEqual(getSessionNavState(cwd, "parent").pendingFailures, []);
 
   process.env.KIT_HC_ROLE = "maintainer";
   assert.match((await overview()).content[0].text, /^\[navigation-warning:graphify\].*repair deadline reached/);
   assert.deepEqual(attempts, []);
   assert.deepEqual(closed, []);
-  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+  assert.deepEqual(getSessionNavState(cwd, "parent").pendingFailures, []);
 
   setProviderBypass(cwd, "parent", "graphify");
   assert.deepEqual((await overview()).details, { op: "overview", bypassed: true });
