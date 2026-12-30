@@ -78,8 +78,7 @@ Linux, macOS, and Windows (skip with `--no-herdr`, `--offline`, or `PI_OFFLINE=1
 ## Herdr TUI vs. Herdr Core (`hc`)
 
 Herdr TUI (`herdr`) and Herdr Desktop App / Herdr Core (`hc`) are separate runtimes.
-`resources/extensions/subagent-routing.ts` adds a per-turn reminder for prompts mentioning
-subagents, delegation, or common agent launch requests:
+`resources/extensions/subagent-routing.ts` gives static guidance for authorized delegation:
 
 - **Inside Herdr Desktop App / Herdr Core** (`HC_TERMINAL_ID` set with a shell tool available):
   routes delegation through `hc` (`hc run --bg`, `hc templates`, `hc wait --children`) so child Pi
@@ -90,3 +89,17 @@ subagents, delegation, or common agent launch requests:
   `pi-subagents` (`subagent`).
 
 It does not activate tools, authorize delegation, or launch agents itself.
+
+### Child models
+
+Core starts standalone Pi processes. The templates and fallback commands set
+`KIT_HC_CHILD=1` and `KIT_HC_ROLE` so `resources/extensions/hc-role-model.ts` can select
+the role's model at startup instead of using Pi's global default. Keep model IDs out
+of templates: configure `subagents.agentOverrides.<role>.model` in
+`~/.pi/agent/settings.json` or trusted project settings. A deliberate CLI `--model`
+overrides role selection. If a configured model cannot be selected, fix the model ID
+or provider authentication before retrying.
+
+Use native `pi-subagents` when the child needs the parent's live model, provider-specific
+overrides, or forked context. Omit `model` on native launches unless explicitly overriding
+the role, including on parallel batches.

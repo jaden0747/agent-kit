@@ -34,13 +34,22 @@ Check `first_message.sent` in JSON output. If `false`, inspect with `hc read <na
 
 **Windows (PowerShell) — read-only scout:**
 ```powershell
-hc run --bg --name scout-auth --cwd "$PWD" pi --no-session --thinking medium `
-  --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks' `
-  "Inspect src/auth/ for token refresh flow. Read-only; no nested subagents. Report findings with exact paths and line numbers using: hc send $env:HC_TERMINAL_ID '<summary>' when done or stuck."
+$script = @'
+$env:KIT_HC_CHILD='1'; $env:KIT_HC_ROLE='scout'; pi --no-session --thinking medium --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks' -- 'Inspect src/auth/ for token refresh flow. Read-only; no nested subagents. Report findings with exact paths and line numbers using: hc send <parent-id> <summary> when done or stuck.'
+'@ -replace '<parent-id>', $env:HC_TERMINAL_ID
+hc run --bg --name scout-auth --cwd "$PWD" powershell.exe -NoProfile -Command $script
 ```
 
-- **Reviewer:** change `--thinking medium` to `--thinking high`.
-- **Worker (edits allowed):** use `--exclude-tools 'subagent*,contact_supervisor,openui*,render_widget'`.
+**macOS / Linux (without a matching template) — read-only scout:**
+```sh
+hc run --bg --name scout-auth --cwd "$PWD" env KIT_HC_CHILD=1 KIT_HC_ROLE=scout pi --no-session --thinking medium \
+  --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks' \
+  -- "Inspect src/auth/ for token refresh flow. Read-only; no nested subagents. Report findings with exact paths and line numbers using: hc send $HC_TERMINAL_ID '<summary>' when done or stuck."
+```
+
+- **Reviewer:** change `KIT_HC_ROLE` to `reviewer` (`$env:KIT_HC_ROLE='reviewer'` on Windows) and `--thinking medium` to `--thinking high`.
+- **Worker (edits allowed):** change `KIT_HC_ROLE` to `worker` (`$env:KIT_HC_ROLE='worker'` on Windows) and use `--exclude-tools 'subagent*,contact_supervisor,openui*,render_widget'`.
+- Keep templates model-free; `KIT_HC_ROLE` selects the configured role model unless `--model` is passed explicitly.
 - On direct launches without a template, an immediate `hc wait` can return startup `idle` (`turn: 0`) before `pi` begins the turn; check `hc ls --table` or call `hc wait --children all` once more. If you instead start `pi` without a positional prompt and follow with `hc send`, retry `hc send` if `hc` reports `its output has not settled`.
 
 ## 3. Wait, inspect, and steer
@@ -76,3 +85,4 @@ hc rm scout-auth
 
 - Outside Herdr Core (`HC_TERMINAL_ID` unset, e.g. Rex terminal, Ghostty, Windows Terminal, headless).
 - When the user explicitly requests `pi-subagents` or `antigravity-agent` / `antigravity-agent-writer`.
+- When a role needs parent-model inheritance (`inherit` / unset roles), provider-specific overrides (`agentOverridesByProvider`), or fork context (`defaultContext: fork`). Omit `model` when calling `subagent` unless the user explicitly requests an override.

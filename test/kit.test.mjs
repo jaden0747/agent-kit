@@ -706,7 +706,8 @@ test('installs, captures, and prunes Herdr Core templates and bundles scout/revi
   for (const name of ['scout', 'reviewer', 'worker']) {
     const content = readFileSync(new URL(`../resources/herdrTemplates/${name}.md`, import.meta.url), 'utf8');
     assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
-    assert.match(content, /^command: env KIT_HC_CHILD=1 pi --no-session /m);
+    assert.match(content, new RegExp(`^command: env KIT_HC_CHILD=1 KIT_HC_ROLE=${name} pi --no-session `, 'm'));
+    assert.doesNotMatch(content, /--model\b/);
     assert.match(content, /--exclude-tools '[^']*subagent\*,contact_supervisor,openui\*,render_widget[^']*'/);
     assert.doesNotMatch(content, /subagents_enable/);
     if (name !== 'worker') {

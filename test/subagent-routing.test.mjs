@@ -38,6 +38,7 @@ test('emits compact static subagent transport without duplicating routing policy
   const rules = guidance('Fix a typo', ['subagent', 'bash']);
   assert.match(rules, /Subagent transport: when delegation is authorized, call subagent directly/);
   assert.match(rules, /persistent profile/);
+  assert.match(rules, /Omit model unless the user explicitly requests an override\./);
   assert.doesNotMatch(rules, /Only for an authorized request|subagents_enable|crg_enable|lsp_enable|openui_enable/);
   assert.doesNotMatch(rules, /researcher|verified file, symbol/);
   assert.equal(guidance('create a scout subagent to recon this codebase', ['subagent', 'bash']), rules);
@@ -51,10 +52,14 @@ test('routes through hc when HC_TERMINAL_ID and a shell tool are available', () 
     assert.match(unixRules, /Check hc templates first/);
     assert.match(unixRules, /hc run --bg/);
     assert.match(unixRules, /<template> "<task>"\. In the task,/);
-    assert.match(unixRules, /env KIT_HC_CHILD=1 pi --no-session --exclude-tools 'subagent\*,contact_supervisor,openui\*,render_widget'/);
+    assert.match(unixRules, /env KIT_HC_CHILD=1 KIT_HC_ROLE=<role> pi --no-session --exclude-tools 'subagent\*,contact_supervisor,openui\*,render_widget'/);
     assert.match(unixRules, /hc send t4/);
     assert.match(unixRules, /hc wait --children all/);
     assert.match(unixRules, /Only use pi-subagents \(subagent\)/);
+    assert.match(unixRules, /parent-model inheritance \(inherit\/unset\)/);
+    assert.match(unixRules, /provider-specific overrides \(agentOverridesByProvider\)/);
+    assert.match(unixRules, /fork context \(defaultContext: fork\)/);
+    assert.match(unixRules, /Omit model unless the user explicitly requests an override\./);
     assert.doesNotMatch(unixRules, /Only for an authorized request|subagents_enable|crg_enable|lsp_enable/);
     assert.doesNotMatch(unixRules, /researcher|verified file, symbol/);
     assert.equal(guidance('unrelated prompt', [shell, 'subagent'], [], 'user', 't4', 'darwin'), unixRules);
@@ -62,15 +67,19 @@ test('routes through hc when HC_TERMINAL_ID and a shell tool are available', () 
     const winRules = guidance('spawn two scouts to inspect kit.mjs', [shell, 'subagent'], [], 'user', 't4', 'win32');
     assert.match(winRules, /Herdr Core \(terminal t4\)/);
     assert.match(winRules, /skip sh templates/);
-    assert.match(winRules, /\$env:KIT_HC_CHILD='1'/);
+    assert.match(winRules, /\$env:KIT_HC_CHILD='1'; \$env:KIT_HC_ROLE='<role>'/);
     assert.match(winRules, /--exclude-tools 'subagent\*,contact_supervisor,openui\*,render_widget'/);
     assert.match(winRules, /hc send t4/);
     assert.match(winRules, /Only use pi-subagents \(subagent\)/);
+    assert.match(winRules, /parent-model inheritance \(inherit\/unset\)/);
+    assert.match(winRules, /provider-specific overrides \(agentOverridesByProvider\)/);
+    assert.match(winRules, /fork context \(defaultContext: fork\)/);
+    assert.match(winRules, /Omit model unless the user explicitly requests an override\./);
   }
 
   const shellOnly = guidance('launch a worker subagent', ['powershell'], [], 'user', 't7', 'win32');
   assert.match(shellOnly, /Herdr Core \(terminal t7\)/);
-  assert.doesNotMatch(shellOnly, /Only use pi-subagents/);
+  assert.doesNotMatch(shellOnly, /Only use pi-subagents|Omit model/);
 });
 
 test('falls back to pi-subagents when HC_TERMINAL_ID is invalid or shell is hidden', () => {
