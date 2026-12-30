@@ -37,17 +37,25 @@ export function trimSystemPrompt(systemPrompt: string | undefined): string {
   return kept.length === paragraphs.length ? prompt : kept.join("\n\n");
 }
 
+export function crgPriority(tools: readonly string[]): string {
+  const queries = ["crg_callers", "crg_callees", "crg_impact", "crg_tests"].filter(t => tools.includes(t));
+  return queries.length
+    ? `For impact, dependencies, callers, callees or test coverage, run the relevant CRG queries FIRST (${queries.join(", ")}) before grep or shell searches. Verify results in source and tests.`
+    : "";
+}
+
 export function navigationPolicy(child: boolean, tools: readonly string[] = []): string {
   if (!child) return MAIN_ROUTING_POLICY;
   const hasGraphify = tools.some(t => t.startsWith("graphify_"));
+  const lsp = ["lsp_hover", "lsp_definition", "lsp_references"].filter(t => tools.includes(t));
   const guidance = [
     hasGraphify
-      ? "Start broad or structural discovery with Graphify tools (graphify_overview, graphify_search, graphify_neighbors, graphify_path), then verify leads in relevant docs, source, and tests."
+      ? `Start broad or structural discovery with Graphify tools (${tools.filter(t => t.startsWith("graphify_")).join(", ")}) before shell searches, then verify leads in relevant docs, source, and tests.`
       : "For broad discovery, start verification with relevant project docs, then targeted source and tests.",
-    tools.some(t => t.startsWith("lsp_") && t !== "lsp_diagnostics") && "LSP for types/defs/refs; use text search for gaps in successful results.",
+    lsp.length && `Use LSP for types/defs/refs FIRST (${lsp.join(", ")}). Locate the identifier with a numbered read or exact search; never guess its 1-based line and column. Call each relevant tool before broader searches. Check that the result names the intended symbol; correct misplaced positions and retry.`,
     tools.includes("lsp_diagnostics") && "After code edits, check diagnostics for changed files when supported.",
-    tools.some(t => t.startsWith("crg_")) && "Use compact CRG queries for impact and relationships; verify graph leads in source.",
-    "Use text search for literals/paths and targeted reads.",
+    crgPriority(tools),
+    "Use text search for literals/paths, targeted reads, verification and gaps in tool results.",
   ].filter(Boolean);
   return `${CHILD_ROUTING_POLICY}\nNav: ${guidance.join(" ")}`;
 }

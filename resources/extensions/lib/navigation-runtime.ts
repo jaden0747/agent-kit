@@ -46,7 +46,7 @@ function parentSession(ctx: ExtensionContext) {
   return process.env.PI_SUBAGENT_PARENT_SESSION ?? ctx?.sessionManager?.getHeader?.()?.parentSession;
 }
 
-function agentRole(ctx: ExtensionContext) {
+export function agentRole(ctx: ExtensionContext) {
   if (!isChildSession()) return "main";
   return readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx?.sessionManager?.getSessionFile?.())?.agent
     ?? process.env.KIT_HC_ROLE ?? "subagent";

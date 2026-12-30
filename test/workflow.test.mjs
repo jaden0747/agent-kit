@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import parentCompaction from "../resources/extensions/parent-compaction.ts";
-import { graphDiscovery, graphifyDiscoveryQuery, isGraphifyScout } from "../resources/extensions/lib/graph-intent.ts";
+import { graphDiscovery, graphifyDiscoveryQuery, isGraphifyScout, wantsGraphOverview } from "../resources/extensions/lib/graph-intent.ts";
 import { navigationPolicy, trimMainIndex, trimSystemPrompt } from "../resources/extensions/lib/navigation.ts";
 import {
   auditPath, clearProviderOverride, getSessionNavState, NavigationError, recordProviderFailure, setProviderBypass,
@@ -334,6 +334,9 @@ test("child navigation guidance reflects assigned tools", t => {
   assert.doesNotMatch(baseline, /\b(?:LSP|CRG|Graphify)\b/);
   pi.getActiveTools = () => ["read", "crg_callers", "lsp_definition"];
   assert.match(start("Map dependencies"), /LSP for types\/defs\/refs.*CRG queries.*text search/s);
+  assert.match(start(), /FIRST \(lsp_definition\).*CRG queries FIRST \(crg_callers\)/s);
+  assert.doesNotMatch(start(), /lsp_hover|crg_tests/);
+  assert.doesNotMatch(start("Map dependencies --no-crg"), /crg_callers/);
   pi.getActiveTools = () => ["read", "graphify_overview"];
   assert.match(start(), /Start broad or structural discovery with Graphify tools.*verify leads in relevant docs, source, and tests/);
   assert.doesNotMatch(start("Explore this repo --no-graphify"), /\bGraphify\b/);
@@ -350,24 +353,51 @@ test("web-only child does not receive code navigation or graph guidance", t => {
   assert.deepEqual(start(`Web specialist\n\n${LSP_ADAPTER_PARAGRAPH}`), { systemPrompt: "Web specialist" });
 });
 
-test("graphDiscovery identifies broad prompts and extracts only a bounded conceptual target", t => {
+test("Scout discovery distinguishes task intent from workspace and output paths", () => {
+  const cwd = "/tmp/agent-kit";
+  const wrapped = task => graphDiscovery(`Task: ${task}\n\n---\n**Output:**\nWrite your findings to exactly this path: /tmp/session/context.md`, cwd);
+  assert.deepEqual(wrapped(`Explore the codebase at ${cwd} for orientation. Identify directories/modules. Cite exact paths/line ranges.`), {});
+  assert.deepEqual(wrapped(`Survey this codebase at ${cwd} for its overall purpose, layout, main entry points, key subsystems, and important project constraints. Use selective inspection and cite exact file paths and line ranges.`), { target: "entry point" });
+  assert.deepEqual(wrapped(`Trace the connection between \`kit\` and \`nav\` in ${cwd}. Explain how it is installed/configured. Report exact paths.`), { target: "nav" });
+  assert.deepEqual(wrapped("Find the relationship between kit and nav"), { target: "nav" });
+  assert.deepEqual(wrapped("use scout to search for entry point"), { target: "entry point" });
+  assert.deepEqual(wrapped("Find the project entry point(s) for this repository. Inspect package/scripts and source layout as needed; report exact paths/lines."), { target: "entry point" });
+  assert.equal(wrapped("Find the entry point in src/main.ts"), undefined);
+  assert.equal(wrapped("Search for entry points --no-graphify"), undefined);
+  assert.equal(wrapped(`Explore this repo at ${cwd}/kit.mjs`), undefined);
+  assert.equal(wrapped("Trace the connection between kit and nav --no-graphify"), undefined);
+  assert.equal(wrapped("Search the repo for `runCli`"), undefined);
+});
+
+test("Scout defaults to an overview and extracts only a bounded conceptual target", t => {
+  assert.deepEqual(graphDiscovery("Find callers"), {});
+  assert.deepEqual(graphDiscovery("Why does startup stall?"), {});
   assert.deepEqual(graphDiscovery("Explore this codebase"), {});
   assert.deepEqual(graphDiscovery("Search the repo for settings"), { target: "settings" });
   assert.deepEqual(graphDiscovery("Find the implementation of placement and list tests"), { target: "placement" });
   for (const prompt of ["Search the web", "Explore this repo without using Graphify", "Search the codebase --no-graphify",
-    "Find callers", "Search the repo for `runCli`", "Search the repo for an exact setting", "Explore src/main.ts in this repo"]) {
+    "Search the repo for `runCli`", "Search the repo for an exact setting", "Explore src/main.ts in this repo"]) {
     assert.equal(graphDiscovery(prompt), undefined, prompt);
   }
   const env = process.env;
   t.after(() => { process.env = env; });
   delete process.env.KIT_HC_ROLE;
-  assert.equal(isGraphifyScout(["read", "graphify_overview"], true), true);
-  assert.equal(isGraphifyScout(["read", "graphify_overview"], false), false);
-  assert.equal(isGraphifyScout(["read", "crg_callers"], true), false);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "scout"), true);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "main"), false);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "oracle"), false);
+  const graphTools = ["read", "graphify_overview"];
+  assert.equal(wantsGraphOverview(graphTools, "oracle", "How do these subsystems fit together?"), true);
+  assert.equal(wantsGraphOverview(graphTools, "oracle", "Choose a variable name"), false);
+  assert.equal(wantsGraphOverview(graphTools, "main", "Explain the architecture"), false);
+  assert.equal(wantsGraphOverview([...graphTools, "bash", "lsp_diagnostics"], "subagent", "Explain the architecture"), true);
+  assert.equal(wantsGraphOverview(["read"], "oracle", "Explain the architecture"), false);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "subagent"), false);
+  assert.equal(isGraphifyScout(["read", "write", "graphify_overview"], "subagent"), true);
+  assert.equal(isGraphifyScout(["read", "crg_callers"], "scout"), false);
   process.env.KIT_HC_ROLE = "scout";
-  assert.equal(isGraphifyScout(["read", "graphify_overview"], false), true);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "main"), true);
   process.env.KIT_HC_ROLE = "reviewer";
-  assert.equal(isGraphifyScout(["read", "graphify_overview"], true), false);
+  assert.equal(isGraphifyScout(["read", "graphify_overview"], "subagent"), false);
 });
 
 test("graphifyDiscoveryQuery reads an existing graph and rejects missing or malformed graph data", async t => {
@@ -561,6 +591,7 @@ test("restricted review keeps CRG guidance and leaves call-graph alone", t => {
   assert.match(start("Review the diff"), /Start with the permitted Graphify overview/);
   pi.getActiveTools = () => ["read", "crg_callers", "lsp_definition"];
   assert.match(start("Review the diff"), /Start with compact CRG tools; verify successful results using targeted source search\. Do not run shell build\/update commands/);
+  assert.match(start("Review the diff"), /CRG queries FIRST/);
   assert.equal(start("/skill:call-graph Review the diff"), undefined);
   assert.equal(start('<skill name="call-graph" location="x">\nReview the diff\n</skill>'), undefined);
 });

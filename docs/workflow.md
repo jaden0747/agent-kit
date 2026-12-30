@@ -55,11 +55,15 @@ configurations are not rewritten.
 
 ## Automatic code navigation
 
-- **Scout discovery:** For qualifying repository-wide or conceptual discovery requests,
-  Scout automatically checks Graphify freshness and supplies a compact overview, plus a
+- **Scout discovery:** Scout checks Graphify freshness and supplies a compact overview
+  by default, without requiring discovery keywords. It also runs a
   targeted search when it identifies a concept and `graphify_search` is available. Exact
   literals and paths, explicit skills, and `--no-graphify` skip this automatic discovery.
+  Oracle also gets an overview for structural questions such as architecture and dependencies.
   Reuse the results as leads and verify them against docs and source.
+- **Tool priority:** Use LSP first for types, definitions and references, and CRG first for
+  impact, callers, callees and test coverage when available. Targeted reads can locate a
+  symbol first. Use text search for literals, paths, verification and gaps in results.
 - **Worker verification:** The kit syncs LSP before queries. Before a Worker edit tool
   changes an existing source target, it checks LSP readiness for that file. After edits,
   it batches LSP diagnostics for changed files, including source changes detected after
