@@ -510,9 +510,13 @@ test("extension renames async placed Herdr tab immediately on session_start from
   }
 });
 
-test("sendHerdrSocketRequest exchanges newline-delimited JSON over UNIX socket", async () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "herdr-sock-"));
-  const socketPath = path.join(dir, "herdr.sock");
+test("sendHerdrSocketRequest exchanges newline-delimited JSON over socket/pipe", async () => {
+  const isWin = process.platform === "win32";
+  const dir = isWin ? undefined : mkdtempSync(path.join(os.tmpdir(), "herdr-sock-"));
+  const socketPath = isWin
+    ? `herdr-sock-${process.pid}-${Date.now()}`
+    : path.join(dir, "herdr.sock");
+  const listenPath = isWin ? `\\\\.\\pipe\\${socketPath}` : socketPath;
   const server = net.createServer((socket) => {
     let buf = "";
     socket.on("data", (chunk) => {
@@ -530,7 +534,7 @@ test("sendHerdrSocketRequest exchanges newline-delimited JSON over UNIX socket",
     });
   });
 
-  await new Promise((resolve) => server.listen(socketPath, resolve));
+  await new Promise((resolve) => server.listen(listenPath, resolve));
   try {
     const resp = await sendHerdrSocketRequest(socketPath, {
       id: "req-1",
@@ -543,6 +547,6 @@ test("sendHerdrSocketRequest exchanges newline-delimited JSON over UNIX socket",
     });
   } finally {
     await new Promise((resolve) => server.close(resolve));
-    rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true });
   }
 });

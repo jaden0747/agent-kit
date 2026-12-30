@@ -3,9 +3,10 @@ import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, delimiter, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
 import {
@@ -18,7 +19,9 @@ import {
 } from "../resources/extensions/lib/navigation-state.ts";
 
 const exec = promisify(execFile);
+const isWin = process.platform === "win32";
 const modulePath = resolve("resources/extensions/lib/navigation-state.ts");
+const moduleUrl = pathToFileURL(modulePath).href;
 const runInProcess = (code, ...args) => exec(process.execPath, ["--input-type=module", "-e", code, ...args]);
 const hasKind = (kind, provider) => error =>
   error instanceof NavigationError && error.kind === kind && error.provider === provider;
@@ -33,7 +36,7 @@ function fixture(t, git = true) {
   const calls = join(dir, "calls");
   mkdirSync(cwd);
   mkdirSync(bin);
-  const env = { PATH: `${bin}:${process.env.PATH}`, XDG_CACHE_HOME: join(dir, "cache"), NAV_TEST_CALLS: calls };
+  const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`, XDG_CACHE_HOME: join(dir, "cache"), NAV_TEST_CALLS: calls };
   const previous = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
   Object.assign(process.env, env);
   t.after(() => {
@@ -68,7 +71,22 @@ if (args[0] === "status") {
 }
 `, { mode: 0o700 });
   }
-  return { cwd, source, runGit, calls, bin, log: () => readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line)) };
+  const makeMockRun = name => async (args, root) => {
+    appendFileSync(calls, JSON.stringify([name, ...args]) + "\n");
+    if (args[0] === "status") return currentCrg;
+    await delay(150);
+    const outDir = name === "graphify" ? "graphify-out" : ".code-review-graph";
+    const outFile = join(root, outDir, name === "graphify" ? "graph.json" : "graph.db");
+    mkdirSync(dirname(outFile), { recursive: true });
+    writeFileSync(outFile, JSON.stringify({ nodes: [], links: [] }));
+    return "";
+  };
+  return {
+    cwd, source, runGit, calls, bin,
+    runCrg: makeMockRun("code-review-graph"),
+    runGraphify: makeMockRun("graphify"),
+    log: () => readFileSync(calls, "utf8").trim().split("\n").map(line => JSON.parse(line)),
+  };
 }
 
 function writeIndex(cwd, provider, content = '{"nodes":[],"links":[]}') {
@@ -142,25 +160,36 @@ test("workspaceFingerprint detects HEAD, repeated dirty edits, staged-only chang
 });
 
 test("ensureFresh serializes cross-process builds, recovers dead owners, and audits refreshes", async t => {
-  const { cwd, source, calls, log } = fixture(t);
+  const { cwd, source, calls, log, runCrg } = fixture(t);
   await assert.rejects(ensureFresh(cwd, "crg", true), hasKind("read_only", "crg"));
   assert.equal(existsSync(calls), false);
   assert.equal(existsSync(dirname(auditPath(cwd))), false);
   const child = await runInProcess("console.log(process.pid)");
   const abandoned = join(dirname(auditPath(cwd)), "crg.json.lock", `${child.stdout.trim()}-abcdef`);
   mkdirSync(abandoned, { recursive: true });
+  const winStub = `{ runCrg: async (args, root) => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    fs.appendFileSync(process.env.NAV_TEST_CALLS, JSON.stringify(["code-review-graph", ...args]) + "\\n");
+    if (args[0] === "status") return ${JSON.stringify(currentCrg)};
+    await new Promise(r => setTimeout(r, 150));
+    const p = path.join(root, ".code-review-graph", "graph.db");
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify({ nodes: [], links: [] }));
+    return "";
+  } }`;
   const run = () => runInProcess(
-    `import { ensureFresh } from ${JSON.stringify(modulePath)}; await ensureFresh(process.argv[1], "crg", false);`, cwd);
+    `import { ensureFresh } from ${JSON.stringify(moduleUrl)}; await ensureFresh(process.argv[1], "crg", false${isWin ? `, ${winStub}` : ""});`, cwd);
   await Promise.all([run(), run()]);
   assert.equal(existsSync(abandoned), false);
   await ensureFresh(cwd, "crg", true);
   assert.deepEqual(log().map(call => call[1]), ["build", "status"]);
   appendFileSync(source, "// changed externally\n");
   await assert.rejects(ensureFresh(cwd, "crg", true), /read-only/);
-  await ensureFresh(cwd, "crg", false);
+  await ensureFresh(cwd, "crg", false, isWin ? { runCrg } : undefined);
   writeFileSync(join(cwd, ".code-review-graph", "graph.db"), "externally replaced");
   await assert.rejects(ensureFresh(cwd, "crg", true), /read-only/);
-  await ensureFresh(cwd, "crg", false);
+  await ensureFresh(cwd, "crg", false, isWin ? { runCrg } : undefined);
   assert.deepEqual(log().map(call => call[1]), ["build", "status", "status", "status"]);
   audit(cwd, { event: "routing" });
   assert.deepEqual(auditLog(cwd).map(({ event, action, outcome }) => [event, action, outcome]),
@@ -169,14 +198,15 @@ test("ensureFresh serializes cross-process builds, recovers dead owners, and aud
 
 for (const insideGit of [true, false]) {
   test(`ensureFresh builds missing indexes despite workspace docs (Git workspace: ${insideGit})`, async t => {
-    const { cwd, log } = fixture(t, insideGit);
+    const { cwd, log, runCrg, runGraphify } = fixture(t, insideGit);
+    const mockOpts = isWin ? { runCrg, runGraphify } : undefined;
     writeFileSync(join(cwd, "AGENTS.md"), "Run `graphify update .` or `code-review-graph build`.\n");
     writeFileSync(join(cwd, "README.md"), "See `graphify update .` and `code-review-graph build`.\n");
     for (const provider of ["crg", "graphify"]) {
       assert.equal(isIndexFreshFast(cwd, provider), false);
-      await ensureFresh(cwd, provider, false);
+      await ensureFresh(cwd, provider, false, mockOpts);
       assert.equal(isIndexFreshFast(cwd, provider), true);
-      await ensureFresh(cwd, provider, true);
+      await ensureFresh(cwd, provider, true, mockOpts);
     }
     assert.deepEqual(log(), [
       ["code-review-graph", "build", "--repo", cwd, "--no-follow-symlinks", "--quiet"],
@@ -227,13 +257,13 @@ test("recoveryIdentity includes CRG WAL contents, but not an empty journal", t =
 });
 
 test("confirmRecovery checks CRG status for external builds", async t => {
-  const { cwd, log } = fixture(t);
+  const { cwd, log, runCrg } = fixture(t);
   const before = recoveryIdentity(cwd, "crg");
   const fingerprint = workspaceFingerprint(cwd);
   assert.equal(before, undefined);
-  await assert.rejects(confirmRecovery(cwd, "crg", before, fingerprint), /did not produce an index/);
+  await assert.rejects(confirmRecovery(cwd, "crg", before, fingerprint, isWin ? { runCrg } : undefined), /did not produce an index/);
   writeIndex(cwd, "crg");
-  await confirmRecovery(cwd, "crg", before, fingerprint);
+  await confirmRecovery(cwd, "crg", before, fingerprint, isWin ? { runCrg } : undefined);
   await ensureFresh(cwd, "crg", true);
   assert.deepEqual(log().map(call => call[1]), ["status"]);
 });
@@ -463,7 +493,7 @@ test("ensureFresh coalesces callers by real path and exposes active repair until
   const [runningActivity] = getActiveRepairs(alias);
   assert.deepEqual(runningActivity, { provider: "graphify", mode: "build", cwd, startedAt: runningActivity.startedAt, pid: process.pid });
   const path = markerPath(cwd, "graphify");
-  assert.equal(lstatSync(path).mode & 0o777, 0o600);
+  if (!isWin) assert.equal(lstatSync(path).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), runningActivity);
   assert.equal(isRepairInFlight(alias, "graphify"), true);
   assert.equal(isRepairInFlight(cwd, "crg"), false);
@@ -544,7 +574,7 @@ test("ensureFresh stamps an already-current Graphify index on a dirty tree witho
   assert.equal(existsSync(dirname(auditPath(cwd))), false);
   await ensureFresh(cwd, "graphify", false);
   assert.equal(lstatSync(index).mtimeMs, before);
-  assert.equal(lstatSync(join(dirname(auditPath(cwd)), "graphify.json")).mode & 0o777, 0o600);
+  if (!isWin) assert.equal(lstatSync(join(dirname(auditPath(cwd)), "graphify.json")).mode & 0o777, 0o600);
   await ensureFresh(cwd, "graphify", true);
   assert.equal(isIndexFreshFast(cwd, "graphify"), true);
   assert.equal(existsSync(calls), false);
@@ -597,7 +627,7 @@ test("session navigation state isolates overrides by session and expires only te
   assert.equal(getProviderCooldown(cwd, session, "crg", now), undefined);
   assert.deepEqual(getSessionNavState(cwd, session).pendingFailures.map(group => group.provider), ["lsp"]);
   const path = sessionStatePath(cwd, session);
-  assert.equal(lstatSync(path).mode & 0o777, 0o600);
+  if (!isWin) assert.equal(lstatSync(path).mode & 0o777, 0o600);
   assert.equal(JSON.parse(readFileSync(path, "utf8")).bypasses.crg.reason, "try another provider");
   clearProviderOverride(cwd, session, "lsp");
   assert.equal(getProviderCooldown(cwd, session, "lsp", now), undefined);
@@ -628,7 +658,7 @@ test("recordPendingFailure groups matching failures and drainPendingFailures con
   recordPendingFailure(cwd, session, "graphify", "env", "not installed");
   recordPendingFailure(cwd, session, "crg", "env", "different reason");
   const drain = () => runInProcess(
-    `import { drainPendingFailures } from ${JSON.stringify(modulePath)};
+    `import { drainPendingFailures } from ${JSON.stringify(moduleUrl)};
     console.log(JSON.stringify(drainPendingFailures(process.argv[1], process.argv[2])));`, cwd, session);
   const results = await Promise.all([drain(), drain()]);
   const groups = results.map(({ stdout }) => JSON.parse(stdout)).sort((a, b) => a.length - b.length);
@@ -724,9 +754,15 @@ const fs = require("node:fs");
 fs.appendFileSync(process.env.NAV_TEST_CALLS, JSON.stringify(["graphify", ...process.argv.slice(2)]) + "\\n");
 setTimeout(() => { console.error("simulated failure"); process.exit(1); }, 150);
 `, { mode: 0o700 });
+  const failStub = `{ runGraphify: async args => {
+    const fs = await import("node:fs");
+    fs.appendFileSync(process.env.NAV_TEST_CALLS, JSON.stringify(["graphify", ...args]) + "\\n");
+    await new Promise(r => setTimeout(r, 150));
+    throw new Error("simulated failure");
+  } }`;
   const runChild = () => runInProcess(
-    `import { ensureFresh } from ${JSON.stringify(modulePath)};
-    try { await ensureFresh(process.argv[1], "graphify", false); console.log("ok"); }
+    `import { ensureFresh } from ${JSON.stringify(moduleUrl)};
+    try { await ensureFresh(process.argv[1], "graphify", false${isWin ? `, ${failStub}` : ""}); console.log("ok"); }
     catch (err) { console.log(JSON.stringify({ kind: err.kind, provider: err.provider })); }`, cwd);
   const outcomes = (await Promise.all([runChild(), runChild()])).map(({ stdout }) => JSON.parse(stdout.trim()));
   assert.deepEqual(outcomes, [
@@ -735,7 +771,7 @@ setTimeout(() => { console.error("simulated failure"); process.exit(1); }, 150);
   ]);
   assert.equal(log().length, 1);
   assert.equal(existsSync(lastRepairFile), true);
-  assert.equal(lstatSync(lastRepairFile).mode & 0o777, 0o600);
+  if (!isWin) assert.equal(lstatSync(lastRepairFile).mode & 0o777, 0o600);
 
   // 5. Successful repair removes <provider>-last-repair.json.
   clearProviderOverride(cwd, "session-1", "graphify");

@@ -467,6 +467,7 @@ function lockAttempt(lock: string) {
   mkdirSync(join(candidate, owner), { recursive: true, mode: 0o700 });
   return {
     tryAcquire(): (() => void) | undefined {
+      let epermMisses = 0;
       for (;;) {
         try {
           // Rename acquires the lock atomically; an occupied lock is nonempty.
@@ -479,19 +480,32 @@ function lockAttempt(lock: string) {
             }
           };
         } catch (error) {
-          if (errorCode(error) !== "EEXIST" && errorCode(error) !== "ENOTEMPTY") throw error;
+          const code = errorCode(error);
+          const winOccupied = process.platform === "win32" && code === "EPERM";
+          if (code !== "EEXIST" && code !== "ENOTEMPTY" && !winOccupied) throw error;
+          let owners: string[];
+          try { owners = readdirSync(lock); }
+          catch (readError) {
+            if (!missing(readError)) throw readError;
+            if (winOccupied && ++epermMisses >= 5) throw error;
+            continue;
+          }
+          if (owners.length === 0) {
+            if (!winOccupied) return undefined;
+            // Windows cannot rename a directory onto an existing empty directory.
+            try { rmdirSync(lock); }
+            catch (rmError) {
+              if (errorCode(rmError) === "EPERM") return undefined;
+              if (!missing(rmError) && errorCode(rmError) !== "ENOTEMPTY") throw rmError;
+            }
+            continue;
+          }
+          const abandoned = owners.length === 1 && /^([1-9]\d*)-[\da-f-]+$/.exec(owners[0]);
+          if (!abandoned || !deadPid(Number(abandoned[1]))) return undefined;
+          // Remove only this unique owner, never another process's lock.
+          try { rmdirSync(join(lock, abandoned[0])); }
+          catch (rmError) { if (!missing(rmError)) throw rmError; }
         }
-        let owners: string[];
-        try { owners = readdirSync(lock); }
-        catch (error) {
-          if (!missing(error)) throw error;
-          continue;
-        }
-        const abandoned = owners.length === 1 && /^([1-9]\d*)-[\da-f-]+$/.exec(owners[0]);
-        if (!abandoned || !deadPid(Number(abandoned[1]))) return undefined;
-        // Remove only this unique owner, never another process's lock.
-        try { rmdirSync(join(lock, abandoned[0])); }
-        catch (error) { if (!missing(error)) throw error; }
       }
     },
     dispose: () => rmSync(candidate, { recursive: true, force: true }),
@@ -615,13 +629,19 @@ async function verifyAndStamp(cwd: string, provider: GraphProvider, state: strin
 }
 
 /** Verify an index updated outside the guard using the pre-recovery digest and workspace fingerprint. */
-export async function confirmRecovery(cwd: string, provider: GraphProvider, beforeIndex: string | undefined, beforeFingerprint: string): Promise<void> {
+export async function confirmRecovery(
+  cwd: string,
+  provider: GraphProvider,
+  beforeIndex: string | undefined,
+  beforeFingerprint: string,
+  options: { runCrg?: CrgRun } = {},
+): Promise<void> {
   cwd = realpathSync(cwd);
   const state = stampPath(cwd, provider);
   const { unlock } = await lockRefresh(`${state}.lock`);
   try {
     await verifyAndStamp(cwd, provider, state, beforeFingerprint, {
-      requireChange: true, beforeIndex, runCrg: runCodeReviewGraph, remainingMs: repairBudget(provider),
+      requireChange: true, beforeIndex, runCrg: options.runCrg ?? runCodeReviewGraph, remainingMs: repairBudget(provider),
     });
     audit(cwd, { event: "refresh", provider, action: "recovery", outcome: "success" });
   } catch (error) {
