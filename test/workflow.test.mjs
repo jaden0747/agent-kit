@@ -13,6 +13,17 @@ import {
 import { reviewGraph } from "../resources/extensions/lib/review-graph.ts";
 import { createMockPi } from "./pi-extension-harness.mjs";
 
+const stub = registerHooks({
+  resolve(name, ctx, next) {
+    if (name === "typebox") return { shortCircuit: true,
+      url: "data:text/javascript,export const Type=new Proxy({},{get:()=>()=>({})})" };
+    return next(name, ctx);
+  },
+});
+const { default: workflow, registerWorkflow } = await import("../resources/extensions/workflow.ts");
+const { default: crgExtension } = await import("../resources/extensions/crg.ts");
+stub.deregister();
+
 test("child sessions skip prefix compaction before importing the installed plugin", async t => {
   const flags = ["PI_SUBAGENT_CHILD", "PI_SUBAGENTS_HERDR_BRIDGE", "KIT_HC_CHILD"];
   const original = process.env;
@@ -30,17 +41,6 @@ test("child sessions skip prefix compaction before importing the installed plugi
     assert.deepEqual(setup(t).hooks.session_before_compact({ reason: "threshold" }), { cancel: true });
   }
 });
-
-const stub = registerHooks({
-  resolve(name, ctx, next) {
-    if (name === "typebox") return { shortCircuit: true,
-      url: "data:text/javascript,export const Type=new Proxy({},{get:()=>()=>({})})" };
-    return next(name, ctx);
-  },
-});
-const { default: workflow, registerWorkflow } = await import("../resources/extensions/workflow.ts");
-const { default: crgExtension } = await import("../resources/extensions/crg.ts");
-stub.deregister();
 
 test("crg extension registers tools statically only in child sessions", () => {
   const original = process.env;
