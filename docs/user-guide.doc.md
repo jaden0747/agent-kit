@@ -4,8 +4,8 @@ archetype: feature-map
 register: blueprint
 eyebrow: Pi Harness · Cross-Platform Setup & Feature Walkthrough
 lead: Everything Agent Kit installs for Pi across macOS, Linux/WSL, and Windows—from one-command setup and live quota telemetry to static LSP/OpenUI/subagent/web profiles, custom skills, and Herdr orchestration.
-meta: Pi 1.10+ · 10 Pinned Plugins · 16 Extensions · 16 Skills · 3 Custom Agents · Offline & Print-Ready
-tldr: Run setup.sh (or setup.ps1) to install a pre-tuned Pi environment with VS Code Dark Modern, real-time quotas, static tool profiles (main: subagents/OpenUI, code children: LSP, scout: Graphify, reviewer: CRG, research: eager web), 16 coding skills, and Herdr multi-agent orchestration—verified anytime with node kit.mjs doctor.
+meta: Pi 1.10+ · 10 Pinned Plugins · 18 Extensions · 17 Skills · 3 Custom Agents · Offline & Print-Ready
+tldr: Run setup.sh (or setup.ps1) for a pre-tuned Pi environment with static tool profiles, 17 bundled skills, and Herdr orchestration. Scout and oracle can use Graphify; reviewer can use CRG. Verify installation with node kit.mjs doctor.
 toc: auto
 ---
 
@@ -15,8 +15,8 @@ Agent Kit packages a reproducible, cross-platform Pi configuration into one repo
 
 :::kpis
 :::kpi Pinned npm Plugins | 10 | in kit.json
-:::kpi Local Extensions | 16 | ~/.pi/agent
-:::kpi Shared Skills | 16 | 4 auto · 12 manual
+:::kpi Local Extensions | 18 | bundled entry points
+:::kpi Shared Skills | 17 | bundled
 :::kpi Custom Subagents | 3 | + 3 Herdr templates
 :::
 
@@ -26,12 +26,12 @@ As shown in [Fig. 1](#fig-arch), `setup.sh` (macOS, Linux, WSL) and `setup.ps1` 
 entry: setup.sh / setup.ps1 | Bootstrap Node & Pi
 kit [hot]: kit.mjs | Sync, verify & backup
 pi [store]: ~/.pi/agent/ | Extensions, themes, configs
-skills [store]: ~/.agents/skills/ | 16 shared skills
+skills [store]: ~/.agents/skills/ | 17 shared skills
 herdr [store]: ~/.config/herdr* | Herdr TUI & Core templates
 state [key]: ~/.agent-kit-state.json | Ownership & ~/.agent-kit-backups/
 entry -> kit: Run install
 kit -> pi: Sync Pi runtime
-kit -> skills: Sync 16 skills
+kit -> skills: Sync 17 skills
 kit -> herdr: Sync TUI & templates
 kit --> state: Track & backup
 ```
@@ -39,8 +39,8 @@ kit --> state: Track & backup
 [Fig. 2](#fig-footprint) breaks down the full installed footprint by component category so new users can see what lives in the kit at a glance.
 
 ```hd-bars id="fig-footprint" unit=" items" label="Installed component counts across Agent Kit" caption="Local extensions and bundled skills make up the largest share of Agent Kit, paired with 10 pinned npm plugins."
-Local Extensions: 16 [hot]
-Bundled Skills: 16 [hot]
+Local Extensions: 18 [hot]
+Bundled Skills: 17 [hot]
 Pinned npm Plugins: 10
 Managed LSP Servers: 4
 Custom Subagents: 3
@@ -129,7 +129,7 @@ Agent Kit combines semantic language servers (`pi-lsp-adapter@0.2.1`) with light
 
 ### Managed Language Servers (`pi-lsp-adapter@0.2.1`)
 
-Online installs and updates auto-provision four language servers under `~/.pi/agent/lsp/`. Run `node kit.mjs install --no-pi-update` to install missing servers without updating Pi, or inspect status inside Pi with `/lsp`. All servers provide 1-based on-demand diagnostics, hover, definitions, references, and paginated document/workspace symbols (`lsp_more`).
+Online installs and updates auto-provision four language servers under `~/.pi/agent/lsp/`. Run `node kit.mjs install --no-pi-update` to install missing servers without updating Pi, or inspect status inside Pi with `/lsp`. Server availability is separate from the LSP tools exposed to each role; positions are 1-based and results may be paginated with `lsp_more`.
 
 | Language | Server | Manual Install Command | Notes |
 | :--- | :--- | :--- | :--- |
@@ -139,6 +139,10 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 | Bash & `.sh` | Bash Language Server | `/lsp install bashls` | Excludes PowerShell scripts |
 
 ### Navigation Modes, Project Memory & Branch Checklists
+
+For optional graph navigation, online install/update attempts CRG and Graphify setup when `uv` is available; offline runs skip installation. Retry with `node kit.mjs install-crg` or `node kit.mjs install-graphify`. Existing installations and indexes can be used offline. See the [graph guide](code-review-graph.html) for index setup, options, and troubleshooting.
+
+In `auto` or `semantic`, use an existing usable Graphify index for broad discovery and CRG for review or impact; use LSP for precise symbols. Graph results are leads: verify against source and tests, and fall back to targeted search when data or tools are unavailable. See [workflow](workflow.md) for role-specific routing.
 
 :::split
 :::card Advisory Navigation Modes (`workflow.ts`)
@@ -159,7 +163,7 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 Static role profiles keep tool schemas stable across a session. Paired with `pi-cachepoint@0.1.1` and `pi-prefix-cache-compaction@0.6.1`, warm prompt prefixes stay intact across long coding sessions.
 
 - **Main session:** Uses `pi-subagents` and OpenUI (`render_widget`) directly. It delegates LSP checks, graph queries, and web searches. Preview built-in widgets at zero LLM cost with `/openui-gallery`.
-- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** All have LSP tools, including `lsp_more` pagination. Only `scout` gets Graphify for discovery, and only `reviewer` gets CRG for impact analysis.
+- **Code children (`worker`, `scout`, `reviewer`, `delegate`, `oracle`):** All get some LSP navigation and `lsp_more`; scout omits diagnostics. Scout and oracle get Graphify tools, while only reviewer gets CRG. Default profiles do not expose document or workspace symbol tools.
 - **Research children (`researcher`, `evidence-auditor`):** Load `pi-web-access` eagerly from session start for web search and page fetching.
 - **`manual-skills.ts`:** Keeps manual `/skill:name` commands callable without injecting their descriptions into every turn.
 - **Additional savings:** `pi-cachepoint@0.1.1` manages prompt cachepoints, `pi-prefix-cache-compaction@0.6.1` keeps compaction prefix-cache friendly, and `~/.pi/agent/openai-codex-compat.json` defaults `imageGeneration: false`.
@@ -177,7 +181,11 @@ When no custom override already exists, the installer seeds least-privilege tool
 | `worker` | Shell (bash / PowerShell), edit/write, LSP (direct, incl. `lsp_more`), Codex `apply_patch`, `kit_worker_status` (no CRG) |
 | `scout` | Read-only recon + shell + LSP (hover/definition/references, incl. `lsp_more`) + Graphify |
 | `reviewer` | Read-only + LSP (incl. `lsp_more`) + CRG (no shell, no edits) |
+| `delegate` | Shell, edit/write, LSP diagnostics and navigation (incl. `lsp_more`); no graph tools |
+| `oracle` | Read + shell + LSP diagnostics and navigation (incl. `lsp_more`) + Graphify tools, without the Graphify skill |
 | `researcher` & `evidence-auditor` | Load `pi-web-access` eagerly for foreground runs |
+
+These are seeded defaults, not guarantees for customized profiles. Oracle may declare inherited parent schemas for cache reuse that are not necessarily callable; see [workflow](workflow.md).
 
 ### Custom Installed Agents (`resources/agents/` → `~/.pi/agent/agents/`)
 
@@ -210,16 +218,17 @@ Static delegation routing replaces conditional per-prompt routing. When running 
 `orca-agent-status.ts` (`/orca-model`), `orca-prefill.ts`, and `orca-titlebar-spinner.ts` integrate with the separately installed Orca app. Agent Kit never overwrites or prunes `orca-*` or `orchestration` skills. `devmate-setup.ts` wires Devmate custom provider configs when used.
 :::
 
-## 07 · Skills | Bundled Skills Catalog (16 Skills) {#sec-skills}
+## 07 · Skills | Bundled Skills Catalog (17 Skills) {#sec-skills}
 
-All 16 skills are installed into `~/.agents/skills/`. Four core skills auto-invoke when relevant; the remaining 12 are manual (`manual-skills.ts`) so they consume zero per-turn prompt tokens until called with `/skill:<name>`.
+All 17 skills are installed into `~/.agents/skills/`. The table identifies skills marked for manual invocation; `manual-skills.ts` hides the normal skill catalog from prompts, except for Graphify in eligible child sessions. Explicit `/skill:<name>` remains available.
 
 | Skill | Invocation | Group | When to Use |
 | :--- | :--- | :--- | :--- |
-| `clean-code` | {ok:Auto} | Core | SOLID, design patterns, module boundaries, refactoring, and compressing instruction files |
-| `html-doc` | {ok:Auto} | Core | 100% offline single-file HTML docs across 6 archetypes (`lecture-notes`, `cheatsheet`, `definition`, `explanation`, `cookbook`, `feature-map`) via `.doc.md` + `render.mjs` or `reporter` |
-| `gemini-delegate` | {ok:Auto} | Core | Delegate coding, review, or planning to Antigravity CLI (`agy`) with model/effort selection and quota checks |
-| `herdr-subagents` | {ok:Auto} | Core | Orchestrate live child Pi sessions inside Herdr Desktop App / Herdr Core (`hc`) |
+| `clean-code` | {info:Available} | Core | SOLID, design patterns, module boundaries, refactoring, and compressing instruction files |
+| `html-doc` | {info:Available} | Core | 100% offline single-file HTML docs across 6 archetypes (`lecture-notes`, `cheatsheet`, `definition`, `explanation`, `cookbook`, `feature-map`) via `.doc.md` + `render.mjs` or `reporter` |
+| `gemini-delegate` | {info:Available} | Core | Delegate coding, review, or planning to Antigravity CLI (`agy`) with model/effort selection and quota checks |
+| `herdr-subagents` | {info:Available} | Core | Orchestrate live child Pi sessions inside Herdr Desktop App / Herdr Core (`hc`) |
+| `graphify` | {info:Child profile} | Explore & Verify | Read-only discovery using a usable existing Graphify index; verify results against source |
 | `/skill:how` | {info:Manual} | Explore & Verify | Architecture, runtime flow, ownership, and layering walkthroughs |
 | `/skill:why` | {info:Manual} | Explore & Verify | Cited design rationale, tradeoffs, regressions, and postmortems |
 | `/skill:teach` | {info:Manual} | Explore & Verify | Runs `how` + `why` and weaves a plain-English mental model |
@@ -264,6 +273,8 @@ cd ~/agent-kit && git pull --ff-only && node update.mjs --capture && git add -A 
 
 ### Troubleshooting FAQ
 
+For repository changes, run `npm run check` after `npm ci` (typecheck and tests), or `node --test test/*.test.mjs` for tests alone. See [README](../README.md) and [AGENTS.md](../AGENTS.md).
+
 :::fold How do I undo an update or restore a customized file?
 Copy the previous version back from `~/.agent-kit-backups/<timestamp>/` to its matching home-relative path. Note that npm package installs are not rolled back automatically—only synced files are restored from backups.
 :::
@@ -288,6 +299,8 @@ Run `/login` and `/model` inside Pi, or authenticate directly with `pi.cmd auth 
 - Environment, plugin & key-input diagnostics: `doctor.mjs`
 - Update & manual capture CLI: `update.mjs`
 - Local Pi extensions (`vscode-powerline.ts`, `ui-polish.ts`, `workflow.ts`, `crg.ts`, `manual-skills.ts`, `context-bloat.ts`, `pstash.ts`, `tmux-truecolor.ts`, `orca-*.ts`, `devmate-setup.ts`): `resources/extensions/`
-- Bundled shared skills (16 skills): `resources/skills/`
+- Bundled shared skills (17 skills): `resources/skills/`
+- Resource filtering and role defaults: `lib/resources.mjs`, `lib/agents.mjs`, `resources/extensions/manual-skills.ts`
+- Graph setup and routing: [CRG and Graphify guide](code-review-graph.html), [workflow](workflow.md), `lib/graphify.mjs`
 - Custom subagent definitions (`reporter`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
 - Herdr Core templates (`worker.md`, `scout.md`, `reviewer.md`): `resources/herdrTemplates/`
