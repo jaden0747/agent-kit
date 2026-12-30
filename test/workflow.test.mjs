@@ -1,8 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import parentCompaction from "../resources/extensions/parent-compaction.ts";
@@ -133,19 +132,24 @@ function setup(t, dir = mkdtempSync(join(tmpdir(), "workflow-")), graphs) {
   return { hooks, tools, ctx, pi, branch, commands, dir, startRun, modelMessages };
 }
 
-test("legacy notes remain untouched and are not injected", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "workflow-"));
-  const memory = join(dir, "memory");
-  mkdirSync(memory);
-  const cwd = join(import.meta.dirname, "..");
-  const file = join(memory, createHash("sha256").update(cwd).digest("hex") + ".txt");
-  writeFileSync(file, "existing note");
-  const session = setup(t, dir);
-  assert.equal(session.commands["project-memory"], undefined);
-  assert.equal(session.hooks.input, undefined);
-  await session.startRun("existing note");
-  assert.equal(session.modelMessages().some(message => message.customType === "kit-context"), false);
-  assert.equal(readFileSync(file, "utf8"), "existing note");
+test("two sessions merge notes and never restore cleared project memory", async t => {
+  const a = setup(t);
+  const notes = (session, arg) => session.commands['project-memory'].handler(arg, session.ctx);
+  const injected = async session => {
+    assert.deepEqual(await session.startRun("notes"), [], "project notes must not be recorded");
+    return session.modelMessages().find(message => message.customType === "kit-context")?.content ?? "";
+  };
+  await notes(a, 'add obsolete');
+  const b = setup(t, a.dir);
+  await notes(a, 'clear');
+  assert.equal(await injected(b), '');
+  await Promise.all([notes(b, 'add beta'), notes(a, 'add alpha')]);
+  for (const session of [a, b]) {
+    const text = await injected(session);
+    assert.doesNotMatch(text, /obsolete/);
+    assert.match(text, /alpha/);
+    assert.match(text, /beta/);
+  }
 });
 
 test("kit_tasks keeps model-bound history unchanged within and across user runs", async t => {
@@ -528,6 +532,7 @@ test("checklist snapshots and widget restore the active branch on resume and tre
   let widget;
   ctx.mode = "tui";
   ctx.ui.setWidget = (_, lines) => { widget = lines; };
+  await hooks.input({ source: "interactive", text: "remember: use pnpm" }, ctx);
   const saved = { type: "custom", customType: "kit-tasks", data: ["[ ] Build", "[X] Setup"] };
   const latest = { type: "custom", customType: "kit-tasks", data: ["[>] Test"] };
   branch.push(saved, latest);
@@ -535,6 +540,8 @@ test("checklist snapshots and widget restore the active branch on resume and tre
   assert.deepEqual(widget, latest.data);
   const [resumed] = await startRun("Continue");
   assert.match(resumed.content, /Open tasks .*:\n\[>\] Test/);
+  assert.doesNotMatch(resumed.content, /use pnpm/);
+  assert.match(modelMessages().find(message => message.customType === "kit-context").content, /use pnpm/);
   assert.equal(pi.getThinkingLevel(), "high");
 
   branch.splice(1);

@@ -109,7 +109,7 @@ dependencies and run without `npm install`. See [`AGENTS.md`](AGENTS.md) and
 - [Installer, backups, drift & capture](docs/installer.md) — install/update contract, `--dry-run`,
   `status`, `doctor`, `kit.json` schema, Windows tips, Ponytail, and Codex `imageGeneration`.
 - [Coding workflow (Pi 1.10)](docs/workflow.md) — LSP servers, static tool profiles,
-  `/checklist`, `/taskbox`, `/navigation`, opt-in AgentMemory (`/memory`), and native/external subagents.
+  `/project-memory`, `/checklist`, `/taskbox`, `/navigation`, and native/external subagents.
 - [Statusline, dashboard & notifications](docs/statusline-and-dashboard.md) — live footer, quotas,
   idle compaction, `/dashboard` estimates, and `PI_KIT_NOTIFY_AFTER`.
 - [Herdr TUI & Herdr Core](docs/herdr.md) — `repair-herdr`, tab placement, `config.toml` sync, and

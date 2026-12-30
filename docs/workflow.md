@@ -42,6 +42,10 @@ configurations are not rewritten.
 
 ## Workflow commands and tools
 
+- **Project memory (`/project-memory`):** `/project-memory add <note>` or `remember: <note>` saves
+  a note. `/project-memory` lists notes; `/project-memory clear` clears them. Up to 30 notes per
+  working directory live in `~/.pi/agent/memory`, outside kit capture. Up to 1,200 characters
+  ranked by prompt word overlap are sent to the model. Don't store secrets.
 - **Checklist (`/checklist`):** `/checklist` shows the branch's tasks; `/checklist clear` removes
   them. When `kit_tasks` is active, the agent can maintain up to ten steps. Open steps are
   supplied after compaction.
@@ -141,47 +145,3 @@ usage report is not a zero. `systemChars` and `schemaChars` measure recorded tex
 not the final provider request: prompt overrides are not written back to the transcript.
 Pi may still receive the LSP adapter's stock guidance when the adapter's hook runs after
 the kit's prompt trim. Compare similar tasks on the same model.
-
-## AgentMemory (parent-only opt-in)
-
-AgentMemory is pinned as `npm:@agentmemory/pi@0.9.40` with `{ "autoload": false }` in
-`settings.json` so neither its extension nor its 18 bundled skills load by default.
-`resources/extensions/parent-agentmemory.ts` loads the plugin only in opted-in parent
-sessions and returns immediately in child (`KIT_HC_CHILD=1`, `PI_SUBAGENT_CHILD=1`,
-`PI_SUBAGENTS_HERDR_BRIDGE=1`) or ephemeral (`--no-session`) processes.
-
-- **Default off:** No `git rev-parse`, spool timer, or statusline entry runs until enabled.
-- **Enable/disable:** Run `/memory on` or `/memory off` (writes `~/.pi/agent/kit-memory.json`,
-  then run `/reload` or restart Pi), or set `KIT_AGENTMEMORY=1` / `KIT_AGENTMEMORY=0` in the
-  environment to override the saved preference.
-- **Conservative capture:** `parent-agentmemory.ts` normalizes `AGENTMEMORY_TOOL_OBSERVE`
-  to `0` unless explicitly set to `1`, so raw `tool_result` outputs are not captured
-  automatically. Opting in still automatically sends/spools user prompts and assistant
-  replies to the configured AgentMemory endpoint even with `AGENTMEMORY_TOOL_OBSERVE=0`.
-  Set `AGENTMEMORY_TOOL_OBSERVE=1` explicitly if you want automatic tool-output capture.
-- **System prompt composition:** The wrapper runs after `manual-skills.ts`, skips non-user
-  `before_agent_start` triggers, gates `agent_end`/`tool_result`/`tool_call`/`context` to
-  user turns (preventing stale-prompt capture and synthetic `/enrich` file-path recall on
-  custom turns), and writes AgentMemory's guidance into
-  `systemPromptOptions.sections.agentmemory` so it composes cleanly with
-  `manual-skills.ts`, `subagent-routing.ts`, and `workflow.ts` without setting
-  `forceSystemPrompt`.
-- **Herdr child handoff policy:** Children exclude `memory_*` tools and never capture or
-  spool memory. When `memory_search` is active in the parent, `subagent-routing.ts` reminds
-  the parent to pass curated recalled facts/constraints in child task prompts and save
-  verified durable findings deliberately with `memory_save`.
-
-### Local keyless setup and verification
-
-`@agentmemory/pi` is a client only. Do **not** run `agentmemory connect pi` alongside
-agent-kit (it adds an unfiltered `~/.pi/agent/agentmemory` entry to `settings.json`, which
-`node kit.mjs doctor` warns about).
-
-1. Start the local keyless server (`@agentmemory/agentmemory`), listening on
-   `http://localhost:3111` by default (or point `AGENTMEMORY_URL` to your HTTPS endpoint).
-2. Verify the server responds: `curl -fsS http://localhost:3111/health`
-3. Start Pi as a parent with `KIT_AGENTMEMORY=1 pi` (or run `/memory on` and `/reload`).
-4. Verify in Pi with `/memory status` (expect `enabled`, `loaded: yes`,
-   `Tool capture (AGENTMEMORY_TOOL_OBSERVE): 0`) and run the `memory_health` tool.
-5. Run `node kit.mjs doctor` to confirm there is no duplicate `~/.pi/agent/agentmemory`
-   package entry and check the `INFO` line for AgentMemory opt-in state.

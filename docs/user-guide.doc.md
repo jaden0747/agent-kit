@@ -123,7 +123,7 @@ $env:PI_KIT_NOTIFY_AFTER = '60'; pi.cmd
 | `/pstash` | Browse, save, edit, or insert frequently used prompts | Reusable prompt library |
 | `/fix-tmux-color` | Enables 24-bit truecolor + DEC 2026 sync in `~/.tmux.conf` | Recommended for WSL and tmux users |
 
-## 04 · Coding Workflow | LSP, Navigation & Checklists {#sec-coding}
+## 04 · Coding Workflow | LSP, Navigation, Memory & Checklists {#sec-coding}
 
 Agent Kit combines semantic language servers (`pi-lsp-adapter@0.2.1`) with lightweight workflow rails in `workflow.ts` and modal prompt editing via `pi-vimify@0.10.0`.
 
@@ -138,7 +138,7 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 | TypeScript / JavaScript | VTSLS + TypeScript | `/lsp install vtsls` | Semantic navigation and diagnostics |
 | Bash & `.sh` | Bash Language Server | `/lsp install bashls` | Excludes PowerShell scripts |
 
-### Navigation Modes & Branch Checklists
+### Navigation Modes, Project Memory & Branch Checklists
 
 :::split
 :::card Advisory Navigation Modes (`workflow.ts`)
@@ -147,7 +147,8 @@ Online installs and updates auto-provision four language servers under `~/.pi/ag
 - `/navigation reset` — Clears counters for the current session.
 - Benchmark workers can pin a mode by placing `[kit-navigation:auto|text|semantic|off]` on its own line and inspect active status via `kit_worker_status`.
 :::
-:::card Checklists (`workflow.ts`)
+:::card Project Memory & Checklists (`workflow.ts`)
+- **Project Memory:** `/project-memory add <note>` or `remember: <note>` stores durable per-directory notes in `~/.pi/agent/memory` (max 30 notes per directory; up to 1,200 chars ranked by word overlap are injected into prompts). Inspect with `/project-memory` or wipe with `/project-memory clear`. Never store secrets.
 - **Branch Checklists:** `/checklist` views and `/checklist clear` resets the active checklist. Agents maintain up to 10 steps via `kit_tasks`; open steps survive compaction and appear in `/taskbox`.
 - **Vim Editing:** `pi-vimify@0.10.0` provides Vim modal editing inside the Pi input prompt.
 :::
