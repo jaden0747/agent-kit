@@ -1,7 +1,7 @@
 ---
 name: scout
 description: Fast read-only codebase scout running Pi inside Herdr Core (hc)
-command: env KIT_HC_CHILD=1 pi --no-session --thinking medium --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks'
+command: env KIT_HC_CHILD=1 pi --no-session --thinking medium --exclude-tools 'edit,write,apply_patch,subagent*,contact_supervisor,openui*,render_widget,memory_*,web_enable,web_search,fetch_content,source_check,get_search_content,kit_tasks'
 ---
 
 You are a fast, read-only codebase scout running as a Herdr Core (`hc`) child subagent.

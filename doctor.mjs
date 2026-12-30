@@ -7,7 +7,7 @@ import { checkGraphify } from './lib/graphify.mjs';
 import { json as defaultJson } from './lib/fsutil.mjs';
 import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
 import { validateManifest } from './lib/manifest.mjs';
-import { pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
+import { packageFilterMatches, pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
 import { resolveRootDir as defaultResolveRoot } from './lib/paths.mjs';
 import { files as defaultFiles } from './lib/resources.mjs';
 import { findRtkBin as defaultFindRtk } from './lib/rtk.mjs';
@@ -121,12 +121,20 @@ export async function doctor({
     check(!changed.length, `${key}: ${expected.length - changed.length}/${expected.length} files match`, `missing or different: ${changed.join(', ')}`);
   }
   if (kit?.settings?.theme !== undefined && settings.theme !== kit.settings.theme) report('WARN', `Kit theme ${kit.settings.theme} is not selected`);
-  const configured = (settings.packages ?? []).map(p => p?.source ?? p);
+  const rawPackages = Array.isArray(settings.packages) ? settings.packages : [];
+  const configured = rawPackages.map(p => p?.source ?? p);
   if (manifestValid && Array.isArray(kit?.settings?.packages)) {
     const missing = kit.settings.packages.filter(spec => {
       const name = pkgName(spec);
-      const matches = configured.filter(source => pkgName(source) === name);
-      try { return matches.length !== 1 || matches[0] !== spec || !spec.endsWith('@' + pluginVersion(name)); } catch { return true; }
+      const matches = rawPackages.filter(entry => pkgName(entry?.source ?? entry) === name);
+      try {
+        return matches.length !== 1 ||
+          (matches[0]?.source ?? matches[0]) !== spec ||
+          !packageFilterMatches(matches[0], name) ||
+          !spec.endsWith('@' + pluginVersion(name));
+      } catch {
+        return true;
+      }
     });
     check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
     if (missing.length) report('INFO', 'Run node kit.mjs status for drift details');
@@ -193,6 +201,33 @@ export async function doctor({
   }
   checkCrg(run, report);
   checkGraphify(run, report);
+  const duplicateAgentMemory = configured.some(source => typeof source === 'string' && /(?:^|[\\/])\.pi[\\/]agent[\\/]agentmemory(?:[\\/]|$)/.test(source));
+  if (duplicateAgentMemory) {
+    report('WARN', 'Duplicate ~/.pi/agent/agentmemory package detected in settings.json; remove it so it does not bypass agent-kit filtering (do not run agentmemory connect pi).');
+  }
+  let memoryEnabled = false;
+  let memorySource = 'default';
+  if (process.env.KIT_AGENTMEMORY === '1') {
+    memoryEnabled = true;
+    memorySource = 'env';
+  } else if (process.env.KIT_AGENTMEMORY === '0') {
+    memoryEnabled = false;
+    memorySource = 'env';
+  } else {
+    const memoryStatePath = join(agent, 'kit-memory.json');
+    if (existsSync(memoryStatePath)) {
+      try {
+        const memState = json(memoryStatePath);
+        if (memState && typeof memState === 'object' && memState.enabled === true) {
+          memoryEnabled = true;
+          memorySource = 'state';
+        }
+      } catch {
+        report('WARN', 'Invalid ~/.pi/agent/kit-memory.json; treating AgentMemory as disabled.');
+      }
+    }
+  }
+  report('INFO', `AgentMemory: ${memoryEnabled ? 'enabled' : 'disabled'} (${memorySource}; opt-in via /memory on or KIT_AGENTMEMORY=1)`);
   if (args.includes('--keys')) {
     if (!tty) report('WARN', 'Run doctor --keys directly in an interactive terminal');
     else {

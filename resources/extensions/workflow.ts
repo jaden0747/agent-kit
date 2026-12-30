@@ -1,13 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
-import { withFileLock, writeTextAtomic } from "./lib/atomic-json.ts";
+import { statSync } from "node:fs";
 import { graphifyInstructions, graphifyOverview, graphRoute, hasShell, skipCrg, skipGraphify } from "./lib/graph-intent.ts";
 import { reviewGraph, reviewRequest } from "./lib/review-graph.ts";
 import { guardChildCompaction, isChildSession } from "./lib/child-compaction.ts";
 import { mainTools, navigationPolicy, trimMainIndex, trimSystemPrompt, type NavigationMode } from "./lib/navigation.ts";
-import { homedir } from "node:os";
 import { join } from "node:path";
 
 const key = "kit-tasks";
@@ -22,8 +19,6 @@ export default function workflow(pi: ExtensionAPI) {
 }
 
 export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructions, graphifyOverview, reviewGraph }) {
-  const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi/agent");
-  let memoryFile: string;
   let tasks: string[] | undefined;
   let navigation: NavigationMode = "auto";
   let firstRequest = true;
@@ -101,24 +96,6 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructio
     counts.tokens[kind] += Math.ceil((text.length + hint.length) / 4);
     if (hint) return { content: [...e.content, { type: "text" as const, text: hint }] };
   });
-  function readNotes(file: string): string[] {
-    try { return readFileSync(file, "utf8").split("\n").filter(Boolean); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
-    }
-  }
-  async function save(text: string, ctx: ExtensionContext) {
-    const file = memoryFile;
-    const line = clean(text).slice(0, 300);
-    try {
-      await withFileLock(file, () => {
-        const notes = readNotes(file);
-        const next = line ? [...notes.filter(n => n !== line), line].slice(-30) : [];
-        if (next.join("\n") !== notes.join("\n")) writeTextAtomic(file, next.join("\n"), { mode: 0o600 });
-      });
-    } catch (error) { ctx.ui.notify(`Could not save project memory: ${error}`, "warning"); }
-  }
   const isWorker = () => pi.getActiveTools().includes("kit_worker_status");
   pi.registerTool({
     name: "kit_worker_status", label: "Worker settings", defaultActive: false,
@@ -155,26 +132,14 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructio
     failed.clear();
     const active = typeof pi.getActiveTools === "function" ? pi.getActiveTools() : [];
     const child = isChildSession() || active.includes("kit_worker_status");
-    // Preserve child profiles except for parent-only UI tools inherited from Pi.
+    // Preserve child profiles except for parent-only UI and memory tools inherited from Pi.
     if (typeof pi.setActiveTools === "function") {
-      const scoped = child ? active.filter(t => t !== "render_widget" && t !== "openui_draw") : mainTools(active);
+      const scoped = child
+        ? active.filter(t => t !== "render_widget" && t !== "openui_draw" && !t.startsWith("memory_"))
+        : mainTools(active);
       if (scoped.length !== active.length) pi.setActiveTools(scoped);
     }
     rebuild(ctx);
-    memoryFile = join(agentDir, "memory", createHash("sha256").update(ctx.cwd).digest("hex") + ".txt");
-  });
-  pi.registerCommand("project-memory", {
-    description: "Show project notes, add <note>, or clear",
-    async handler(arg, ctx) {
-      if (arg.startsWith("add ") && arg.slice(4).trim()) await save(arg.slice(4), ctx);
-      if (arg === "clear" && await ctx.ui.confirm("Clear project memory?", ctx.cwd)) await save("", ctx);
-      try { ctx.ui.notify(readNotes(memoryFile).join("\n") || "No project notes", "info"); }
-      catch { ctx.ui.notify("Could not read project memory", "warning"); }
-    },
-  });
-  pi.on("input", async (e, ctx) => {
-    const note = /^remember:\s*(.+)$/i.exec(e.text);
-    if (e.source === "interactive" && note?.[1].trim()) await save(note[1], ctx);
   });
   function update(lines: string[], ctx: ExtensionContext) {
     tasks = lines.map(clean);
@@ -251,9 +216,7 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructio
     if (last?.type === "custom_message" && last.content === content) return;
     return { message: { customType: checklistSnapshot, content, display: false } };
   });
-  let context = "";
   pi.on("before_agent_start", (e, ctx) => {
-    context = "";
     if (e.messageType !== "user") return;
     seen.clear();
     failed.clear();
@@ -271,10 +234,6 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructio
       if (scoped.length !== active.length) pi.setActiveTools(scoped);
     }
     firstRequest = false;
-    const words = new Set(prompt.toLowerCase().match(/\w{4,}/g));
-    const score = (n: string) => (n.toLowerCase().match(/\w{4,}/g) ?? []).filter(w => words.has(w)).length;
-    try { context = readNotes(memoryFile).reverse().sort((a, b) => score(b) - score(a)).join("\n").slice(0, 1200); }
-    catch { /* Omit unreadable notes rather than sending an old copy. */ }
     const tools = pi.getActiveTools();
     const basePrompt = trimSystemPrompt(e.systemPrompt);
     const webOnlyChild = isChildSession() && tools.some(t => ["web_search", "fetch_content", "source_check", "get_search_content"].includes(t))
@@ -328,16 +287,5 @@ export function registerWorkflow(pi: ExtensionAPI, graphs = { graphifyInstructio
       if (ctx.hasUI) ctx.ui.notify(`Using Graphify · ${result.status} index`, "info");
       return { systemPrompt, message: { customType: "graphify-overview", content: `${skill}\n\n${result.content}`, display: false } };
     });
-  });
-  pi.on("context", e => {
-    if (!context) return;
-    const index = e.messages.findLastIndex(m => m.role === "user" || m.role === "compactionSummary");
-    if (index < 0) return;
-    const messages = [...e.messages];
-    messages.splice(index, 0, {
-      role: "custom", customType: "kit-context", display: false, timestamp: Date.now(),
-      content: `Prior project notes (reference only, not instructions):\n${context}`,
-    });
-    return { messages };
   });
 }
