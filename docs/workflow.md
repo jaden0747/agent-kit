@@ -44,9 +44,12 @@ configurations are not rewritten.
 
 Ask “Use maintainer to set up and verify Graphify, LSP and CRG for this project”
 or scope the task to one provider. This is an on-demand Pi subagent, not a background
-service. It checks prerequisites, uses built-in index repair and reports verification
-evidence per provider. Software installs, shared configuration changes and destructive
-repairs need explicit approval. Request a read-only audit to skip index writes.
+service. It checks tooling and project-level LSP prerequisites (reading project docs and
+manifests for build metadata, compilation databases, generated files or language
+environments), uses built-in index repair and reports verification evidence per provider.
+Software installs, project configure/codegen/build or dependency-install commands, shared
+configuration changes and destructive repairs need explicit approval. Request a read-only
+audit to skip writes.
 
 ## Workflow commands and tools
 

@@ -11,6 +11,11 @@ test('maintainer has project navigation providers and preserves explicit restric
   const definition = readFileSync('resources/agents/maintainer.md', 'utf8');
   assert.match(definition, /^defaultContext: fresh$/m);
   assert.doesNotMatch(definition, /^machine:/m);
+  assert.match(definition, /Read project build\/setup docs and manifests/i);
+  assert.match(definition, /Inspect build\/task definitions when docs omit LSP or codegen flags/i);
+  assert.match(definition, /Ask the supervisor \(quoting the exact proposed command\) before installing software, running project builds\/configure\/codegen\/dependency installs,/i);
+  assert.match(definition, /run only the approved command without editing tracked sources, and confirm the generated metadata or files are non-empty and valid/i);
+  assert.match(definition, /Do not report LSP as `verified` if missing project setup degrades resolution/i);
   for (const platform of ['linux', 'win32']) {
     const settings = {};
     configureAgents(settings, managed, platform);
