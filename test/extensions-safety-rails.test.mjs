@@ -15,7 +15,7 @@ import {
 
 installPiModuleStubs();
 
-const { TokenCounter, compact, parseVimMode, renderStatusline, renderVimModeBadge } = await import(
+const { TokenCounter, compact, parseVimMode, renderStackedStatusline, renderStatusline, renderVimModeBadge } = await import(
   "../resources/extensions/lib/statusline.ts"
 );
 const { quotaLabel } = await import("../resources/extensions/lib/quota.ts");
@@ -88,6 +88,28 @@ test("statusline TokenCounter eases values, tracks pulse lifecycle, and compact 
   assert.equal(counter.active(3500), false);
 });
 
+test("stacked footer keeps activity and context visible on narrow terminals", () => {
+  const theme = createMockTheme();
+  const state = {
+    path: "agent-kit", branch: "main", dirty: true, diff: { added: 3, removed: 1 },
+    model: "a-very-long-model-name-that-will-not-fit", thinking: "high", percent: 42,
+    tokens: 84_123, maximum: 200_000,
+    vimMode: "insert", running: true, outcome: "Done",
+  };
+  const text = (width, overrides) =>
+    renderStackedStatusline(width, theme, { ...state, ...overrides }).map(stripVTControlCharacters);
+  const rows = text(40);
+  assert.match(rows[0], /INSERT.*Running/);
+  assert.equal(rows[1], " ctx 84,123 / 200,000 (42%)");
+  assert.equal(rows[2], " agent-kit · main* · +3 −1");
+  assert.match(text(40, { compacting: true })[0], /Compacting/);
+  assert.equal(text(20).length, 2);
+  assert.equal(text(20)[1], " 84,123 / 200,000");
+  for (const width of [0, 1, 8, 20, 24, 40, 59]) {
+    assert.ok(text(width).every((line) => line.length <= width));
+  }
+});
+
 test("renderStatusline formats full, narrow, and no-model states without overflowing width", () => {
   const theme = createMockTheme();
   const baseState = {
@@ -128,16 +150,22 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   }
 
   const [wideRow1, wideRow2] = renderStatusline(140, theme, baseState).map((l) => stripVTControlCharacters(l));
-  assert.match(wideRow1, /anthropic\/claude-sonnet-4/);
-  assert.match(wideRow1, /█+░+\s+45k\/200k \(23%\)/);
+  assert.match(wideRow2, /anthropic\/claude-sonnet-4/);
+  assert.match(wideRow2, /█+░+\s+45k\/200k \(23%\)/);
   assert.match(wideRow1, /✓ Done/);
-  assert.match(wideRow2, /\ue5ff.*agent-kit/);
-  assert.match(wideRow2, /\ue725 feature\/clean-code/);
-  assert.match(wideRow2, /\uf2db 1/);
-  assert.match(wideRow2, /\uf0ad 3/);
-  assert.match(wideRow2, /↑30k ↓15k/);
-  assert.match(wideRow2, /\uf0e7 82%/);
+  assert.match(wideRow1, /^ agent-kit · feature\/clean-code\* │ ↑30k ↓15k · ⚡ 82% · \$0\.14/);
+  assert.match(wideRow1, /\uf2db 1/);
+  assert.match(wideRow1, /\uf0ad 3/);
   assert.match(wideRow2, /\uf252 5h .*72%/);
+  const [insertTop, insertBottom] = renderStatusline(140, theme, { ...baseState, vimMode: "insert" })
+    .map(stripVTControlCharacters);
+  assert.match(insertTop, /INSERT.*agent-kit · feature\/clean-code\* │ ↑30k/);
+  assert.doesNotMatch(insertBottom, /INSERT/);
+  const [machineTop, machineBottom] = renderStatusline(140, theme, {
+    ...baseState, vimMode: "insert", machineName: "pi-box",
+  }).map(stripVTControlCharacters);
+  assert.match(machineTop, /INSERT.*│ pi-box │ agent-kit/);
+  assert.doesNotMatch(machineBottom, /pi-box/);
 
   // Verify autoOff stays visible without flickering across standard widths and 18-char token strings.
   const autoOffState = {
@@ -153,9 +181,9 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     const [row1, row2] = renderStatusline(width, theme, autoOffState).map((l) => stripVTControlCharacters(l));
     assert.equal(row1.length, width);
     assert.equal(row2.length, width);
-    assert.match(row1, /\uf05e/, `expected autoOff icon at width ${width}, got: ${row1}`);
+    assert.match(row2, /\uf05e/, `expected autoOff icon at width ${width}, got: ${row2}`);
   }
-  const [maxTokensRow1] = renderStatusline(200, theme, {
+  const [, maxTokensRow1] = renderStatusline(200, theme, {
     ...autoOffState,
     tokens: 999_999,
     maximum: 999_999,
@@ -163,12 +191,12 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   }).map((l) => stripVTControlCharacters(l));
   assert.match(maxTokensRow1, /1000k\/1000k \(100%\) \uf05e/);
   const [warnRow1, warnRow2] = renderStatusline(120, theme, autoOffState).map((l) => stripVTControlCharacters(l));
-  assert.match(warnRow1, /\uf05e/);
-  assert.match(warnRow2, /\uf0e7 0%/);
+  assert.match(warnRow2, /\uf05e/);
+  assert.match(warnRow1, /⚡ 0%/);
 
   // Verify compacting with null percent never raw-slices "Compacting" mid-word.
   for (const width of [40, 42, 44, 46, 80]) {
-    const [row1] = renderStatusline(width, theme, {
+    const [, row1] = renderStatusline(width, theme, {
       ...baseState,
       percent: null,
       tokens: null,
@@ -184,7 +212,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   }
 
   // Verify context meter expands before decorative thinking effort pips at tight widths.
-  const [meterPriorityRow1] = renderStatusline(80, theme, {
+  const [, meterPriorityRow1] = renderStatusline(80, theme, {
     ...baseState,
     vimMode: "normal",
     provider: "github-copilot",
@@ -211,7 +239,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     stripVTControlCharacters(l),
   );
   assert.match(errorRow1, /✕ Error/);
-  const [runningRow1, runningRow2] = renderStatusline(120, theme, {
+  const [runningRow1] = renderStatusline(120, theme, {
     ...baseState,
     outcome: undefined,
     elapsed: undefined,
@@ -220,14 +248,14 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     tokenEstimated: { input: true, output: true },
   }).map((l) => stripVTControlCharacters(l));
   assert.match(runningRow1, /48 tok\/s.*▁▃▅▇/);
-  assert.match(runningRow2, /↑~30k ↓~15k/);
+  assert.match(runningRow1, /↑~30k ↓~15k/);
 
-  // Verify empty path + git branch has no stray leading gap on Row 2.
-  const [, emptyPathRow2] = renderStatusline(80, theme, { ...baseState, path: "", branch: "main" }).map((l) =>
+  // Verify empty path + git branch has no stray leading gap on Row 1.
+  const [emptyPathRow2] = renderStatusline(80, theme, { ...baseState, path: "", branch: "main" }).map((l) =>
     stripVTControlCharacters(l),
   );
   assert.equal(emptyPathRow2.length, 80);
-  assert.match(emptyPathRow2, /^ \ue725 main/);
+  assert.match(emptyPathRow2, /^ main\*/);
 
   // Verify out-of-range or malformed quotas do not throw and quotaLabel clamps safely.
   assert.doesNotThrow(() => {
@@ -246,7 +274,7 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
   assert.equal(quotaLabel({ minutes: 300, left: -10 }, Date.now()).bar, "▱▱▱▱▱");
   assert.equal(quotaLabel({ minutes: 300, left: 150 }, Date.now()).bar, "▰▰▰▰▰");
 
-  // Verify compact quota style fallback (no 5-cell bar or reset suffix) when usage stats leave tight quota room.
+  // Verify quota drops its bar and credit detail when space is tight.
   const [, compactQuotaRow2] = renderStatusline(66, theme, {
     ...baseState,
     path: "~/agent-kit",
@@ -255,7 +283,8 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     quotas: [{ minutes: 43200, left: 15, detail: "285/1900", reset: Date.now() + 86_400_000 }],
   }).map((l) => stripVTControlCharacters(l));
   assert.equal(compactQuotaRow2.length, 66);
-  assert.match(compactQuotaRow2, /\uf252 30d 15%(?!.*↻)/);
+  assert.match(compactQuotaRow2, /\uf252 30d 15%/);
+  assert.doesNotMatch(compactQuotaRow2, /285\/1900/);
 
   // Verify healthy usage quota windows sync with the active effort color while keeping the hourglass icon muted and amber/coral low-quota overrides.
   const effortTagged = [];
@@ -310,33 +339,33 @@ test("renderStatusline formats full, narrow, and no-model states without overflo
     firstTokenMs: undefined,
     idle: undefined,
   };
-  const [noModel28] = renderStatusline(28, theme, noModelState).map((l) => stripVTControlCharacters(l));
+  const [, noModel28] = renderStatusline(28, theme, noModelState).map((l) => stripVTControlCharacters(l));
   assert.equal(noModel28.length, 28);
   assert.doesNotMatch(noModel28, /\/mode\b/);
   assert.match(noModel28, /No model · \/login/);
-  const [noModel29] = renderStatusline(29, theme, noModelState).map((l) => stripVTControlCharacters(l));
+  const [, noModel29] = renderStatusline(29, theme, noModelState).map((l) => stripVTControlCharacters(l));
   assert.equal(noModel29.length, 29);
   assert.match(noModel29, /No model · \/login or \/model/);
 
   const noModelLines = renderStatusline(40, theme, { ...baseState, model: undefined });
-  assert.match(stripVTControlCharacters(noModelLines[0]), /No model/);
+  assert.match(stripVTControlCharacters(noModelLines[1]), /No model/);
   assert.match(stripVTControlCharacters(noModelLines[0]), /✓ Done/);
-  assert.match(stripVTControlCharacters(noModelLines[1]), /agent-kit/);
+  assert.match(stripVTControlCharacters(noModelLines[0]), /agent-kit/);
 
   // Verify unsupported cache telemetry (null) shows dimmed n/a while unset (undefined) omits the badge.
-  const [, unsupportedCacheRow2] = renderStatusline(140, theme, {
+  const [unsupportedCacheRow2] = renderStatusline(140, theme, {
     ...baseState,
     totals: { input: 30_000, output: 15_000, cost: 0.14, latestCacheHit: null },
   }).map((l) => stripVTControlCharacters(l));
   assert.equal(unsupportedCacheRow2.length, 140);
-  assert.match(unsupportedCacheRow2, /\uf0e7 n\/a/);
+  assert.match(unsupportedCacheRow2, /⚡ n\/a/);
 
-  const [, unsetCacheRow2] = renderStatusline(140, theme, {
+  const [unsetCacheRow2] = renderStatusline(140, theme, {
     ...baseState,
     totals: { input: 30_000, output: 15_000, cost: 0.14 },
   }).map((l) => stripVTControlCharacters(l));
   assert.equal(unsetCacheRow2.length, 140);
-  assert.doesNotMatch(unsetCacheRow2, /\uf0e7/);
+  assert.doesNotMatch(unsetCacheRow2, /⚡/);
 
   assert.deepEqual(renderStatusline(0, theme, baseState), ["", ""]);
 });

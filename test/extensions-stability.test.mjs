@@ -998,13 +998,12 @@ test("vscode-powerline /toggle-quota persists across restarts and supports Antig
   bottom = stripVTControlCharacters(session.footerComponent.render(160)[1]);
   assert.match(bottom, /\uf252 30d ▰▰▰▱▱ 52% \(982\/1900\)/, `expected Copilot 30d quota with remaining count in footer, got: ${bottom}`);
 
-  // Medium width drops the 5-cell bar first so the remaining credit count stays visible.
-  const medium = stripVTControlCharacters(session.footerComponent.render(48)[1]);
-  assert.match(medium, /\uf252 30d 52% \(982\/1900\)/, `expected medium Copilot footer to retain credit count, got: ${medium}`);
-
-  // Tight width drops the credit count and falls back to the bar + percentage without clipping stats.
-  const tight = stripVTControlCharacters(session.footerComponent.render(44)[1]);
-  assert.match(tight, /\uf252 30d ▰▰▰▱▱ 52%/, `expected tight Copilot footer to fall back to bar + percentage, got: ${tight}`);
+  // A narrow terminal prioritizes model and context over quota; resizing restores quota.
+  const narrow = session.footerComponent.render(48).map(stripVTControlCharacters);
+  assert.match(narrow[0], /gpt-5\.4/);
+  assert.match(narrow[1], /ctx .*1%/);
+  assert.doesNotMatch(narrow.join("\n"), /\uf252 30d/);
+  assert.match(stripVTControlCharacters(session.footerComponent.render(160)[1]), /\uf252 30d/);
 
   // /toggle-quota off hides footer quotas, persists across restarts, and suppresses new fetches.
   const toggleCmd = harness.commands.get("toggle-quota");
@@ -1221,7 +1220,5 @@ test("vscode-powerline renders quotas synchronously on model switch (prewarm + m
 
   await harness2.emit("session_shutdown", {}, session2.ctx);
 });
-
-
 
 

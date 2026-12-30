@@ -1,9 +1,10 @@
+import { hostname } from "node:os";
 import { DEFAULT_COMPACTION_SETTINGS, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { type CachepointIdleTracker } from "../cachepoint-idle.ts";
 import { type Quota } from "../quota.ts";
 import { type RunMetrics } from "../run-metrics.ts";
-import { type Outcome, renderStatusline, renderVimModeBadge, TokenCounter, type VimMode } from "../statusline.ts";
+import { type Outcome, renderStackedStatusline, renderStatusline, renderVimModeBadge, TokenCounter, type VimMode } from "../statusline.ts";
 import { formatZenFooterParts } from "../ui-polish.ts";
 import {
   collectTotals,
@@ -12,6 +13,8 @@ import {
   type GitDiffCounts,
   selectedModel,
 } from "./session-context.ts";
+
+const machineName = hostname().split(".")[0];
 
 export interface PowerlineFooterSnapshot {
   running: boolean;
@@ -178,7 +181,7 @@ export class PowerlineFooterController {
           callbacks.onCheckIdleTimer(ctx.model?.provider);
 
           const statuses = [...extensionStatuses.entries()]
-            .filter(([key]) => key !== "vscode-powerline" && key !== "cachepoint")
+            .filter(([key]) => key !== "vscode-powerline" && key !== "cachepoint" && key !== "lsp")
             .sort(([left], [right]) => left.localeCompare(right))
             .map(([, value]) => value);
 
@@ -198,9 +201,11 @@ export class PowerlineFooterController {
             );
           }
 
-          const providerQuotas = snapshot.showQuota ? snapshot.quotasForProvider(model?.provider, model) : [];
-          return renderStatusline(width, theme, {
+          const stacked = width < 60;
+          const providerQuotas = !stacked && snapshot.showQuota ? snapshot.quotasForProvider(model?.provider, model) : [];
+          return (stacked ? renderStackedStatusline : renderStatusline)(width, theme, {
             path,
+            machineName,
             branch: footerData.getGitBranch(),
             dirty: snapshot.dirty,
             statuses,
@@ -229,6 +234,7 @@ export class PowerlineFooterController {
             maximum: context?.contextWindow ?? model?.contextWindow,
             percent: context?.percent,
             compacting: snapshot.compacting,
+            running: snapshot.running,
             autoOff: !compaction.enabled,
             firstTokenMs: snapshot.metrics?.firstTokenMs,
             totals: { ...totals, input: inputCounter.value(now), output: outputCounter.value(now) },

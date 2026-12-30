@@ -23,6 +23,7 @@ export type IdleIndicator = {
 
 type State = {
   path: string;
+  machineName?: string;
   branch: string | null | undefined;
   dirty: boolean;
   statuses: string[];
@@ -42,6 +43,7 @@ type State = {
   maximum?: number;
   percent?: number | null;
   compacting?: boolean;
+  running?: boolean;
   autoOff: boolean;
   totals: Totals;
   quotas?: Quota[];
@@ -62,11 +64,9 @@ const coral = rgbColor(255, 119, 106);
 
 // BMP Nerd Font glyphs (UTF-16 length 1, terminal width 1) for compact, fast scanning.
 const ICONS = {
-  folder: "\ue5ff", //  nf-custom-folder_open
-  branch: "\ue725", //  nf-dev-git_branch
   agents: "\uf2db", //  nf-fa-microchip
   tools: "\uf0ad", //  nf-fa-wrench
-  cache: "\uf0e7", //  nf-fa-bolt
+  cache: "⚡",
   quota: "\uf252", //  nf-fa-hourglass_half
   autoOff: "\uf05e", //  nf-fa-ban
   sep: "│",
@@ -402,7 +402,7 @@ function composeContextMeter(budget: number, state: State, painter: StatuslinePa
   return meter;
 }
 
-function composePrimaryRow(room: number, state: State, painter: StatuslinePainter): [string, string] {
+function composePrimaryRow(room: number, state: State, painter: StatuslinePainter, rightOverride?: string): [string, string, string, string] {
   const { paint, space, sep, accent, modeBadge } = painter;
 
   const outcome = outcomeLabel(state.outcome);
@@ -442,7 +442,7 @@ function composePrimaryRow(room: number, state: State, painter: StatuslinePainte
     const shortHint = "/login";
     const desiredLeft = Math.min(visibleWidth(fullHint), Math.floor(afterMode * 0.6));
     const rightBudget = Math.max(0, afterMode - desiredLeft - 2);
-    const right = composeRunTelemetry(rightBudget, state, painter);
+    const right = rightOverride ?? composeRunTelemetry(rightBudget, state, painter);
     const hintBudget = Math.max(0, afterMode - (right ? visibleWidth(right) + 2 : 0));
     const hint =
       hintBudget >= visibleWidth(fullHint)
@@ -452,7 +452,7 @@ function composePrimaryRow(room: number, state: State, painter: StatuslinePainte
           : shortHint;
     const hintStyled = hintBudget >= visibleWidth(shortHint) ? paint(hint, amber) : "";
     const left = modePrefix + (hintStyled ? modeSep + hintStyled : "");
-    return [left, right];
+    return [left, right, modePrefix, modeSep];
   }
 
   const name = modelName(state.model);
@@ -468,7 +468,7 @@ function composePrimaryRow(room: number, state: State, painter: StatuslinePainte
   const desiredLeft = Math.min(fullIdentityLen + (idealMeterLen ? idealMeterLen + 3 : 0), Math.floor(afterMode * 0.6));
   const minLeft = Math.min(Math.max(10, visibleWidth(name)), Math.floor(afterMode * 0.52));
   const rightBudget = Math.max(0, afterMode - Math.max(minLeft, desiredLeft) - 2);
-  const right = composeRunTelemetry(rightBudget, state, painter);
+  const right = rightOverride ?? composeRunTelemetry(rightBudget, state, painter);
 
   const leftBudget = Math.max(0, afterMode - (right ? visibleWidth(right) + 2 : 0));
 
@@ -514,7 +514,7 @@ function composePrimaryRow(room: number, state: State, painter: StatuslinePainte
 
   const primaryLeft = identity && meter ? identity + sep() + meter : identity || meter;
   const left = modePrefix + (primaryLeft ? modeSep + primaryLeft : "");
-  return [left, right];
+  return [left, right, modePrefix, modeSep];
 }
 
 function formatTokenStat(
@@ -599,46 +599,46 @@ function composeQuotaBar(budget: number, state: State, painter: StatuslinePainte
   return "";
 }
 
-function composeSecondaryRow(room: number, width: number, state: State, painter: StatuslinePainter): [string, string] {
-  const { paint, space, sep } = painter;
-  const path = clean(state.path);
+function composeWorkspaceAndQuota(room: number, leftRoom: number, width: number, state: State, painter: StatuslinePainter): [string, string] {
+  const { paint, space, sep, dot } = painter;
+  const fullPath = clean(state.path);
+  const path = fullPath.split(/[/\\]/).filter(Boolean).at(-1) ?? fullPath;
   const branch = clean(state.branch ?? "");
 
-  // Reserve a comfortable floor for workspace path + git branch before allocating right-hand usage/quotas.
+  // Reserve space for the workspace before allocating usage and quota.
   const minPathNeed = path ? Math.min(24, visibleWidth(path) + 2) : 0;
   const minBranchNeed = branch ? Math.min(20, visibleWidth(branch) + (state.dirty ? 4 : 2) + (path ? 2 : 0)) : 0;
   const leftFloor = Math.min(minPathNeed + minBranchNeed, Math.floor(room * 0.56));
-  const rightBudget = width < 44 ? 0 : Math.max(0, room - leftFloor - (leftFloor ? 2 : 0));
+  const statsBudget = width < 44 ? 0 : Math.max(0, room - leftFloor - (leftFloor ? 3 : 0));
 
-  const usage = composeUsageStats(rightBudget, state, painter);
-  const quotaBudget = rightBudget - (usage ? visibleWidth(usage) + 3 : 0);
-  const quota = composeQuotaBar(quotaBudget, state, painter);
-  const right = usage && quota ? usage + sep() + quota : usage || quota;
+  const usage = composeUsageStats(Math.min(statsBudget, Math.max(0, leftRoom - Math.min(leftFloor, Math.floor(leftRoom / 2)) - 3)), state, painter);
+  const quotaBudget = statsBudget - (usage ? visibleWidth(usage) + 2 : 0);
+  const right = composeQuotaBar(quotaBudget, state, painter);
+  const usageGap = usage ? sep() : "";
 
-  let available = Math.max(0, room - (right ? visibleWidth(right) + 2 : 0));
+  let available = Math.max(0, leftRoom - visibleWidth(usage) - visibleWidth(usageGap));
   let git = "";
-  const gitGap = path ? 2 : 0;
+  const gitGap = path ? visibleWidth(dot()) : 0;
   if (branch && available >= (path ? 12 : 6)) {
-    const suffix = state.dirty ? " ●" : "";
+    const suffix = state.dirty ? "*" : "";
     const minPathShare = path ? Math.min(visibleWidth(path) + 2, 12, Math.floor(available / 2)) : 0;
-    const branchBudget = Math.min(32, available - minPathShare - gitGap - 2 - visibleWidth(suffix));
+    const branchBudget = Math.min(32, available - minPathShare - gitGap - visibleWidth(suffix));
     if (branchBudget >= 3) {
-      git = paint(`${ICONS.branch} ${truncateToWidth(branch, branchBudget, "…")}${suffix}`, state.dirty ? amber : mint);
+      git = paint(`${truncateToWidth(branch, branchBudget, "…")}${suffix}`, state.dirty ? amber : mint);
       available -= gitGap + visibleWidth(git);
     }
   }
 
   let folder = "";
   if (path && available >= 3) {
-    const useIcon = available >= 6;
-    const prefix = useIcon ? paint(`${ICONS.folder} `, muted) : "";
-    const pathText = tail(path, Math.min(available - (useIcon ? 2 : 0), 64));
-    folder = prefix + paint(pathText, softText);
+    folder = paint(tail(path, Math.min(available, 64)), softText);
     available -= visibleWidth(folder);
   }
   if (git && !folder && gitGap) available += gitGap;
 
-  let left = folder && git ? folder + space(2) + git : folder || git;
+  let left = folder && git ? folder + dot() + git : folder || git;
+
+  if (usage) left = left ? left + usageGap + usage : usage;
 
   if (state.diff) {
     const { added, removed } = state.diff;
@@ -675,15 +675,58 @@ function composeSecondaryRow(room: number, width: number, state: State, painter:
   return [left, right];
 }
 
+export function renderStackedStatusline(width: number, theme: Theme, state: State): string[] {
+  if (width < 2) return [""];
+  const usable = width - 1;
+  const join = (parts: (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+  const activity = state.compacting ? "Compacting" : state.running ? "Running" : state.outcome ?? "Idle";
+  const badge = state.vimMode ? renderVimModeBadge(theme, state.vimMode, width < 24, state.thinking) : "";
+  const model = clean(state.model ?? "") || "No model";
+  const thinking = state.thinking !== "off" ? state.thinking : undefined;
+  const count = (n: number | null | undefined) =>
+    n != null && Number.isFinite(n) && n >= 0 ? n.toLocaleString("en-US") : undefined;
+  const used = count(state.tokens);
+  const max = count(state.maximum);
+  const counts = used && max ? `${used} / ${max}` : used ? `${used} used` : max ? `${max} max` : undefined;
+  const pct = state.percent != null && Number.isFinite(state.percent) ? `${Math.round(state.percent)}%` : undefined;
+  const context = [
+    counts && `ctx ${counts}${pct ? ` (${pct})` : ""}`,
+    counts && `ctx ${counts}`,
+    counts,
+    pct && `ctx ${pct}`,
+    pct,
+  ].find((text) => text && visibleWidth(text) <= usable);
+  const header = `${badge ? `${badge} ` : ""}${activity}`;
+  const fullHeader = join([header, model, thinking]);
+  const modelHeader = join([header, model]);
+  const title = [fullHeader, modelHeader].find((text) => visibleWidth(text) <= usable) ?? modelHeader;
+  const diff = state.diff ? `+${state.diff.added} −${state.diff.removed}` : undefined;
+  const branch = clean(state.branch ?? "");
+  const repo = join([clean(state.path), branch ? `${branch}${state.dirty ? "*" : ""}` : undefined, diff]);
+  const fit = (row: string) => truncateToWidth(row, usable, "…");
+  const rows = [` ${fit(title)}`];
+  if (context) rows.push(` ${theme.fg("accent", context)}`);
+  if (width >= 24 && repo) rows.push(` ${theme.fg("dim", fit(repo))}`);
+  return rows;
+}
+
 export function renderStatusline(width: number, theme: Theme, state: State): string[] {
   if (width <= 0) return ["", ""];
   const pad = width >= 12 ? 1 : 0;
   const room = width - 2 * pad;
   const painter = createStatuslinePainter(theme, state.thinking);
-  const [primaryLeft, primaryRight] = composePrimaryRow(room, state, painter);
-  const [secondaryLeft, secondaryRight] = composeSecondaryRow(room, width, state, painter);
+  const [, telemetry, mode, modeSep] = composePrimaryRow(room, state, painter);
+  const workspaceRoom = Math.max(0, room - visibleWidth(mode + modeSep) - (telemetry ? visibleWidth(telemetry) + 2 : 0));
+  const machineName = clean(state.machineName ?? "");
+  const machineBudget = Math.min(20, Math.floor(workspaceRoom / 4));
+  const machine = machineName && clean(state.path) && machineBudget >= 4
+    ? painter.paint(truncateToWidth(machineName, machineBudget, "…"), muted) + painter.sep()
+    : "";
+  const [workspace, quota] = composeWorkspaceAndQuota(room, workspaceRoom - visibleWidth(machine), width, state, painter);
+  const topLeft = workspace ? machine + workspace : "";
+  const [identity] = composePrimaryRow(room, { ...state, vimMode: undefined }, painter, quota);
   return [
-    composeSplitRow(room, pad, painter, primaryLeft, primaryRight),
-    composeSplitRow(room, pad, painter, secondaryLeft, secondaryRight),
+    composeSplitRow(room, pad, painter, mode + (topLeft ? modeSep + topLeft : ""), telemetry),
+    composeSplitRow(room, pad, painter, identity, quota),
   ];
 }
