@@ -1,7 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { isChildSession } from "./lib/child-compaction.ts";
-import { readSubagentStatusHint } from "./lib/herdr-subagent-title.ts";
+import { navigationChildRole, maintenanceWarning } from "./lib/navigation-runtime.ts";
 import {
   classifyNavigationError, ensureFresh, getProviderCooldown, isIndexFreshAsync, isProviderBypassed,
   recordPendingFailure, recordProviderFailure, resolveGitMetadataAsync, rootSessionKey, startBackgroundRepair,
@@ -68,8 +68,8 @@ export function createGraphifyExtension(options: {
             }
             if (isChildSession()) {
               const closeChildFailure = (kind: CooldownEntry["kind"], message: string) => {
-                const agent = readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx.sessionManager?.getSessionFile?.())?.agent
-                  ?? process.env.KIT_HC_ROLE ?? "subagent";
+                const agent = navigationChildRole(ctx, pi);
+                if (agent === "maintainer") return result(maintenanceWarning("graphify", message), { unavailable: true, kind });
                 try { recordPendingFailure(ctx.cwd, sessionKey, "graphify", kind, message, agent); }
                 catch { /* A cache write failure must not prevent the child from closing. */ }
                 queueMicrotask(() => {

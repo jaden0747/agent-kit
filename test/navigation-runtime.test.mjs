@@ -170,6 +170,19 @@ test("LSP sync and verification failures warn and audit without blocking writes,
   assert.equal(verify.mock.callCount(), 0);
 });
 
+test("maintenance preflight warns without closing or reporting a terminated child", async t => {
+  const { ctx, handle, deps, pi } = setup(t, { child: true });
+  delete process.env.KIT_HC_ROLE;
+  pi.getActiveTools = () => ["read", "bash", "graphify_overview", "crg_impact"];
+  const pending = t.mock.method(deps, "recordPendingFailure");
+  ctx.abort = ctx.shutdown = t.mock.fn();
+  assert.match(handle.failure(ctx, "graphify", "repair failed"), /^\[navigation-warning:graphify\]/);
+  await Promise.resolve();
+  assert.equal(ctx.abort.mock.callCount(), 0);
+  assert.equal(pending.mock.callCount(), 0);
+  assert.ok(handle.cooldown(ctx, "graphify"));
+});
+
 test("unrecoverable child graph failure records root cooldown and pending failure, then closes immediately once", async t => {
   const { ctx, emit, handle, deps, logs } = setup(t, { child: true });
   process.env.PI_SUBAGENT_PARENT_SESSION = "root-123";

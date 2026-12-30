@@ -47,9 +47,21 @@ function parentSession(ctx: ExtensionContext) {
 }
 
 export function agentRole(ctx: ExtensionContext) {
-  if (!isChildSession()) return "main";
-  return readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx?.sessionManager?.getSessionFile?.())?.agent
-    ?? process.env.KIT_HC_ROLE ?? "subagent";
+  return isChildSession() ? navigationChildRole(ctx) : "main";
+}
+
+export function navigationChildRole(ctx: ExtensionContext, pi?: ExtensionAPI) {
+  const role = readSubagentStatusHint(process.env.PI_SUBAGENTS_HERDR_RUN_ID, ctx?.sessionManager?.getSessionFile?.())?.agent
+    ?? process.env.KIT_HC_ROLE;
+  if (role) return role;
+  // Direct Pi children can lack Herdr status. Only maintenance has both graphs and a shell.
+  const tools = pi?.getActiveTools?.() ?? [];
+  return tools.includes("graphify_overview") && tools.includes("crg_impact") && tools.some(t => shell.has(t))
+    && !tools.some(t => edits.has(t)) ? "maintainer" : "subagent";
+}
+
+export function maintenanceWarning(provider: NavProvider, reason: string) {
+  return `[navigation-warning:${provider}] ${cleanNavigationReason(reason)} Report the blocker and continue checking other requested providers.`;
 }
 
 export function registerNavigation(pi: ExtensionAPI, deps = defaults): NavigationHandle {
@@ -118,7 +130,9 @@ export function registerNavigation(pi: ExtensionAPI, deps = defaults): Navigatio
       catch { log(ctx, { event: "state_write_failed", provider }); }
     }
     if (isChildSession()) {
-      try { deps.recordPendingFailure(ctx.cwd, key, provider, kind, classified.message, agentRole(ctx)); }
+      const role = navigationChildRole(ctx, pi);
+      if (role === "maintainer") return maintenanceWarning(provider, classified.message);
+      try { deps.recordPendingFailure(ctx.cwd, key, provider, kind, classified.message, role); }
       catch { log(ctx, { event: "state_write_failed", provider }); }
       closeChild(ctx, provider, kind, classified.message);
       return closedNotice;
@@ -314,15 +328,15 @@ export function registerNavigation(pi: ExtensionAPI, deps = defaults): Navigatio
     if (provider) {
       const details = event.details as {
         failed?: boolean; ok?: boolean; closed?: boolean; kind?: FailureKind;
-        bypassed?: boolean; backgroundRepair?: boolean; cooldown?: unknown; readOnly?: boolean;
+        bypassed?: boolean; backgroundRepair?: boolean; cooldown?: unknown; readOnly?: boolean; unavailable?: boolean;
       } | undefined;
       const skipped = Boolean(details?.bypassed || details?.backgroundRepair || details?.cooldown || details?.readOnly);
-      const failed = !!(event.isError || details?.failed || details?.ok === false);
+      const failed = !!(event.isError || details?.failed || details?.unavailable || details?.ok === false);
       log(ctx, skipped ? { event: "result", tool, id, skipped: true } : { event: "result", tool, id, ok: !failed });
       const text = event.content?.filter(c => c.type === "text").map(c => c.text).join("\n") ?? "";
       if (details?.closed === true && isChildSession()) {
         closeChild(ctx, provider, details.kind ?? "repair", text);
-      } else if (failed && !details?.closed && !skipped) {
+      } else if (failed && !details?.closed && !details?.unavailable && !skipped) {
         return append(failure(ctx, provider, text));
       }
       return;

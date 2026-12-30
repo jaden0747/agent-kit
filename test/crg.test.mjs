@@ -251,6 +251,12 @@ test("guarded child CRG repairs before querying and bypasses or closes on shared
   assert.deepEqual(commands, []);
   assert.deepEqual(closed, ["abort", "shutdown"]);
   assert.equal(getSessionNavState(cwd, "parent").cooldowns.crg, undefined);
+  process.env.KIT_HC_ROLE = "maintainer";
+  const warning = await search();
+  assert.match(warning.content[0].text, /^\[navigation-warning:crg\].*refresh disabled/);
+  assert.equal(guards.at(-1)[2], true);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(closed, ["abort", "shutdown"]);
   assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].reason, "refresh disabled");
 });
 

@@ -298,6 +298,12 @@ test("guarded child Graphify repairs before querying and closes on failure or pa
   assert.deepEqual(getSessionNavState(cwd, "parent").cooldowns.graphify, state.cooldowns.graphify);
   assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
 
+  process.env.KIT_HC_ROLE = "maintainer";
+  assert.match((await overview()).content[0].text, /^\[navigation-warning:graphify\].*repair deadline reached/);
+  assert.deepEqual(attempts, []);
+  assert.deepEqual(closed, []);
+  assert.equal(getSessionNavState(cwd, "parent").pendingFailures[0].count, 2);
+
   setProviderBypass(cwd, "parent", "graphify");
   assert.deepEqual((await overview()).details, { op: "overview", bypassed: true });
   assert.deepEqual(attempts, []);
