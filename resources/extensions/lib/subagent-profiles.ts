@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import { getAgentDir, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { isPlainObject, readJsonObject, withFileLock, writeJsonAtomic } from "./atomic-json.ts";
+import { resolvePromptSuggestModelRef } from "./prompt-suggest/config.ts";
 
 export const NATIVE_ROLES = [
   "scout",
@@ -54,12 +55,17 @@ export interface ProfileEntry {
   thinking: RoleThinking;
 }
 
+export const SUGGESTION_MODEL_ROLE = "suggestion model" as const;
+
 export interface ProfileState {
   efforts: RoleEfforts;
   savedEfforts: RoleEfforts;
   roleModels: RoleModels;
   savedRoleModels: RoleModels;
+  suggestionModel: string | undefined;
+  savedSuggestionModel: string | undefined;
   availableModels: readonly ProfileModelSlot[];
+  availableSuggestionModels: readonly ProfileModelSlot[];
   parentModel: string;
   parentThinking: string;
   settingsPath: string;
@@ -352,7 +358,7 @@ function eligibleModel(slot: ProfileModelSlot): boolean {
   return !/haiku[-_.]4[.-]5(?:$|[-_.:])/i.test(slot.id);
 }
 
-function getAvailableChatModels(ctx: ExtensionCommandContext): ProfileModelSlot[] {
+function getAllAvailableChatModels(ctx: ExtensionCommandContext): ProfileModelSlot[] {
   const raw = ctx.modelRegistry.getAvailable() as unknown as ModelCandidate[];
   const byRef = new Map<string, ProfileModelSlot>();
   for (const model of raw) {
@@ -366,7 +372,11 @@ function getAvailableChatModels(ctx: ExtensionCommandContext): ProfileModelSlot[
       byRef.set(ref, toSlot({ ...model, provider, id }));
     }
   }
-  return [...byRef.values()].filter(eligibleModel).sort((a, b) => a.ref.localeCompare(b.ref));
+  return [...byRef.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+}
+
+function getAvailableChatModels(allModels: readonly ProfileModelSlot[]): ProfileModelSlot[] {
+  return allModels.filter(eligibleModel);
 }
 
 function resolveParentModel(ctx: ExtensionCommandContext): string {
@@ -488,18 +498,36 @@ export function loadProfiles(ctx: ExtensionCommandContext, parentThinking?: stri
 
   assertNoConflicts(globalParsed, settingsPath, projectParsed, projectSettingsPath);
 
+  const suggestionModel = resolvePromptSuggestModelRef(globalSettings);
+  const availableSuggestionModels = getAllAvailableChatModels(ctx);
+
   return {
     efforts,
     savedEfforts: efforts,
     roleModels,
     savedRoleModels: roleModels,
-    availableModels: getAvailableChatModels(ctx),
+    suggestionModel,
+    savedSuggestionModel: suggestionModel,
+    availableModels: getAvailableChatModels(availableSuggestionModels),
+    availableSuggestionModels,
     parentModel: resolveParentModel(ctx),
     parentThinking: resolveDefaultThinking(globalSettings, projectSettings, parentThinking),
     settingsPath,
     projectSettingsPath,
     maxThinking: getEffectiveMaxThinking(globalParsed, projectParsed),
   };
+}
+
+export function withSuggestionModel(state: ProfileState, ref: string): ProfileState {
+  const trimmed = typeof ref === "string" ? ref.trim() : "";
+  if (!trimmed || trimmed === "off" || trimmed === "none" || trimmed === INHERIT) {
+    return { ...state, suggestionModel: undefined };
+  }
+  const model = validateModelRef(trimmed, "suggestion model");
+  if (!state.availableSuggestionModels.some((candidate) => candidate.ref === model)) {
+    throw new Error(`Unavailable model: ${model}`);
+  }
+  return { ...state, suggestionModel: model };
 }
 
 export function withRoleModel(state: ProfileState, role: string, ref: string): ProfileState {
@@ -570,16 +598,31 @@ export async function applyProfiles(state: ProfileState): Promise<ProfileEntry[]
     }
   }
 
+  const suggestionModelChanged = state.suggestionModel !== state.savedSuggestionModel;
+  if (
+    suggestionModelChanged &&
+    state.suggestionModel !== undefined &&
+    !state.availableSuggestionModels.some((candidate) => candidate.ref === state.suggestionModel)
+  ) {
+    throw new Error(
+      `Unavailable model for ${SUGGESTION_MODEL_ROLE}: ${state.suggestionModel}. Select that row and press m to replace it.`,
+    );
+  }
+
   return withFileLock(state.settingsPath, () => {
     const globalSettings = readJsonObject(state.settingsPath);
     const globalParsed = parseSubagentSettings(globalSettings, state.settingsPath);
     const latest = extractRoleOverrides(globalParsed, state.settingsPath);
+    const latestSuggestionModel = resolvePromptSuggestModelRef(globalSettings);
 
     if (JSON.stringify(latest.roleModels) !== JSON.stringify(state.savedRoleModels)) {
       throw new Error("Role models changed since profiles were loaded. Reload and try again.");
     }
     if (JSON.stringify(latest.efforts) !== JSON.stringify(state.savedEfforts)) {
       throw new Error("Profile efforts changed since profiles were loaded. Reload and try again.");
+    }
+    if (latestSuggestionModel !== state.savedSuggestionModel) {
+      throw new Error("Suggestion model changed since profiles were loaded. Reload and try again.");
     }
 
     const projectParsed = state.projectSettingsPath
@@ -597,7 +640,7 @@ export async function applyProfiles(state: ProfileState): Promise<ProfileEntry[]
     const prevSubagents = isPlainObject(globalSettings.subagents) ? globalSettings.subagents : {};
     const prevOverrides = isPlainObject(prevSubagents.agentOverrides) ? prevSubagents.agentOverrides : {};
     const nextOverrides: Record<string, unknown> = { ...prevOverrides };
-    let changed = false;
+    let roleChanged = false;
 
     for (const entry of resolvedEntries) {
       const role = entry.role;
@@ -612,7 +655,7 @@ export async function applyProfiles(state: ProfileState): Promise<ProfileEntry[]
 
       if (!modelChanged && !thinkingChanged) continue;
 
-      changed = true;
+      roleChanged = true;
       const existingRole = prevOverrides[role];
       const nextRole: Record<string, unknown> = isPlainObject(existingRole) ? { ...existingRole } : {};
       const existingModelSuffix =
@@ -635,14 +678,30 @@ export async function applyProfiles(state: ProfileState): Promise<ProfileEntry[]
       nextOverrides[role] = nextRole;
     }
 
-    if (changed) {
-      const nextSettings: Record<string, unknown> = {
-        ...globalSettings,
-        subagents: {
+    if (roleChanged || suggestionModelChanged) {
+      const nextSettings: Record<string, unknown> = { ...globalSettings };
+      if (roleChanged) {
+        nextSettings.subagents = {
           ...prevSubagents,
           agentOverrides: nextOverrides,
-        },
-      };
+        };
+      }
+      if (suggestionModelChanged) {
+        const prevPromptSuggest = isPlainObject(globalSettings.promptSuggest)
+          ? { ...globalSettings.promptSuggest }
+          : {};
+        if (state.suggestionModel) {
+          prevPromptSuggest.model = state.suggestionModel;
+          nextSettings.promptSuggest = prevPromptSuggest;
+        } else {
+          delete prevPromptSuggest.model;
+          if (Object.keys(prevPromptSuggest).length > 0) {
+            nextSettings.promptSuggest = prevPromptSuggest;
+          } else {
+            delete nextSettings.promptSuggest;
+          }
+        }
+      }
       writeJsonAtomic(state.settingsPath, nextSettings, { mode: 0o600 });
     }
 

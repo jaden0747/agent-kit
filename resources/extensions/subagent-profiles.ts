@@ -9,23 +9,27 @@ import {
 } from "@earendil-works/pi-tui";
 import { sanitizeInlineText } from "./lib/terminal-text.ts";
 import {
+  SUGGESTION_MODEL_ROLE,
   applyProfiles,
   loadProfiles,
   previewProfiles,
   roleEfforts,
   withRoleEffort,
   withRoleModel,
+  withSuggestionModel,
   type NativeRole,
   type ProfileModelSlot,
 } from "./lib/subagent-profiles.ts";
+import { PROMPT_SUGGEST_CONFIG_CHANGED_EVENT } from "./lib/prompt-suggest/config.ts";
 
 type ProfileState = ReturnType<typeof loadProfiles>;
 type ProfileRow = ReturnType<typeof previewProfiles>[number];
+type ProfileRoleId = NativeRole | typeof SUGGESTION_MODEL_ROLE;
 type ThinkingColorLevel = Parameters<Theme["getThinkingBorderColor"]>[0];
 type DashboardMode = "dashboard" | "picker";
 
 interface ProfileDisplayRow {
-  role: NativeRole;
+  role: ProfileRoleId;
   model: string;
   thinking: string;
   rawModel: string | undefined;
@@ -39,10 +43,11 @@ type ParsedProfileArgs =
   | { kind: "show" }
   | { kind: "invalid"; message: string };
 
-type ApplyResult = { count: number } | undefined;
+type ApplyResult = { count: number; suggestionModelChanged: boolean; suggestionModel: string | undefined } | undefined;
 
 type PickerCandidate =
   | { kind: "inherit"; ref: typeof INHERIT_VALUE }
+  | { kind: "off"; ref: "" }
   | { kind: "model"; slot: ProfileModelSlot; ref: string };
 
 const INHERIT_VALUE = "inherit";
@@ -107,7 +112,7 @@ function getCompletions(argumentPrefix: string): AutocompleteItem[] | null {
 }
 
 function buildDisplayRows(state: ProfileState, preview: readonly ProfileRow[]): ProfileDisplayRow[] {
-  return preview.map((row) => {
+  const rows: ProfileDisplayRow[] = preview.map((row) => {
     const rawModel = state.roleModels[row.role];
     const rawThinking = state.efforts[row.role];
     const model = rawModel !== undefined ? row.model : DEFAULT_LABEL;
@@ -123,6 +128,16 @@ function buildDisplayRows(state: ProfileState, preview: readonly ProfileRow[]): 
       clamped,
     };
   });
+  rows.push({
+    role: SUGGESTION_MODEL_ROLE,
+    model: state.suggestionModel ?? "off",
+    thinking: "off",
+    rawModel: state.suggestionModel,
+    rawThinking: "off",
+    previewThinking: "off",
+    clamped: false,
+  });
+  return rows;
 }
 
 function formatSummaryValue(value: string, resolved: string): string {
@@ -192,7 +207,11 @@ function sameRoleMap(
 }
 
 function sameRawDraftState(draft: ProfileState, saved: ProfileState): boolean {
-  return sameRoleMap(draft.roleModels, saved.savedRoleModels) && sameRoleMap(draft.efforts, saved.savedEfforts);
+  return (
+    sameRoleMap(draft.roleModels, saved.savedRoleModels) &&
+    sameRoleMap(draft.efforts, saved.savedEfforts) &&
+    draft.suggestionModel === saved.savedSuggestionModel
+  );
 }
 
 function scoreTokenMatch(token: string, ref: string, provider: string, id: string): number | null {
@@ -258,11 +277,24 @@ function matchesInheritTokens(tokens: readonly string[]): boolean {
   return tokens.length > 0 && tokens.every((token) => INHERIT_VALUE.startsWith(token) || "parent".startsWith(token));
 }
 
-function filterPickerCandidates(models: readonly ProfileModelSlot[], query: string): PickerCandidate[] {
-  const inheritOption: PickerCandidate = { kind: "inherit", ref: INHERIT_VALUE };
+function matchesOffTokens(tokens: readonly string[]): boolean {
+  return (
+    tokens.length > 0 &&
+    tokens.every((token) => "off".startsWith(token) || "none".startsWith(token) || "disable".startsWith(token))
+  );
+}
+
+function filterPickerCandidates(
+  models: readonly ProfileModelSlot[],
+  query: string,
+  suggestionMode = false,
+): PickerCandidate[] {
+  const topOption: PickerCandidate = suggestionMode
+    ? { kind: "off", ref: "" }
+    : { kind: "inherit", ref: INHERIT_VALUE };
   const trimmed = query.trim().toLowerCase();
   if (!trimmed) {
-    return [inheritOption, ...models.map((slot) => ({ kind: "model" as const, slot, ref: slot.ref }))];
+    return [topOption, ...models.map((slot) => ({ kind: "model" as const, slot, ref: slot.ref }))];
   }
   const tokens = trimmed.split(/\s+/).filter(Boolean);
   const matchedModels: PickerCandidate[] = filterModels(models, query).map((slot) => ({
@@ -270,7 +302,8 @@ function filterPickerCandidates(models: readonly ProfileModelSlot[], query: stri
     slot,
     ref: slot.ref,
   }));
-  return matchesInheritTokens(tokens) ? [inheritOption, ...matchedModels] : matchedModels;
+  const includeTop = suggestionMode ? matchesOffTokens(tokens) : matchesInheritTokens(tokens);
+  return includeTop ? [topOption, ...matchedModels] : matchedModels;
 }
 
 function isKittyKeyRelease(data: string): boolean {
@@ -353,6 +386,13 @@ function renderInheritOption(
   }
 
   return styleLabel(truncateToWidth(label, maxWidth, "…"));
+}
+
+function renderOffOption(maxWidth: number, selected: boolean, theme: Theme): string {
+  if (maxWidth <= 0) return "";
+  const label = "Off (disable)";
+  const clipped = truncateToWidth(label, maxWidth, "…");
+  return selected ? theme.bold(theme.fg("accent", clipped)) : theme.fg("text", clipped);
 }
 
 function footerLine(
@@ -736,7 +776,7 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       let selectedRole = 0;
       let roleScroll = 0;
       let lastRolePageSize = 8;
-      let pickerRole: NativeRole | undefined;
+      let pickerRole: ProfileRoleId | undefined;
       let pickerIndex = 0;
       let pickerScroll = 0;
       let lastPickerPageSize = 8;
@@ -750,8 +790,12 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       let pickerCacheKey = "";
       let cachedFiltered: PickerCandidate[] = [];
 
-      const getAvailableModels = (): readonly ProfileModelSlot[] =>
-        Array.isArray(draftState.availableModels) ? draftState.availableModels : [];
+      const isSuggestionPicker = (): boolean => pickerRole === SUGGESTION_MODEL_ROLE;
+
+      const getAvailableModels = (): readonly ProfileModelSlot[] => {
+        const list = isSuggestionPicker() ? draftState.availableSuggestionModels : draftState.availableModels;
+        return Array.isArray(list) ? list : [];
+      };
 
       const getPreview = (): ProfileDisplayRow[] => {
         if (cachedState !== draftState) {
@@ -764,6 +808,7 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       const matchesSavedState = (candidate: ProfileState): boolean => sameRawDraftState(candidate, savedState);
 
       const getSupportedForRole = (role: string): readonly string[] => {
+        if (role === SUGGESTION_MODEL_ROLE) return [];
         try {
           return roleEfforts(draftState, role);
         } catch {
@@ -774,16 +819,18 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       const getFilteredModels = (): PickerCandidate[] => {
         const available = getAvailableModels();
         const query = filterInput.getValue();
-        const key = `${available.length}:${query}`;
+        const modeTag = isSuggestionPicker() ? "suggestion" : "role";
+        const key = `${modeTag}:${available.length}:${query}`;
         if (key !== pickerCacheKey) {
           pickerCacheKey = key;
-          cachedFiltered = filterPickerCandidates(available, query);
+          cachedFiltered = filterPickerCandidates(available, query, isSuggestionPicker());
         }
         return cachedFiltered;
       };
 
       const getPickerCurrentRef = (): string | undefined => {
         if (!pickerRole) return undefined;
+        if (pickerRole === SUGGESTION_MODEL_ROLE) return draftState.suggestionModel ?? "";
         return draftState.roleModels[pickerRole];
       };
 
@@ -803,7 +850,7 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       const adjustSelectedEffort = (delta: number): boolean => {
         const rows = getPreview();
         const row = rows[selectedRole];
-        if (!row) return false;
+        if (!row || row.role === SUGGESTION_MODEL_ROLE) return false;
         let supported: readonly string[];
         try {
           supported = roleEfforts(draftState, row.role);
@@ -833,7 +880,7 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
       const jumpSelectedEffortEdge = (edge: "min" | "max"): boolean => {
         const rows = getPreview();
         const row = rows[selectedRole];
-        if (!row) return false;
+        if (!row || row.role === SUGGESTION_MODEL_ROLE) return false;
         let supported: readonly string[];
         try {
           supported = roleEfforts(draftState, row.role);
@@ -846,9 +893,12 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
         return setRoleEffortValue(row.role, target ?? "");
       };
 
-      const applyDraftRoleModel = (role: string, ref: string): boolean => {
+      const applyDraftRoleModel = (role: ProfileRoleId, ref: string): boolean => {
         try {
-          const updated = withRoleModel(draftState, role, ref);
+          const updated =
+            role === SUGGESTION_MODEL_ROLE
+              ? withSuggestionModel(draftState, ref)
+              : withRoleModel(draftState, role, ref);
           draftState = matchesSavedState(updated) ? savedState : updated;
           errorMessage = undefined;
           return true;
@@ -922,12 +972,17 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
 
         const targetState = draftState;
         const targetCount = getPreview().length;
+        const suggestionModelChanged = targetState.suggestionModel !== savedState.savedSuggestionModel;
 
         void (async () => {
           try {
             await applyProfiles(targetState);
             if (!disposed) {
-              done({ count: targetCount });
+              done({
+                count: targetCount,
+                suggestionModelChanged,
+                suggestionModel: targetState.suggestionModel,
+              });
             }
           } catch (error) {
             if (!disposed) {
@@ -1199,7 +1254,9 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
                 const renderedCandidate =
                   candidate.kind === "inherit"
                     ? renderInheritOption(parentModel, refBudget, selected, theme)
-                    : renderModelRef(candidate.slot, refBudget, selected, theme);
+                    : candidate.kind === "off"
+                      ? renderOffOption(refBudget, selected, theme)
+                      : renderModelRef(candidate.slot, refBudget, selected, theme);
                 const rawLine = `${pointer} ${renderedCandidate}${tag}`;
                 listLines.push(selected ? highlightRow(rawLine, contentWidth, theme) : rawLine);
               }
@@ -1235,9 +1292,11 @@ async function openProfileDashboard(ctx: ExtensionCommandContext, state: Profile
               const currentDisplay =
                 currentRef === undefined
                   ? DEFAULT_LABEL
-                  : isInherit(currentRef) && parentModel
-                    ? `${INHERIT_VALUE} (${parentModel})`
-                    : sanitizeInlineText(currentRef);
+                  : isSuggestionPicker() && currentRef === ""
+                    ? "off"
+                    : isInherit(currentRef) && parentModel
+                      ? `${INHERIT_VALUE} (${parentModel})`
+                      : sanitizeInlineText(currentRef);
               const currentLine = `${theme.fg("dim", "Current: ")}${theme.fg("muted", truncateToWidth(currentDisplay, Math.max(1, contentWidth - 9), "…"))}`;
               out.push(renderFramedLine(currentLine, contentWidth, side));
             }
@@ -1382,8 +1441,15 @@ export default function subagentProfiles(pi: ExtensionAPI) {
       }
 
       if (result) {
-        const countText = result.count === 1 ? "1 role" : `${result.count} roles`;
-        ctx.ui.notify(`Applied subagent settings (${countText})`, "info");
+        if (result.suggestionModelChanged) {
+          pi.events.emit(PROMPT_SUGGEST_CONFIG_CHANGED_EVENT, { model: result.suggestionModel });
+        }
+        const roleCount = Math.max(0, result.count - 1);
+        const countText = roleCount === 1 ? "1 role" : `${roleCount} roles`;
+        const extra = result.suggestionModelChanged
+          ? ` · suggestion model: ${result.suggestionModel ?? "off"}`
+          : "";
+        ctx.ui.notify(`Applied subagent settings (${countText})${extra}`, "info");
       }
     },
   });

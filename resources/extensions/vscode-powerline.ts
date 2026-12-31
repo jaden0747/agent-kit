@@ -345,7 +345,10 @@ export default function vscodePowerline(pi: ExtensionAPI) {
     if (ctx.mode !== "tui" || glow || !selectedModel(ctx)) return;
     glow = installGlow(ctx, GLOW_RATES[glowRate]);
     glow?.setInsertMode(vimMode === "insert");
-    if (glow) ctx.ui.setWorkingIndicator({ frames: ["✻"] });
+    if (glow) {
+      ctx.ui.setWorkingIndicator({ frames: ["✻"] });
+      pi.events.emit("prompt-glow:installed", { ctx });
+    }
   }
 
   pi.registerCommand?.("glow-fps", {

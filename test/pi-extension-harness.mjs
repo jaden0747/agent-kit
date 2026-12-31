@@ -244,6 +244,8 @@ export function wrapTextWithAnsi(text, width) {
   return out;
 }
 
+export const CURSOR_MARKER = "\x1b_pi:c\x07";
+
 export function matchesKey(data, keyId) {
   return state.matchesKeyImpl(data, keyId);
 }

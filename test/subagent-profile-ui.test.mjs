@@ -353,11 +353,25 @@ test("dashboard removes all numbered profiles/tiers, starts on first role, navig
     lines = ui.renderPlain(80);
     assert.match(rowText(lines, role), new RegExp(`▸.*${role}\\s+`), `expected ${role} selected`);
   }
+  // Navigate down from oracle to the dedicated "suggestion model" row and clamp there.
   await ui.press("down");
   lines = ui.renderPlain(80);
-  assert.match(rowText(lines, "oracle"), /▸.*oracle\s+/);
+  assert.match(rowText(lines, "suggestion model"), /▸.*suggestion model\s+off\s+off/);
+  await ui.press("down");
+  lines = ui.renderPlain(80);
+  assert.match(rowText(lines, "suggestion model"), /▸.*suggestion model\s+off\s+off/);
 
-  // Adjust oracle effort with right/left arrows.
+  // Effort on suggestion model is locked to off (left/right arrows are no-ops).
+  await ui.press("right");
+  await ui.press("left");
+  lines = ui.renderPlain(80);
+  assert.match(lines[0], /saved/);
+  assert.match(rowText(lines, "suggestion model"), /off\s+off/);
+
+  // Move back up to oracle and adjust effort with right/left arrows.
+  await ui.press("up");
+  lines = ui.renderPlain(80);
+  assert.match(rowText(lines, "oracle"), /▸.*oracle\s+/);
   assert.match(rowText(lines, "oracle"), /medium/);
   await ui.press("right");
   lines = ui.renderPlain(80);
@@ -370,7 +384,7 @@ test("dashboard removes all numbered profiles/tiers, starts on first role, navig
   assert.match(rowText(lines, "oracle"), /low/);
 
   // Navigate back up to scout and clamp at row 0.
-  for (let i = 0; i < NATIVE_ROLES.length + 1; i++) {
+  for (let i = 0; i < NATIVE_ROLES.length + 2; i++) {
     await ui.press("up");
   }
   lines = ui.renderPlain(80);
@@ -928,3 +942,59 @@ test("allows explicitly staging and persisting a clamped effort when persisted t
     thinking: "high",
   });
 });
+
+test("suggestion model row allows haiku-4.5, persists to settings.promptSuggest.model, emits config-changed, and clears via Off", async (t) => {
+  const haikuModel = { provider: "anthropic", id: "claude-haiku-4-5-20251001", type: "chat", reasoning: false };
+  const models = [...FIVE_RANK_MODELS, haikuModel];
+  const ui = await mountProfileDashboard(t, { initialSettings: DEFAULT_SETTINGS, models });
+
+  // Move to suggestion model row and open picker.
+  for (let i = 0; i < NATIVE_ROLES.length; i++) {
+    await ui.press("down");
+  }
+  let plain = ui.renderPlain(100);
+  assert.match(rowText(plain, "suggestion model"), /▸.*suggestion model\s+off\s+off/);
+
+  await ui.press("m");
+  plain = ui.renderPlain(100);
+  const pickerText = plain.join("\n");
+  assert.match(pickerText, /Off \(disable\)/);
+  assert.match(pickerText, /claude-haiku-4-5-20251001/);
+
+  // Filter for haiku and select it.
+  for (const ch of "haiku") {
+    await ui.press(ch);
+  }
+  await ui.press("enter");
+
+  plain = ui.renderPlain(100);
+  assert.match(plain[0], /unsaved/);
+  assert.match(rowText(plain, "suggestion model"), /anthropic\/claude-haiku-4-5-20251001\s+off/);
+
+  // Apply and confirm promptSuggest.model is persisted without touching subagents.agentOverrides.
+  await ui.press("enter");
+  await ui.waitForClosed();
+
+  const saved = ui.readJson(ui.settingsPath);
+  assert.equal(saved.promptSuggest?.model, "anthropic/claude-haiku-4-5-20251001");
+  assert.equal(saved.subagents?.agentOverrides?.["suggestion model"], undefined);
+
+  // Reopen, choose Off (disable), and confirm promptSuggest is removed.
+  const ui2 = await mountProfileDashboard(t, { initialSettings: saved, models });
+  for (let i = 0; i < NATIVE_ROLES.length; i++) {
+    await ui2.press("down");
+  }
+  plain = ui2.renderPlain(100);
+  assert.match(rowText(plain, "suggestion model"), /anthropic\/claude-haiku-4-5-20251001/);
+  await ui2.press("m");
+  for (const ch of "off") {
+    await ui2.press(ch);
+  }
+  await ui2.press("enter");
+  await ui2.press("enter");
+  await ui2.waitForClosed();
+
+  const cleared = ui2.readJson(ui2.settingsPath);
+  assert.equal(cleared.promptSuggest, undefined);
+});
+
