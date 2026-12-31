@@ -84,5 +84,5 @@ hc rm scout-auth
 ## 5. When to use `pi-subagents` instead
 
 - Outside Herdr Core (`HC_TERMINAL_ID` unset, e.g. Rex terminal, Ghostty, Windows Terminal, headless).
-- When the user explicitly requests `pi-subagents` or `antigravity-agent` / `antigravity-agent-writer`.
+- When the user explicitly requests `pi-subagents`.
 - When a role needs parent-model inheritance (`inherit` / unset roles), provider-specific overrides (`agentOverridesByProvider`), or fork context (`defaultContext: fork`). Omit `model` when calling `subagent` unless the user explicitly requests an override.

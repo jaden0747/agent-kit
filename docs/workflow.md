@@ -152,8 +152,11 @@ or extension selection exists:
   `watchdog_diff`, the four LSP navigation tools, `lsp_more`, and CRG.
 - `worker` also gets Codex `apply_patch` when installed and `kit_worker_status` to inspect
   thinking and tools without nested Pi commands.
-- `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs. All built-in
-  subagent profiles default to `skills: []` so skills load explicitly via `/skill:<name>`.
+- `researcher` and `evidence-auditor` load `pi-web-access` eagerly for foreground runs. All active
+  built-in subagent profiles default to `skills: []` so skills load explicitly via `/skill:<name>`.
+- Built-in external CLI subagents (`claude-code`, `claude-code-writer`, `codex-exec`,
+  `codex-exec-writer`, `cursor-agent`, `cursor-agent-writer`) are disabled by default via
+  `subagents.agentOverrides.<name>.disabled: true` (set `disabled: false` to opt back in).
 - Existing model and thinking overrides are preserved. Restart Pi after installing.
 
 Install also repairs missing provider paths for older kit-managed profiles without explicit
@@ -161,14 +164,12 @@ extension lists, exclusions, shared child extensions, or a local Markdown profil
 configured and installed pins separately and warns about missing foreground providers. Review
 warnings manually for custom profiles.
 
-### External CLI agent profiles
+### Bundled custom agents
 
-`resources/agents/` installs user-level `pi-subagents` profiles into `~/.pi/agent/agents/`:
+`resources/agents/` installs user-level native Pi `pi-subagents` profiles into `~/.pi/agent/agents/`:
 
-- `antigravity-agent` — read-only `agy --mode plan --model gemini-4-neon-high` analysis.
-- `antigravity-agent-writer` — `agy --mode accept-edits --model gemini-4-hydrogen-high` file edits.
-
-Both require an installed, authenticated `agy` CLI and run asynchronously via `external-cli`.
+- `maintainer` — sets up, diagnoses, refreshes, and verifies Graphify, CRG, and LSP tooling.
+- `reporter` — low-cost offline HTML knowledge-doc writer and updater (`.doc.md` / `.src.html` → `.html`).
 
 ## Subagent model and effort dashboard
 

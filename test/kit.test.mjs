@@ -48,6 +48,9 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
     assert.equal(roles['reporter'].machine, 'local');
     for (const name of ['scout', 'worker', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
       assert.deepEqual(roles[name].skills, []);
+    for (const name of ['claude-code', 'claude-code-writer', 'codex-exec', 'codex-exec-writer', 'cursor-agent', 'cursor-agent-writer']) {
+      assert.deepEqual(roles[name], { disabled: true });
+    }
     assert.equal(roles['antigravity-agent'], undefined);
     assert.equal(roles['antigravity-agent-writer'], undefined);
     assert.deepEqual(roles.worker.subagentOnlyExtensions, ['npm:pi-lsp-adapter', 'npm:pi-openai-codex-compat']);
@@ -110,16 +113,25 @@ test('Herdr placement migrates kit paths on macOS and Linux, not native Windows'
   assert.equal(roles['html-doc-writer'], undefined);
 });
 
-test('only scout defaults to the Graphify skill and explicit skill choices are preserved', () => {
-  const settings = { subagents: { agentOverrides: { scout: { skills: ['custom'] }, reviewer: { skills: [] } } } };
+test('active builtins default to empty skills, external-CLI builtins are disabled, and explicit choices are preserved', () => {
+  const settings = {
+    subagents: {
+      agentOverrides: {
+        scout: { skills: ['custom'] },
+        reviewer: { skills: [] },
+        'claude-code': { skills: [] },
+        'codex-exec': { disabled: false, skills: [] },
+      },
+    },
+  };
   configureAgents(settings, new Set(['pi-subagents']));
   assert.deepEqual(settings.subagents.agentOverrides, {
     delegate: { skills: [] }, worker: { skills: [] },
     scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: [] },
     researcher: { skills: [] }, 'evidence-auditor': { skills: [] },
-    'claude-code': { skills: [] }, 'claude-code-writer': { skills: [] },
-    'codex-exec': { skills: [] }, 'codex-exec-writer': { skills: [] },
-    'cursor-agent': { skills: [] }, 'cursor-agent-writer': { skills: [] },
+    'claude-code': { disabled: true }, 'claude-code-writer': { disabled: true },
+    'codex-exec': { disabled: false, skills: [] }, 'codex-exec-writer': { disabled: true },
+    'cursor-agent': { disabled: true }, 'cursor-agent-writer': { disabled: true },
   });
 });
 
@@ -553,30 +565,13 @@ test('installs, captures, and prunes subagent profiles under ~/.pi/agent/agents'
   assert.equal(existsSync(join(installedAgents, 'antigravity-agent-writer.md')), false);
 });
 
-test('bundles read-only and writer Antigravity CLI subagent profiles', () => {
-  const readOnly = readFileSync(new URL('../resources/agents/antigravity-agent.md', import.meta.url), 'utf8');
-  const writer = readFileSync(new URL('../resources/agents/antigravity-agent-writer.md', import.meta.url), 'utf8');
-
-  for (const [name, content, mode] of [
-    ['antigravity-agent', readOnly, 'plan'],
-    ['antigravity-agent-writer', writer, 'accept-edits'],
-  ]) {
-    assert.match(content, new RegExp(`^name: ${name}$`, 'm'));
-    assert.match(content, /^  type: external-cli$/m);
-    assert.match(content, /^  command: agy$/m);
-    assert.match(content, new RegExp(`^    - --mode\\r?\\n    - ${mode}$`, 'm'));
-    assert.match(content, /^    - --input-format\r?\n    - text$/m);
-    assert.match(content, /^    - --output-format\r?\n    - text$/m);
-    assert.match(content, /^  promptDelivery: stdin$/m);
-    assert.match(content, /^async: true$/m);
-    assert.match(content, /^systemPromptMode: replace$/m);
-    assert.match(content, /^inheritProjectContext: true$/m);
-    assert.match(content, /^inheritSkills: false$/m);
+test('retires Antigravity CLI subagent profiles from resources/agents and kit.json', () => {
+  for (const name of ['antigravity-agent.md', 'antigravity-agent-writer.md']) {
+    assert.equal(existsSync(new URL(`../resources/agents/${name}`, import.meta.url)), false);
   }
-  assert.match(readOnly, /^    - --model\r?\n    - gemini-4-neon-high$/m);
-  assert.match(writer, /^    - --model\r?\n    - gemini-4-hydrogen-high$/m);
-  assert.doesNotMatch(readOnly, /^acceptanceRole:/m);
-  assert.match(writer, /^acceptanceRole: writer$/m);
+  const manifest = JSON.parse(readFileSync(new URL('../kit.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.removed?.files?.includes('.pi/agent/agents/antigravity-agent.md'));
+  assert.ok(manifest.removed?.files?.includes('.pi/agent/agents/antigravity-agent-writer.md'));
 });
 
 test('rejects unknown CLI flags across kit.mjs, update.mjs, and setup.sh', t => {

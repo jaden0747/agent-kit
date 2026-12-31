@@ -5,7 +5,7 @@
 1. **Never set `machine: local` in `.md` frontmatter.** `pi-subagents` errors outside Herdr/Rex and on native Windows. Placement belongs only in `~/.pi/agent/settings.json` (`subagents.agentOverrides.<name>.machine`) on macOS/Linux.
 2. **Register native-Pi bundled agents in `configureHerdrTabs()` (`lib/herdr.mjs`, re-exported by `kit.mjs`):**
    - Add `<name>` to `const bundled = [...]` so macOS/Linux Herdr installs/repairs set `machine: "local"` even though `~/.pi/agent/agents/<name>.md` exists.
-   - **Never add `external-cli` agents** (`runner.type: external-cli`, e.g. `antigravity-agent*`).
+   - **Never add `external-cli` agents** (`runner.type: external-cli`).
    - Preserve explicit user overrides (`machine: false` / `"remote"`, custom local `extensions`).
 3. **Placed-Pi tab requirements for native-Pi agents:** `defaultContext: fresh`, standard tool names only, and no local filesystem paths in `extensions`/`subagentOnlyExtensions` (use `npm:` sources only).
 4. **Verify:** Add `configureHerdrTabs()` + `repair-herdr` assertions in `test/kit.test.mjs`, run `node --test test/kit.test.mjs`, apply locally (`node kit.mjs update --no-pull --offline` or `repair-herdr`), and restart Pi.

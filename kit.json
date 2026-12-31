@@ -36,6 +36,10 @@
     ]
   },
   "removed": {
+    "files": [
+      ".pi/agent/agents/antigravity-agent-writer.md",
+      ".pi/agent/agents/antigravity-agent.md"
+    ],
     "packages": [
       "npm:@narumitw/pi-auto-thinking",
       "npm:pi-lsp",

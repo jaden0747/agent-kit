@@ -43,7 +43,7 @@ export default function subagentRouting(pi: ExtensionAPI) {
             ]),
         "Keep finished helpers visible in the Herdr side panel unless asked to clean them up (hc kill <t>, hc rm <t>).",
         ...(hasSubagent
-          ? ["Only use pi-subagents (subagent) if the user explicitly asks for pi-subagents or antigravity-agent, or when a role needs parent-model inheritance (inherit/unset), provider-specific overrides (agentOverridesByProvider), or fork context (defaultContext: fork). Omit model unless the user explicitly requests an override."]
+          ? ["Only use pi-subagents (subagent) if the user explicitly asks for pi-subagents, or when a role needs parent-model inheritance (inherit/unset), provider-specific overrides (agentOverridesByProvider), or fork context (defaultContext: fork). Omit model unless the user explicitly requests an override."]
           : []),
       ].join(" "));
     }

@@ -170,7 +170,7 @@ Static role profiles keep tool schemas stable across a session. Paired with `pi-
 
 ## 06 · Delegation | Subagents, Custom Agents & Herdr {#sec-subagents}
 
-Agent Kit supports three complementary delegation layers: built-in `pi-subagents` roles with tuned tool permissions, three custom user-level agent definitions, and live multi-session orchestration via Herdr TUI or Herdr Core (`hc`).
+Agent Kit supports three complementary delegation layers: built-in `pi-subagents` roles with tuned tool permissions, two custom user-level agent definitions, and live multi-session orchestration via Herdr TUI or Herdr Core (`hc`).
 
 ### Built-In Subagent Tool Permissions (`pi-subagents@0.91.0`)
 
@@ -185,15 +185,14 @@ When no custom override already exists, the installer seeds least-privilege tool
 | `oracle` | Read + shell + LSP diagnostics and navigation (incl. `lsp_more`) + Graphify tools, without the Graphify skill |
 | `researcher` & `evidence-auditor` | Load `pi-web-access` eagerly for foreground runs |
 
-These are seeded defaults, not guarantees for customized profiles. Oracle may declare inherited parent schemas for cache reuse that are not necessarily callable; see [workflow](workflow.md).
+These are seeded defaults, not guarantees for customized profiles. Built-in external CLI agents (`claude-code*`, `codex-exec*`, `cursor-agent*`) are disabled by default (`disabled: true`; set `disabled: false` to re-enable). Oracle may declare inherited parent schemas for cache reuse that are not necessarily callable; see [workflow](workflow.md).
 
 ### Custom Installed Agents (`resources/agents/` → `~/.pi/agent/agents/`)
 
 | Agent | Mode & Isolation | Purpose & Requirements |
 | :--- | :--- | :--- |
+| `maintainer` | `defaultContext: fresh`, `inheritSkills: false` | Sets up, diagnoses, refreshes, and verifies Graphify, CRG, and LSP navigation tooling |
 | `reporter` | `defaultContext: fresh`, `inheritSkills: false` | Low-cost offline HTML doc writer/updater (`.doc.md`/`.src.html` → standalone `.html`) |
-| `antigravity-agent` | Read-only via `external-cli` | Runs `agy --mode plan --model gemini-4-neon-high`; requires authenticated local `agy` CLI |
-| `antigravity-agent-writer` | Explicit edits via `external-cli` | Runs `agy --mode accept-edits --model gemini-4-hydrogen-high`; requires authenticated local `agy` CLI |
 
 ### Herdr TUI vs Herdr Core (`hc`)
 
@@ -302,5 +301,5 @@ Run `/login` and `/model` inside Pi, or authenticate directly with `pi.cmd auth 
 - Bundled shared skills (17 skills): `resources/skills/`
 - Resource filtering and role defaults: `lib/resources.mjs`, `lib/agents.mjs`, `resources/extensions/manual-skills.ts`
 - Graph setup and routing: [CRG and Graphify guide](code-review-graph.html), [workflow](workflow.md), `lib/graphify.mjs`
-- Custom subagent definitions (`reporter`, `antigravity-agent`, `antigravity-agent-writer`): `resources/agents/`
+- Custom subagent definitions (`maintainer`, `reporter`): `resources/agents/`
 - Herdr Core templates (`worker.md`, `scout.md`, `reviewer.md`): `resources/herdrTemplates/`
