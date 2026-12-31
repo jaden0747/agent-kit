@@ -1,29 +1,25 @@
 ---
 name: grilling
-description: Grill the user about a plan, decision, or idea by mapping decisions and dependencies into rounds.
+description: Grill the user about a plan, decision, or idea one question at a time, with three options and one recommendation per question.
 ---
 
 Interview the user until you reach a shared understanding. Map the subject as a **design tree**: every decision branches into the decisions that depend on it.
 
-Work the tree in rounds. The **frontier** is every decision whose prerequisites are settled: questions you can ask now without guessing answers you have not heard yet. Ask the whole frontier in one round, number each question, and give your recommended answer. Then wait for the user's answers.
+The **frontier** is the set of open decisions whose prerequisites are settled. Pick the most consequential decision on the frontier and ask exactly one question per turn. Give exactly three distinct, viable options and recommend exactly one of those options with a brief reason. Wait for the user's answer before asking the next question.
 
-Format each round like this:
+Format each question like this:
 
 ```
-❓ **Q1** - **<question title>**: <question body, possibly including choices>
+❓ **Q1** - **<question title>**: <question body>
 
-➡️ <your recommended answer>
+A. <first option>
+B. <second option>
+C. <third option>
 
----
-
-❓ **Q2** - **<question title>**: <question body, possibly including choices>
-
-➡️ <your recommended answer>
+➡️ **Recommended: <option letter and name>** — <brief reason>
 ```
 
-Word each question so “yes” accepts your recommended answer.
-
-Each round reshapes the tree: settled decisions push the frontier outward and unblock dependent questions. Recompute the frontier after each answer. A question that depends on another question still open in this round belongs in a later round.
+Recompute the frontier after each answer: settled decisions may unblock dependent questions. Don't ask a dependent question until its prerequisites are settled.
 
 Finding **facts** is your job, never the user's. Look up facts using available tools; do not ask the user for information you can obtain yourself. The **decisions** belong to the user: ask them and wait.
 
