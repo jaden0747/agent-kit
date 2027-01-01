@@ -64,6 +64,7 @@ test('kit.schema.json stays in sync with validateManifest allowed keys', () => {
   assert.deepEqual(Object.keys(schema.properties.herdr.properties).sort(), [...HERDR_KEYS].sort());
   assert.deepEqual(schema.properties.herdr.properties.integrations.items.enum, HERDR_INTEGRATIONS);
   assert.deepEqual(Object.keys(schema.properties.rtk.properties).sort(), [...RTK_KEYS].sort());
+  assert.equal(schema.properties.memory.type, 'boolean');
   assert.deepEqual(Object.keys(schema.properties.removed.properties).sort(), [...REMOVED_KEYS].sort());
   assert.deepEqual(Object.keys(schema.properties.settings.properties).sort(), [...preferences, 'packages'].sort());
 });
@@ -110,6 +111,17 @@ test('validateManifest enforces each schema rule', () => {
   assert.equal(badRtk.errors.length, 2);
   assert.ok(badRtk.errors.some(e => /rtk\.extra: unknown key/.test(e)));
   assert.ok(badRtk.errors.some(e => /rtk\.enabled: expected boolean/.test(e)));
+
+  // memory toggle: booleans pass, non-boolean rejected, absent key valid (disabled default, like herdr/rtk)
+  for (const memory of [true, false]) {
+    const res = validateManifest(validBase({ memory }));
+    assert.deepEqual(res.errors, [], `expected no errors for memory=${String(memory)}`);
+  }
+  const badMemory = validateManifest(validBase({ memory: 'yes' }));
+  assert.equal(badMemory.errors.length, 1);
+  assert.match(badMemory.errors[0], /kit\.json: memory: expected boolean, got "yes"/);
+  const absentMemory = validateManifest(validBase({ memory: undefined }));
+  assert.deepEqual(absentMemory.errors, []);
 
   // Caret range and unpinned specs in settings.packages (including scoped unpinned)
   const badPkgs = validateManifest(validBase({

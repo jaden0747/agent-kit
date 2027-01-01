@@ -467,6 +467,38 @@ test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-se
   assert.ok(!readFileSync(manifest, 'utf8').includes('fast'));
 });
 
+test('writes the memory-config.json runtime copy only when the manifest defines memory', t => {
+  const home = makeTempDir(t);
+  const kit = copyKit(home);
+  const manifest = join(home, 'kit.json');
+  const win = process.platform === 'win32';
+  writeFileSync(join(home, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: '', PATH: home + delimiter + process.env.PATH };
+  // Worker shells may carry child-session bridge flags; keep them out of install.
+  delete env.PI_SUBAGENTS_HERDR_BRIDGE;
+  delete env.PI_SUBAGENT_CHILD;
+  delete env.KIT_HC_CHILD;
+  const run = (...args) => execFileSync(process.execPath, [kit, ...args], { env });
+  const memoryConfigPath = join(home, '.pi/agent/memory-config.json');
+
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', memory: true, settings: { packages: [] } }));
+  run('install', '--offline');
+  assert.deepEqual(JSON.parse(readFileSync(memoryConfigPath, 'utf8')), { memory: true });
+
+  writeFileSync(manifest, JSON.stringify({ pi: '1.10.0', memory: false, settings: { packages: [] } }));
+  run('install', '--offline');
+  assert.deepEqual(JSON.parse(readFileSync(memoryConfigPath, 'utf8')), { memory: false });
+
+  // Absent toggle → no runtime copy (fail-closed). Fresh home: the stale-copy
+  // edge (removing the key after enabling) is documented in plan.md R4.
+  const home2 = makeTempDir(t);
+  const kit2 = copyKit(home2);
+  writeFileSync(join(home2, win ? 'pi.cmd' : 'pi'), win ? '@echo 1.10.0\r\n' : '#!/bin/sh\necho 1.10.0\n', { mode: 0o755 });
+  writeFileSync(join(home2, 'kit.json'), JSON.stringify({ pi: '1.10.0', settings: { packages: [] } }));
+  execFileSync(process.execPath, [kit2, 'install', '--offline'], { env: { ...env, HOME: home2, USERPROFILE: home2, PATH: home2 + delimiter + process.env.PATH } });
+  assert.equal(existsSync(join(home2, '.pi/agent/memory-config.json')), false);
+});
+
 test('collects supported resource extensions and pre-commit hooks while skipping dotfiles, node_modules, and __pycache__', t => {
   const root = makeTempDir(t);
   mkdirSync(join(root, 'assets', 'hooks'), { recursive: true });

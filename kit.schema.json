@@ -48,6 +48,10 @@
         }
       }
     },
+    "memory": {
+      "type": "boolean",
+      "description": "Toggle for the auto-memory extension; disabled when absent, like herdr/rtk. The runtime copy is written only when this key is defined, so removing the key after enabling does not disable an already-enabled extension; set it to false instead."
+    },
     "settings": {
       "type": "object",
       "additionalProperties": true,
