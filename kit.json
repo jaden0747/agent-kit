@@ -11,7 +11,7 @@
   "rtk": {
     "enabled": true
   },
-  "memory": false,
+  "memory": true,
   "settings": {
     "theme": "vscode-dark-modern",
     "defaultProvider": "openai-codex",
