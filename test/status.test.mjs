@@ -76,6 +76,22 @@ if [ "$1" = "install" ]; then
   pkgdir="$HOME/.pi/agent/npm/node_modules/$name"
   /bin/mkdir -p "$pkgdir"
   printf '{"name":"%s","version":"%s"}\\n' "$name" "$ver" > "$pkgdir/package.json"
+  if [ "$name" = "pi-openui" ] && [ "$ver" = "0.5.0" ]; then
+    /bin/mkdir -p "$pkgdir/src/pi"
+    /bin/cat > "$pkgdir/src/pi/extension.ts" <<'OPENUI_EOF'
+function restoredWidget(details: any) {
+	if (!c.ok || !c.root) return new Text(fallbackLines(source, c.errors, lang).map((l) => theme.fg("warning", l)).join("\\n"), 0, 0);
+}
+		renderResult(result: any, _opts: any, theme: any, ctx: any) {
+			if (ctx.isError) {
+				// the model gets the whole list; show a person the same thing
+				const lines = String(result?.content?.[0]?.text ?? "failed").split("\\n").slice(0, 9);
+				return new Text(lines.map((l) => theme.fg("error", l)).join("\\n"), 0, 0);
+			}
+		}
+		if (!c.ok) return ctx.ui.notify(\`\${title}: \${c.errors.slice(0, 3).join(" | ")}\`, "error");
+OPENUI_EOF
+  fi
   exit 0
 fi
 exit 0

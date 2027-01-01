@@ -258,6 +258,8 @@ Every npm plugin in `kit.json` is pinned to an exact version so machines stay co
 | 9 | `pi-vimify` | `0.10.0` | Vim modal editing in the Pi TUI |
 | 10 | `pi-openui` | `0.5.0` | Interactive terminal widgets, charts, diagrams & choices (`render_widget`, `/openui-gallery`) |
 
+agent-kit patches `pi-openui` on install so failed widget draws show a quiet count-only error line to the user; the model still receives the full error text.
+
 ### Day-2 Update & Capture Workflow
 
 Updates only prune or retire items recorded in `~/.agent-kit-state.json`. Every overwritten or removed file is automatically copied to `~/.agent-kit-backups/<timestamp>/`. Capture is manual and skips hidden files, symlinks, `node_modules`, auth/session files, and Orca skills.
