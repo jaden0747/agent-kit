@@ -143,6 +143,12 @@ export function anthropicMessagesApi() {
     streamSimple() { throw new Error("anthropicMessagesApi.streamSimple stub"); },
   };
 }
+export function openAICompletionsApi() {
+  return {
+    stream() { throw new Error("openAICompletionsApi.stream stub"); },
+    streamSimple() { throw new Error("openAICompletionsApi.streamSimple stub"); },
+  };
+}
 export function createProvider(input) {
   const models = [...(input.models ?? [])];
   const single = input.api && typeof input.api.stream === "function" ? input.api : undefined;

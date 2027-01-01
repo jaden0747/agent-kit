@@ -99,6 +99,14 @@ limits, opt-outs, and `/nav` commands.
 - **`PI_CODING_AGENT_DIR` guard:** `kit.mjs` refuses to run when `PI_CODING_AGENT_DIR` is set so
   the standard Pi home is always targeted.
 
+## Local model server
+
+In Pi, use `/login` → **Sign in with an API key** → **Local**. Enter your OpenAI-compatible
+base URL (including `/v1` if needed) and API key, then pick a model in `/model`. Local discovers
+the server's `/models` catalog and refreshes it every 15 seconds while interactive Pi is idle.
+It uses the server's advertised token limits by default. To cap them, set `contextWindow` or
+`maxTokens` in an optional `~/.pi/agent/local-models.json` and run `/reload`.
+
 ## Development
 
 Dev-only checks require `npm ci && npm run check` (runs TypeScript typecheck and `node --test`).
