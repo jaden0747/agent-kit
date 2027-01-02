@@ -63,6 +63,10 @@ audit to skip writes.
 - **Taskbox (`/taskbox`):** `/taskbox` toggles the task panel. `/taskbox on` and `/taskbox off`
   persist across reloads without clearing tasks. Open tasks appear beside the Thinkbox at 80
   columns or wider, and above it in narrower terminals.
+- **Diff viewer (`/diff`):** `/diff [session|head|branch|status|clear]` opens an interactive
+  repository diff overlay (with session vs pre-session splitting, folded test/generated noise,
+  per-turn edit history via `t`, and hunk detail scrolling). Press `a` on any file to arm its
+  hunks so they attach once to your next prompt (`/diff clear` disarms).
 
 ## Automatic code navigation
 
