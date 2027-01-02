@@ -6,6 +6,31 @@ import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { files, configureAgents, configureHerdrTabs, findHerdrBin, languageConfig, resolveRootDir } from '../kit.mjs';
 
+test('bundled subagents allow codemode without changing custom restrictions', () => {
+  const managed = new Set(['pi-subagents', 'pi-lsp-adapter', 'pi-web-access']);
+  for (const platform of ['linux', 'win32']) {
+    const settings = {};
+    configureAgents(settings, managed, platform);
+    const roles = settings.subagents.agentOverrides;
+    for (const role of ['maintainer', 'worker', 'scout', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
+      assert.ok(roles[role].tools.includes('codemode'), role);
+    assert.match(readFileSync('resources/agents/reporter.md', 'utf8'), /^tools: .*\bcodemode\b/m);
+    for (const role of ['maintainer', 'worker', 'scout', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
+      roles[role].tools = roles[role].tools.filter(tool => tool !== 'codemode');
+    configureAgents(settings, managed, platform);
+    for (const role of ['maintainer', 'worker', 'scout', 'reviewer', 'delegate', 'oracle', 'researcher', 'evidence-auditor'])
+      assert.ok(roles[role].tools.includes('codemode'), role);
+    const snapshot = structuredClone(settings);
+    configureAgents(settings, managed, platform);
+    assert.deepEqual(settings, snapshot);
+    roles.researcher.tools = ['read'];
+    roles.worker.tools = ['read'];
+    configureAgents(settings, managed, platform);
+    assert.deepEqual(roles.researcher.tools, ['read']);
+    assert.deepEqual(roles.worker.tools, ['read']);
+  }
+});
+
 test('maintainer has project navigation providers and preserves explicit restrictions', () => {
   const managed = new Set(['pi-subagents', 'pi-lsp-adapter']);
   const definition = readFileSync('resources/agents/maintainer.md', 'utf8');
@@ -128,7 +153,8 @@ test('active builtins default to empty skills, external-CLI builtins are disable
   assert.deepEqual(settings.subagents.agentOverrides, {
     delegate: { skills: [] }, worker: { skills: [] },
     scout: { skills: ['custom'] }, reviewer: { skills: [] }, oracle: { skills: [] },
-    researcher: { skills: [] }, 'evidence-auditor': { skills: [] },
+    researcher: { skills: [], tools: ['read', 'write', 'web_search', 'fetch_content', 'get_search_content', 'source_check', 'codemode'] },
+    'evidence-auditor': { skills: [], tools: ['read', 'web_search', 'fetch_content', 'get_search_content', 'source_check', 'codemode'] },
     'claude-code': { disabled: true }, 'claude-code-writer': { disabled: true },
     'codex-exec': { disabled: false, skills: [] }, 'codex-exec-writer': { disabled: true },
     'cursor-agent': { disabled: true }, 'cursor-agent-writer': { disabled: true },
@@ -233,7 +259,7 @@ test('assigns crg.ts only to CRG-enabled kit roles and preserves restricted prof
   for (const role of ['scout', 'reviewer', 'oracle']) {
     const profile = roles[role];
     profile.skills = ['graphify'];
-    profile.tools = [...profile.tools.filter(t => !/^(crg|graphify)_/.test(t)),
+    profile.tools = [...profile.tools.filter(t => t !== 'codemode' && !/^(crg|graphify)_/.test(t)),
       'crg_search', 'crg_callers', 'crg_callees', 'crg_impact', 'crg_tests', 'crg_architecture',
       'graphify_overview', 'graphify_search', 'graphify_neighbors', 'graphify_path'];
     profile.subagentOnlyExtensions = [...profile.subagentOnlyExtensions.filter(p => !/(crg|graphify)\.ts$/.test(p)),
@@ -442,6 +468,7 @@ test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-se
     'npm:pi-subagents@1.0.0',
   ]);
   assert.deepEqual(read(settingsPath).extensions, ['-builtin:tool-search']);
+  assert.deepEqual(read(settingsPath).defaultTools, ['+codemode']);
   assert.equal(existsSync(sub), false);
   // Respect explicit toolExposure: 'deferred' to avoid pi-web-access startup error.
   writeFileSync(web, '{"localOnly":true,"toolExposure":"deferred","toolActivation":"dynamic"}');
@@ -451,13 +478,14 @@ test('syncs imageGeneration, filters pi-web-access from main Pi, migrates web-se
   run('install', '--offline');
   assert.deepEqual(read(web), { localOnly: true, toolActivation: 'auto' });
   const localSettings = read(settingsPath);
-  writeFileSync(settingsPath, JSON.stringify({ ...localSettings, extensions: ['-builtin:mcp', '+builtin:tool-search', '/custom/ext.ts'] }));
+  writeFileSync(settingsPath, JSON.stringify({ ...localSettings, defaultTools: ['read', 'bash'], extensions: ['-builtin:mcp', '+builtin:tool-search', '/custom/ext.ts'] }));
   mkdirSync(join(agent, 'extensions/subagent'), { recursive: true });
   writeFileSync(sub, '{"toolActivation":"dynamic","localOnly":true}');
   assert.deepEqual(read(codex), { imageGeneration: false });
   writeFileSync(codex, JSON.stringify({ imageGeneration: true, speed: 'fast' }));
   run('update', '--no-pull');
   assert.deepEqual(read(settingsPath).extensions, ['-builtin:mcp', '/custom/ext.ts', '-builtin:tool-search']);
+  assert.deepEqual(read(settingsPath).defaultTools, ['read', 'bash']);
   assert.deepEqual(read(sub), { localOnly: true });
   assert.deepEqual(read(codex), { imageGeneration: false, speed: 'fast' });
   run('capture');

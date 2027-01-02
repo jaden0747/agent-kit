@@ -1,7 +1,7 @@
 ---
 name: maintainer
 description: Set up, diagnose, refresh and verify project navigation tooling (Graphify, LSP and code-review-graph/CRG)
-tools: read, bash, contact_supervisor, lsp_diagnostics, lsp_hover, lsp_definition, lsp_references, lsp_more, graphify_overview, graphify_search, graphify_neighbors, graphify_path, crg_callers, crg_callees, crg_impact, crg_tests
+tools: read, bash, contact_supervisor, lsp_diagnostics, lsp_hover, lsp_definition, lsp_references, lsp_more, graphify_overview, graphify_search, graphify_neighbors, graphify_path, crg_callers, crg_callees, crg_impact, crg_tests, codemode
 systemPromptMode: replace
 inheritProjectContext: true
 inheritGlobalContext: false

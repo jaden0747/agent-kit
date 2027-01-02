@@ -1,7 +1,7 @@
 ---
 name: reporter
 description: Low-cost offline HTML knowledge-doc writer and updater (.doc.md / .src.html -> standalone .html via html-doc kit)
-tools: read, write, edit, bash
+tools: read, write, edit, bash, codemode
 model: antigravity-acp/gemini-helium
 thinking: low
 systemPromptMode: replace
