@@ -13,6 +13,21 @@ import {
 type ToolRenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
 type ToolBgToken = "toolPendingBg" | "toolSuccessBg" | "toolErrorBg";
 
+// Codex compatibility renderers use the general accent for tool-call titles.
+// Keep their custom layouts while limiting the color override to those calls.
+export function toolTitleAccentTheme(theme: Theme): Theme {
+  return new Proxy(theme, {
+    get(target, property) {
+      if (property === "fg") {
+        return (color: Parameters<Theme["fg"]>[0], text: string) =>
+          target.fg(color === "accent" ? "toolTitle" : color, text);
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 const GREP_SPACED_RE = /^((?:[A-Za-z]:)?[^:\s][^:]*?):(\d+)(?::(\d+))?:\s(.*)$/;
 const GREP_COMPACT_RE = /^((?:[A-Za-z]:)?[^:\s][^:]*?):(\d+):(.*)$/;
 const BG_RESET_RE = /\x1b\[(?:0|49)?m/g;

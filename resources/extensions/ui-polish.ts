@@ -35,9 +35,10 @@ import {
   type ThinkingState,
 } from "./lib/ui-polish/thinking-box.ts";
 import { FullThinkingOverlay } from "./lib/ui-polish/thinking-overlay.ts";
-import { renderSleekToolCall, renderSleekToolResult } from "./lib/ui-polish/tool-cards.ts";
+import { renderSleekToolCall, renderSleekToolResult, toolTitleAccentTheme } from "./lib/ui-polish/tool-cards.ts";
 
 const THINKING_WIDGET_KEY = "ui-polish:thinking";
+const ACCENT_TITLE_TOOLS = new Set(["exec_command", "write_stdin", "shell_command", "apply_patch"]);
 
 export default function uiPolishExtension(pi: ExtensionAPI) {
   let prefs: UiPolishPrefs = loadUiPolishPrefs(defaultPrefsPath(getAgentDir()));
@@ -276,7 +277,18 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
   // 1. Sleek Tool Cards (Typographic tree rows for built-in, MCP, and plain extension tools)
   pi.registerToolRenderer((toolName, next) => {
     const existing = SLEEK_TOOLS.has(toolName) ? undefined : next();
-    if (!shouldUseSleekToolRenderer(toolName, existing)) return existing;
+    if (!shouldUseSleekToolRenderer(toolName, existing)) {
+      if (ACCENT_TITLE_TOOLS.has(toolName) && existing?.renderCall) {
+        const renderCall = existing.renderCall;
+        return {
+          ...existing,
+          renderCall(args, theme, context) {
+            return renderCall(args, toolTitleAccentTheme(theme), context);
+          },
+        };
+      }
+      return existing;
+    }
     return {
       renderShell: "self",
       renderCall(args, theme, context) {

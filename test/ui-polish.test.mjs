@@ -1157,6 +1157,21 @@ test("uiPolishExtension registerToolRenderer unifies built-in/MCP/plain tools an
   assert.equal(resolver("render_widget", () => custom), custom, "custom widget renderer preserved");
   assert.equal(resolver("subagent", () => custom), custom, "custom subagent renderer preserved");
 
+  for (const name of ["exec_command", "write_stdin", "shell_command", "apply_patch"]) {
+    const calls = [];
+    const existing = {
+      renderCall: (_args, theme) => ({
+        render: () => [theme.fg("accent", name), theme.fg("dim", "details")],
+      }),
+      renderResult: custom.renderResult,
+    };
+    const resolved = resolver(name, () => existing);
+    const theme = { fg: (token, text) => { calls.push(token); return text; } };
+    assert.deepEqual(resolved.renderCall({}, theme, {}).render(80), [name, "details"]);
+    assert.deepEqual(calls, ["toolTitle", "dim"], `${name} uses tool title color only for accent`);
+    assert.equal(resolved.renderResult, existing.renderResult, "custom result renderer preserved");
+  }
+
   const mcpBuiltIn = { renderCall: () => ({ render: () => [] }) };
   const mcpResolved = resolver("mcp__docs__search", () => mcpBuiltIn);
   assert.equal(mcpResolved?.renderShell, "self");
@@ -1223,21 +1238,24 @@ test("vscode-dark-editorial theme is valid, keeps header/footer tokens, and is d
   }
 
   // Header & footer anchor tokens stay aligned with vscode-dark-modern
-  for (const key of ["accent", "border", "borderAccent", "borderMuted", "success", "error", "warning"]) {
+  for (const key of ["accent", "border", "borderAccent", "borderMuted"]) {
     assert.equal(resolveColor(editorial, key), resolveColor(modern, key), `${key} preserved for header/footer`);
   }
 
   // Editorial palette aligned with VS Code semantic colors + whisper lavender headings + ice blue code + whisper pink links
-  assert.equal(resolveColor(editorial, "mdHeading"), "#DEBCFC");
-  assert.equal(resolveColor(editorial, "mdLink"), "#F8CFE4");
-  assert.equal(resolveColor(editorial, "mdCode"), "#B0E3FF");
+  assert.equal(resolveColor(editorial, "mdHeading"), "#C79BEF");
+  assert.equal(resolveColor(editorial, "success"), "#40B355");
+  assert.equal(resolveColor(editorial, "warning"), "#E2C78E");
+  assert.equal(resolveColor(editorial, "error"), "#FA6962");
+  assert.equal(resolveColor(editorial, "mdLink"), "#F6A8D3");
+  assert.equal(resolveColor(editorial, "mdCode"), "#80C8FF");
   assert.equal(resolveColor(editorial, "mdListBullet"), "#4DD2E3");
   assert.equal(resolveColor(editorial, "mdQuoteBorder"), "#4EC9B0");
   assert.equal(resolveColor(editorial, "mdCodeBlockBorder"), "#657790");
   assert.equal(resolveColor(editorial, "toolPendingBg"), "#202A3A");
   assert.equal(resolveColor(editorial, "toolSuccessBg"), "#1A2A29");
   assert.equal(resolveColor(editorial, "toolErrorBg"), "#321F2A");
-  assert.equal(resolveColor(editorial, "toolTitle"), "#B0E3FF");
+  assert.equal(resolveColor(editorial, "toolTitle"), "#80C8FF");
   assert.equal(resolveColor(editorial, "dim"), "#8693A8");
   assert.equal(resolveColor(editorial, "syntaxComment"), "#639A6C");
   assert.equal(resolveColor(editorial, "syntaxKeyword"), "#DF80DA");
@@ -1249,6 +1267,3 @@ test("vscode-dark-editorial theme is valid, keeps header/footer tokens, and is d
   assert.equal(resolveColor(editorial, "thinkingHigh"), "#DF80DA");
   assert.equal(resolveColor(editorial, "bashMode"), "#F9E2AF");
 });
-
-
-
