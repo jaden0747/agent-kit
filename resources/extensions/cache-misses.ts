@@ -1,6 +1,16 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { collectCacheMisses } from "./lib/cache-misses.ts";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  CACHE_PROBE_ENTRY_TYPE,
+  buildCacheProbe,
+  collectCacheMisses,
+  findLastBranchProbe,
+  hasPayloadSystem,
+  hasPayloadTools,
+  probesEqual,
+  type CacheProbe,
+} from "./lib/cache-misses.ts";
 import { showCacheMisses } from "./lib/cache-misses-view.ts";
+import { isChildSession } from "./lib/child-compaction.ts";
 
 export default function (pi: ExtensionAPI) {
   pi.registerCommand("cache-misses", {
@@ -21,5 +31,46 @@ export default function (pi: ExtensionAPI) {
       const misses = collectCacheMisses(entries, (provider, model) => ctx.modelRegistry.find(provider, model)?.cost.cacheRead);
       await showCacheMisses(ctx, misses, allBranches);
     },
+  });
+
+  if (isChildSession()) return;
+
+  let lastProbe: CacheProbe | undefined;
+  const syncBranchProbe = (ctx: ExtensionContext) => {
+    try {
+      lastProbe = findLastBranchProbe(ctx.sessionManager?.getBranch?.() ?? []);
+    } catch {
+      lastProbe = undefined;
+    }
+  };
+
+  pi.on("session_start", (_event, ctx) => {
+    syncBranchProbe(ctx);
+  });
+
+  pi.on("session_tree", (_event, ctx) => {
+    syncBranchProbe(ctx);
+  });
+
+  pi.on("before_provider_request", (event, ctx) => {
+    try {
+      const payload = event?.payload;
+      const payloadHasTools = hasPayloadTools(payload);
+      const probe = buildCacheProbe({
+        payload,
+        systemPrompt: hasPayloadSystem(payload) ? undefined : ctx.getSystemPrompt?.(),
+        activeTools: payloadHasTools ? undefined : pi.getActiveTools?.(),
+        allTools: payloadHasTools ? undefined : pi.getAllTools?.(),
+        thinkingLevel: pi.getThinkingLevel?.() ?? ctx.thinkingLevel,
+        modelKey: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+      });
+      if (!probesEqual(lastProbe, probe)) {
+        pi.appendEntry(CACHE_PROBE_ENTRY_TYPE, probe);
+        lastProbe = probe;
+      }
+    } catch {
+      // Best-effort probe recording must never fail a provider request.
+    }
+    return undefined;
   });
 }

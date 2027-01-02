@@ -13,7 +13,8 @@ function missRow(miss: CacheMiss) {
   const time = Number.isFinite(date.getTime()) ? date.toISOString().replace("T", " ").replace(/\.\d{3}Z$/, "Z") : "Unknown time";
   const idle = miss.idleMs >= CACHE_MISS_IDLE_HINT_MS ? ` · ${Math.round(miss.idleMs / 60_000)}m idle gap` : "";
   const switched = miss.modelChanged ? " · model switch" : "";
-  return `${time} · ${number.format(miss.missedTokens)} tok · ${cost(miss.missedCost)} est. · ${safeText(miss.modelKey)} · #${safeText(miss.entryId)}${switched}${idle}`;
+  const causes = miss.causes.length > 0 ? ` · ${miss.causes.map(safeText).join(" · ")}` : "";
+  return `${time} · ${number.format(miss.missedTokens)} tok · ${cost(miss.missedCost)} est. · ${safeText(miss.modelKey)} · #${safeText(miss.entryId)}${switched}${causes}${idle}`;
 }
 
 export async function showCacheMisses(ctx: ExtensionCommandContext, misses: readonly CacheMiss[], allBranches: boolean) {

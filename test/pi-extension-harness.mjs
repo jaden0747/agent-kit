@@ -393,7 +393,7 @@ export function createMockTui({ rows = 30, showHardwareCursor = true, overlayOpe
   };
 }
 
-export function createMockPi() {
+export function createMockPi({ activeTools = [], allTools = [], thinkingLevel = "off" } = {}) {
   const eventHandlers = new Map();
   const busListeners = new Map();
   const commands = new Map();
@@ -401,6 +401,7 @@ export function createMockPi() {
   const registeredProviders = new Map();
   const toolRenderers = [];
   const markdownTransformers = [];
+  const customEntries = [];
 
   const pi = {
     on(event, handler) {
@@ -451,6 +452,18 @@ export function createMockPi() {
     registerMarkdownTransformer(fn, options) {
       markdownTransformers.push({ fn, options });
     },
+    appendEntry(customType, data) {
+      customEntries.push({ customType, data });
+    },
+    getActiveTools() {
+      return [...activeTools];
+    },
+    getAllTools() {
+      return [...allTools];
+    },
+    getThinkingLevel() {
+      return thinkingLevel;
+    },
     getCommands() {
       return [...commands.keys()].map((name) => ({ name }));
     },
@@ -466,6 +479,7 @@ export function createMockPi() {
     registeredProviders,
     toolRenderers,
     markdownTransformers,
+    customEntries,
     eventHandlers,
     busListeners,
     async emit(event, payload, ctx) {
