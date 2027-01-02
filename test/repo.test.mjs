@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
+import { checkPiCoreSync } from '../lib/plugin-contracts.mjs';
+
 const root = join(import.meta.dirname, '..');
 const read = rel => readFileSync(join(root, rel), 'utf8');
 
@@ -14,6 +16,13 @@ test('package.json is dev-only: no runtime dependencies or module type', () => {
   for (const [name, version] of Object.entries(pkg.devDependencies ?? {})) {
     assert.match(version, /^\d+\.\d+\.\d+$/, `${name} must be pinned to an exact version`);
   }
+});
+
+test('kit.json pi version matches @earendil-works/pi-* devDependencies in package.json', () => {
+  const kit = JSON.parse(read('kit.json'));
+  const pkg = JSON.parse(read('package.json'));
+  const sync = checkPiCoreSync(kit, pkg);
+  assert.equal(sync.ok, true, `Pi version drift between kit.json (${sync.kitPi}) and package.json: ${JSON.stringify(sync.mismatches)}`);
 });
 
 test('runtime scripts and lib/*.mjs import only node:* builtins or relative paths (and lib never imports kit.mjs)', () => {

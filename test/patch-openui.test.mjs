@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { npmDir } from '../lib/context.mjs';
-import { drawToastPatch, openuiPatches, patchOpenui } from '../lib/patch-openui.mjs';
+import { SUPPORTED_VERSION, drawToastPatch, openuiPatches, patchOpenui } from '../lib/patch-openui.mjs';
 
 const extensionPath = root => join(root, 'src', 'pi', 'extension.ts');
 
@@ -40,7 +40,7 @@ const prePatchSource = [
 function fixtureRoot(t, source = '') {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kit-openui-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
-  writeFileSync(join(root, 'package.json'), '{"version":"0.5.0"}');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: SUPPORTED_VERSION }));
   mkdirSync(join(root, 'src/pi'), { recursive: true });
   writeFileSync(extensionPath(root), source);
   return root;
@@ -49,9 +49,9 @@ function fixtureRoot(t, source = '') {
 test('patchOpenui rejects unsupported versions and incompatible pinned sources', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kit-openui-guard-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
-  writeFileSync(join(root, 'package.json'), '{"version":"0.5.1"}');
+  writeFileSync(join(root, 'package.json'), '{"version":"99.99.99"}');
   assert.throws(() => patchOpenui(root), /do not support/);
-  writeFileSync(join(root, 'package.json'), '{"version":"0.5.0"}');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: SUPPORTED_VERSION }));
   mkdirSync(join(root, 'src/pi'), { recursive: true });
   writeFileSync(extensionPath(root), 'unexpected');
   assert.throws(() => patchOpenui(root), /Unexpected pi-openui source/);
@@ -102,7 +102,7 @@ const installed = join(modules, 'pi-openui');
 test('patchOpenui upgrades a temporary copy of the pinned live plugin without touching the install', {
   skip: !existsSync(join(installed, 'src/pi/extension.ts')) && 'Pinned live plugin is not installed',
 }, async (t) => {
-  if (JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version !== '0.5.0') {
+  if (JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version !== SUPPORTED_VERSION) {
     return t.skip('Live plugin does not match the pinned version');
   }
   const liveBefore = readFileSync(extensionPath(installed), 'utf8');

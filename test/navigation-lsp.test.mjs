@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { npmDir } from '../lib/context.mjs';
-import { patchLspAdapter } from '../lib/patch-lsp-adapter.mjs';
+import { SUPPORTED_VERSION, patchLspAdapter } from '../lib/patch-lsp-adapter.mjs';
 import { syncLsp, verifyLsp } from '../resources/extensions/lib/navigation-lsp.ts';
 
 test('syncLsp delivers fingerprints after edits and before queries using canonical workspace paths', async (t) => {
@@ -40,9 +40,9 @@ test('syncLsp delivers fingerprints after edits and before queries using canonic
 test('patchLspAdapter rejects unsupported versions and incompatible pinned sources', (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kit-adapter-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
-  writeFileSync(join(root, 'package.json'), '{"version":"0.2.2"}');
+  writeFileSync(join(root, 'package.json'), '{"version":"99.99.99"}');
   assert.throws(() => patchLspAdapter(root), /does not support/);
-  writeFileSync(join(root, 'package.json'), '{"version":"0.2.1"}');
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ version: SUPPORTED_VERSION }));
   mkdirSync(join(root, 'src/lsp'), { recursive: true });
   writeFileSync(join(root, 'src/lsp/client.ts'), 'unexpected');
   assert.throws(() => patchLspAdapter(root), /Unexpected pi-lsp-adapter source/);
@@ -88,7 +88,7 @@ const installed = join(modules, 'pi-lsp-adapter');
 test('patchLspAdapter upgrades a temporary copy of the pinned live adapter and checks diagnostic publications', {
   skip: !existsSync(join(installed, 'src/index.ts')) && 'Pinned live adapter is not installed',
 }, async (t) => {
-  if (JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version !== '0.2.1') {
+  if (JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')).version !== SUPPORTED_VERSION) {
     return t.skip('Live adapter does not match the pinned version');
   }
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'kit-live-lsp-')));

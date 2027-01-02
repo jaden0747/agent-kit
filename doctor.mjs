@@ -9,6 +9,7 @@ import { findHerdrBin as defaultFindHerdr } from './lib/herdr.mjs';
 import { validateManifest } from './lib/manifest.mjs';
 import { pkgName as defaultPkgName, pluginVersion as defaultPluginVersion } from './lib/packages.mjs';
 import { resolveRootDir as defaultResolveRoot } from './lib/paths.mjs';
+import { checkPiCoreSync, verifyPluginDirectory } from './lib/plugin-contracts.mjs';
 import { files as defaultFiles } from './lib/resources.mjs';
 import { findRtkBin as defaultFindRtk } from './lib/rtk.mjs';
 
@@ -130,6 +131,29 @@ export async function doctor({
     });
     check(!missing.length, 'Pinned plugins installed and configured', `verify ${missing.join(', ')}`);
     if (missing.length) report('INFO', 'Run node kit.mjs status for drift details');
+    const pkgJsonPath = join(repo, 'package.json');
+    if (existsSync(pkgJsonPath)) {
+      try {
+        const piSync = checkPiCoreSync(kit, json(pkgJsonPath));
+        if (!piSync.ok && piSync.mismatches.length) {
+          const detail = piSync.mismatches.map(m => `${m.name}=${m.actual ?? 'missing'}`).join(', ');
+          report('WARN', `package.json devDependencies out of sync with kit.json pi ${piSync.kitPi} (${detail})`);
+        }
+      } catch {
+        // Ignore non-standard or mocked package.json in doctor tests.
+      }
+    }
+    for (const spec of kit.settings.packages) {
+      const name = pkgName(spec);
+      if (!name) continue;
+      const pkgDir = join(agent, 'npm', 'node_modules', ...name.split('/'));
+      if (!existsSync(join(pkgDir, 'package.json'))) continue;
+      const contractCheck = verifyPluginDirectory(name, pkgDir, { allowAnyPatchVersion: false });
+      for (const errMsg of contractCheck.errors) report('WARN', `Plugin contract (${name}): ${errMsg}`);
+      if (contractCheck.ok && contractCheck.patchResult && contractCheck.patchResult.status !== 'already-patched') {
+        report('WARN', `Plugin patch not applied (${name}): run node kit.mjs update --no-pull`);
+      }
+    }
   }
   const subagents = settings.subagents;
   for (const [role, profile] of Object.entries(subagents?.agentOverrides ?? {})) {

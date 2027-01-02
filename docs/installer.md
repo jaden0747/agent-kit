@@ -121,6 +121,36 @@ node "$HOME/agent-kit/kit.mjs" status --json
 
 Exit codes: `0` in sync, `1` drift found, `2` error.
 
+## Safe version bumps (`outdated` and `bump`)
+
+```sh
+node "$HOME/agent-kit/kit.mjs" outdated [--json]
+node "$HOME/agent-kit/kit.mjs" bump --all-safe --dry-run
+node "$HOME/agent-kit/kit.mjs" bump pi-openui --dry-run
+node "$HOME/agent-kit/kit.mjs" bump pi@1.11.0
+```
+
+- **`outdated` (read-only):** Queries npm in parallel for newer versions of Pi core and all pinned
+  `kit.json` plugins, tagging each plugin by risk (`standard`, `light`, `coupled`, `patched`) and
+  checking whether `package.json` `@earendil-works/pi-*` devDependencies match `kit.json .pi`.
+  Exit codes: `0` up to date, `1` updates available, `2` error.
+- **`bump` (staged pre-flight + auto-rollback):**
+  1. Stages each candidate plugin in an isolated temp directory (`npm install --ignore-scripts`)
+     without touching `kit.json` or `~/.pi/agent/`.
+  2. Verifies plugin contracts from `lib/plugin-contracts.mjs` (minimum versions, required internal
+     entrypoints, and dry-run patch substring matching for `pi-lsp-adapter` / `pi-openui`). For
+     `pi`, confirms all three `@earendil-works/pi-{ai,coding-agent,tui}` packages exist at the
+     target version.
+  3. `--dry-run` stops after pre-flight with zero mutations.
+  4. On apply, snapshots affected files, updates `kit.json` (plus `lib/patch-*.mjs`
+     `SUPPORTED_VERSION` when a patched plugin's substrings match cleanly, and `package.json` +
+     `package-lock.json` + global Pi CLI for `pi`), applies via a fresh `kit.mjs install`,
+     verifies live contracts and applied patches, and runs `npm run check` (skip with `--no-check`).
+  5. If any post-mutation step fails, automatically rolls back snapshotted files, global Pi,
+     repo `node_modules`, and prior pinned plugins.
+- **`--all-safe`:** Targets only outdated `standard` and `light` plugins with non-major updates,
+  leaving `coupled`, `patched`, major bumps, and `pi` core for explicit invocation.
+
 ## Health check (`doctor`)
 
 ```sh

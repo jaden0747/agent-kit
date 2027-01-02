@@ -30,6 +30,8 @@ git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 | Update this machine | `node update.mjs` (alias for `node kit.mjs update`) |
 | Preview changes | `node update.mjs --dry-run [--diff]` |
 | Check drift (read-only) | `node kit.mjs status [--json]` |
+| Check outdated pins | `node kit.mjs outdated [--json]` |
+| Safely bump versions | `node kit.mjs bump <pkg\|--all-safe\|pi> [--dry-run]` |
 | Health check | `node kit.mjs doctor [--keys]` |
 | Save local changes | `node update.mjs --capture` (review `git diff` before committing) |
 | Repair Herdr | `node kit.mjs repair-herdr` |
@@ -43,11 +45,13 @@ git clone https://github.com/jaden0747/agent-kit.git "$HOME/agent-kit"
 | `--no-herdr` | `install`, `update` | Skip Herdr TUI install and integrations |
 | `--no-rtk` | `install`, `update` | Skip RTK (Rust Token Killer) install |
 | `--offline` | `install`, `update` | Skip `git pull`, `pi update --self`, LSP downloads, Herdr, and RTK setup |
-| `--dry-run` | `install`, `update` | Print planned file/plugin/bootstrap actions without making changes |
+| `--dry-run` | `install`, `update`, `bump` | Preview planned changes or stage-verify bumps without modifying files |
 | `--diff` | `install`, `update` | With `--dry-run`, print unified diffs for modified text files |
+| `--all-safe` | `bump` | Target all outdated `standard`/`light` plugins (non-major updates only) |
+| `--no-check` | `bump` | Skip running `npm run check` after applying a bump |
 | `--capture` | `update` | Capture local extensions, skills, configs, and pinned plugins into repo |
 | `--keys` | `doctor` | Interactive Enter-key check (15s timeout) outside Pi |
-| `--json` | `status` | Output drift report as JSON (exit `0` sync, `1` drift, `2` error) |
+| `--json` | `status`, `outdated` | Output drift or outdated report as JSON (`0` clean, `1` changes, `2` error) |
 | `-h`, `--help` | all | Print usage help and exit |
 
 ## What gets installed
