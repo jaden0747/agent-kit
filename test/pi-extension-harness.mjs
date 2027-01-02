@@ -402,6 +402,7 @@ export function createMockPi({ activeTools = [], allTools = [], thinkingLevel = 
   const toolRenderers = [];
   const markdownTransformers = [];
   const customEntries = [];
+  const sentMessages = [];
 
   const pi = {
     on(event, handler) {
@@ -455,6 +456,9 @@ export function createMockPi({ activeTools = [], allTools = [], thinkingLevel = 
     appendEntry(customType, data) {
       customEntries.push({ customType, data });
     },
+    sendMessage(message, options) {
+      sentMessages.push({ message, options });
+    },
     getActiveTools() {
       return [...activeTools];
     },
@@ -480,6 +484,7 @@ export function createMockPi({ activeTools = [], allTools = [], thinkingLevel = 
     toolRenderers,
     markdownTransformers,
     customEntries,
+    sentMessages,
     eventHandlers,
     busListeners,
     async emit(event, payload, ctx) {
@@ -500,14 +505,20 @@ export function createMockContext({
   mode = "tui",
   cwd = "/tmp/project",
   model = { provider: "anthropic", id: "claude-sonnet-4" },
+  modelRegistry,
   thinkingLevel = "medium",
   branch = [],
+  isIdle = true,
+  hasPendingMessages = false,
   tui = createMockTui(),
   theme = createMockTheme(),
   uiOverrides = {},
 } = {}) {
   const notifications = [];
   const widgets = new Map();
+  const statuses = new Map();
+  let idleState = isIdle;
+  let pendingMessagesState = hasPendingMessages;
   let headerComponent;
   let footerComponent;
   let editorComponent;
@@ -519,7 +530,7 @@ export function createMockContext({
 
   const footerData = {
     getGitBranch: () => "main",
-    getExtensionStatuses: () => new Map(),
+    getExtensionStatuses: () => statuses,
     onBranchChange(cb) {
       branchListeners.push(cb);
       return () => {
@@ -532,8 +543,11 @@ export function createMockContext({
     mode,
     cwd,
     model,
+    ...(modelRegistry !== undefined ? { modelRegistry } : {}),
     thinkingLevel,
     hasUI: mode === "tui",
+    isIdle: () => idleState,
+    hasPendingMessages: () => pendingMessagesState,
     isProjectTrusted: () => true,
     getContextUsage: () => ({ tokens: 1000, contextWindow: 100000, percent: 1 }),
     getSystemPrompt: () => "system prompt",
@@ -562,6 +576,10 @@ export function createMockContext({
       theme,
       notify(message, level = "info") {
         notifications.push({ message, level });
+      },
+      setStatus(key, text) {
+        if (text === undefined) statuses.delete(key);
+        else statuses.set(key, text);
       },
       setHiddenThinkingLabel(label) {
         hiddenThinkingLabel = label;
@@ -627,6 +645,13 @@ export function createMockContext({
     theme,
     notifications,
     widgets,
+    statuses,
+    setIdle(value) {
+      idleState = Boolean(value);
+    },
+    setHasPendingMessages(value) {
+      pendingMessagesState = Boolean(value);
+    },
     get headerComponent() {
       return headerComponent;
     },
