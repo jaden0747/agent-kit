@@ -858,3 +858,397 @@ test("thinking-box animates vertical wall rows smoothly and uses cohesive star s
   await harness.emit("session_shutdown", {}, session.ctx);
 });
 
+test("sleek tool call renders typographic tree rows with category verb colors and status background strips", async () => {
+  const { renderSleekToolCall, renderSleekToolResult } = await import("../resources/extensions/lib/ui-polish/tool-cards.ts");
+  const { shouldUseSleekToolRenderer, toolVerbColor } = await import("../resources/extensions/lib/ui-polish.ts");
+
+  assert.equal(shouldUseSleekToolRenderer("read", { renderCall: () => {} }), true);
+  assert.equal(shouldUseSleekToolRenderer("mcp__github__list_issues", { renderCall: () => {} }), true);
+  assert.equal(shouldUseSleekToolRenderer("remember", undefined), true);
+  assert.equal(shouldUseSleekToolRenderer("graphify_search", {}), true);
+  assert.equal(shouldUseSleekToolRenderer("render_widget", { renderResult: () => {} }), false);
+  assert.equal(shouldUseSleekToolRenderer("subagent", { renderCall: () => {} }), false);
+
+  assert.equal(toolVerbColor("read"), "toolTitle");
+  assert.equal(toolVerbColor("lsp_definition"), "toolTitle");
+  assert.equal(toolVerbColor("edit"), "syntaxType");
+  assert.equal(toolVerbColor("write"), "syntaxType");
+  assert.equal(toolVerbColor("bash"), "syntaxFunction");
+  assert.equal(toolVerbColor("monitor"), "syntaxFunction");
+  assert.equal(toolVerbColor("remember"), "customMessageLabel");
+  assert.equal(toolVerbColor("mcp__docs__search"), "customMessageLabel");
+
+  const bgCalls = [];
+  const fgCalls = [];
+  const theme = {
+    fg(token, text) {
+      fgCalls.push([token, text]);
+      return text;
+    },
+    bg(token, text) {
+      if (text !== "") bgCalls.push(token);
+      return text;
+    },
+    bold: (text) => text,
+  };
+
+  const readComp = renderSleekToolCall(
+    "read",
+    { path: "/repo/resources/extensions/ui-polish.ts", offset: 1, limit: 80 },
+    theme,
+    { cwd: "/repo", outputPad: 1, isPartial: false, isError: false },
+  );
+  const readLines = readComp.render(80);
+  assert.equal(readLines.length, 1);
+  assert.equal(readLines[0].length, 80, "tinted row pads to full terminal width");
+  assert.equal(readLines[0].trimEnd(), " ● Read  resources/extensions/ui-polish.ts:1–80");
+  assert.deepEqual(bgCalls, ["toolSuccessBg"], "completed sleek tool call paints toolSuccessBg strip");
+  assert.ok(fgCalls.some(([token, text]) => token === "toolTitle" && text === "Read"));
+
+  bgCalls.length = 0;
+  const editComp = renderSleekToolCall(
+    "edit",
+    { file_path: "/repo/kit.json", edits: [{}, {}] },
+    theme,
+    { cwd: "/repo", outputPad: 1, isPartial: true, isError: false },
+  );
+  const editLines = editComp.render(80);
+  assert.equal(editLines[0].length, 80);
+  assert.equal(editLines[0].trimEnd(), " ◐ Edit  kit.json · 2 edits …");
+  assert.ok(fgCalls.some(([token, text]) => token === "syntaxType" && text === "Edit"));
+  assert.deepEqual(bgCalls, ["toolPendingBg"], "running sleek tool call paints toolPendingBg strip");
+
+  // Rich extension, LSP, graph, CRG, and MCP headers matching actual repo schemas
+  assert.deepEqual(describeToolHeader("kit_tasks", { lines: ["[>] Theme", "[ ] Tests"] }), {
+    verb: "Tasks",
+    target: "2 items",
+    meta: "",
+  });
+  assert.deepEqual(describeToolHeader("remember", { text: "Prefer whisper pink", type: "preference" }), {
+    verb: "Remember",
+    target: "Prefer whisper pink",
+    meta: "preference",
+  });
+  assert.deepEqual(describeToolHeader("crg_impact", { files: ["/repo/kit.mjs", "/repo/lib/plan.mjs"] }, "/repo"), {
+    verb: "CRG Impact",
+    target: "kit.mjs +1",
+    meta: "",
+  });
+  assert.deepEqual(describeToolHeader("lsp_definition", { file: "/repo/kit.mjs", line: 42 }, "/repo"), {
+    verb: "LSP Definition",
+    target: "kit.mjs:42",
+    meta: "",
+  });
+  assert.deepEqual(describeToolHeader("graphify_path", { from: "a", to: "b" }), {
+    verb: "Graph Path",
+    target: "a → b",
+    meta: "",
+  });
+  assert.deepEqual(describeToolHeader("mcp__memory__recall", { query: "theme" }), {
+    verb: "MCP",
+    target: "memory/recall",
+    meta: "theme",
+  });
+
+  // Collapsed bash shows badge + 1-line output tail
+  bgCalls.length = 0;
+  const bashResult = renderSleekToolResult(
+    "bash",
+    { content: [{ type: "text", text: "step 1\npass 20 / fail 0" }], details: { exitCode: 0 } },
+    { expanded: false, isPartial: false },
+    theme,
+    {
+      outputPad: 1,
+      isError: false,
+      durationMs: 250,
+      keyHint: (_k, label) => `ctrl+o ${label}`,
+    },
+    () => false,
+  );
+  assert.deepEqual(
+    bashResult.render(80).map((l) => l.trimEnd()),
+    ["   ⎿  2 lines · 250ms  ctrl+o output", "      pass 20 / fail 0"],
+  );
+  assert.deepEqual(bgCalls, ["toolSuccessBg", "toolSuccessBg"]);
+
+  // Streaming partial output >100 lines shows the live tail (not frozen at lines 79-80)
+  bgCalls.length = 0;
+  const manyLines = Array.from({ length: 120 }, (_, i) => `line ${i + 1}`).join("\n");
+  const streamingResult = renderSleekToolResult(
+    "bash",
+    { content: [{ type: "text", text: manyLines }] },
+    { expanded: false, isPartial: true },
+    theme,
+    { outputPad: 1, isError: false, keyHint: (_k, label) => label },
+    () => false,
+  );
+  assert.deepEqual(
+    streamingResult.render(80).map((l) => l.trimEnd()),
+    ["   ⎿  line 119", "      line 120"],
+  );
+  assert.deepEqual(bgCalls, ["toolPendingBg", "toolPendingBg"]);
+
+  // Narrow terminal widths never overflow requested width
+  for (const w of [4, 8, 12]) {
+    for (const line of readComp.render(w)) {
+      assert.ok(line.length <= w, `call line (${line.length}) fits within width ${w}`);
+    }
+    for (const line of bashResult.render(w)) {
+      assert.ok(line.length <= w, `result line (${line.length}) fits within width ${w}`);
+    }
+  }
+
+  // Single-line >72-char generic/MCP result shows 1-line preview + expand hint
+  const longJson = JSON.stringify({ status: "ok", items: Array.from({ length: 10 }, (_, i) => `item-${i}`) });
+  assert.ok(longJson.length > 72);
+  const longGeneric = renderSleekToolResult(
+    "mcp__docs__fetch",
+    { content: [{ type: "text", text: longJson }] },
+    { expanded: false, isPartial: false },
+    theme,
+    { outputPad: 1, isError: false, durationMs: 18, keyHint: (_k, label) => `ctrl+o ${label}` },
+    () => false,
+  );
+  const longGenericLines = longGeneric.render(90).map((l) => l.trimEnd());
+  assert.equal(longGenericLines[0], "   ⎿  1 line · 18ms  ctrl+o output");
+  assert.match(longGenericLines[1], /\{"status":"ok"/);
+
+  // Truncated MCP result preserves (truncated) badge and shortened fullOutputPath
+  const truncMcp = renderSleekToolResult(
+    "mcp__github__get_pr",
+    {
+      content: [{ type: "text", text: "first line\nsecond line" }],
+      details: { fullOutputPath: "/tmp/pi/mcp/output-123.txt" },
+    },
+    { expanded: false, isPartial: false },
+    theme,
+    { cwd: "/repo", outputPad: 1, isError: false, keyHint: (_k, label) => `ctrl+o ${label}` },
+    () => false,
+  );
+  assert.deepEqual(
+    truncMcp.render(90).map((l) => l.trimEnd()),
+    [
+      "   ⎿  2 lines (truncated)  ctrl+o output",
+      "      first line",
+      "      full output: /tmp/pi/mcp/output-123.txt",
+    ],
+  );
+
+  // Collapsed error cards also surface fullOutputPath and expand hint when truncated, with toolErrorBg
+  bgCalls.length = 0;
+  const errTruncMcp = renderSleekToolResult(
+    "mcp__github__get_pr",
+    {
+      content: [{ type: "text", text: "502 Bad Gateway" }],
+      details: { fullOutputPath: "/tmp/pi/mcp/err-123.txt" },
+    },
+    { expanded: false, isPartial: false },
+    theme,
+    { cwd: "/repo", outputPad: 1, isError: true, keyHint: (_k, label) => `ctrl+o ${label}` },
+    () => false,
+  );
+  assert.deepEqual(
+    errTruncMcp.render(90).map((l) => l.trimEnd()),
+    [
+      "   ⎿  502 Bad Gateway  ctrl+o output",
+      "      full output: /tmp/pi/mcp/err-123.txt",
+    ],
+  );
+  assert.deepEqual(bgCalls, ["toolErrorBg", "toolErrorBg"]);
+
+  // ANSI resets inside styled row fragments restore the row background so strips never break mid-line
+  const ansiTheme = {
+    fg: (_token, text) => `\x1b[32m${text}\x1b[0m`,
+    bg: (_token, text) => `\x1b[48;2;26;42;41m${text}\x1b[49m`,
+    bold: (text) => text,
+  };
+  const ansiBash = renderSleekToolResult(
+    "bash",
+    { content: [{ type: "text", text: "PASS all tests" }] },
+    { expanded: true, isPartial: false },
+    ansiTheme,
+    { outputPad: 1, isError: false, keyHint: (_k, label) => label },
+    () => false,
+  );
+  const ansiLines = ansiBash.render(60);
+  assert.ok(
+    ansiLines[1].includes("\x1b[32mPASS all tests\x1b[0m\x1b[48;2;26;42;41m"),
+    "background ANSI prefix should be re-applied immediately after inner SGR reset",
+  );
+
+  // Tight-width call preserves target rather than dropping it in favor of meta
+  const tightBash = renderSleekToolCall(
+    "bash",
+    { command: "npm run check", timeout: 30 },
+    theme,
+    { cwd: "/repo", outputPad: 1, isPartial: false, isError: false },
+  );
+  assert.match(tightBash.render(20)[0], /npm/, "tight-width call keeps command target over timeout meta");
+
+  // Expanded non-diff output normalizes tabs to 3 spaces
+  const tabbed = renderSleekToolResult(
+    "read",
+    { content: [{ type: "text", text: "\tfunc main() {}" }] },
+    { expanded: true, isPartial: false },
+    theme,
+    { outputPad: 1, isError: false, keyHint: (_k, label) => label },
+    () => false,
+  );
+  assert.deepEqual(
+    tabbed.render(80).map((l) => l.trimEnd()),
+    [
+      "   ⎿  1 line",
+      "         func main() {}",
+    ],
+  );
+
+  // Grep: "No matches found" -> 0 matches; Windows drive path & unspaced timestamp preserved
+  const noMatches = summarizeToolResult("grep", { content: [{ type: "text", text: "No matches found" }] }, false);
+  assert.equal(noMatches.badge, "0 matches");
+  assert.deepEqual(noMatches.previewLines, []);
+
+  fgCalls.length = 0;
+  const grepResult = renderSleekToolResult(
+    "grep",
+    {
+      content: [
+        {
+          type: "text",
+          text: [
+            "kit.json:16:    \"theme\": \"vscode-dark-editorial\"",
+            "C:\\repo\\app.ts:12: const ok = true;",
+            "time.log:5:12:34 boot",
+          ].join("\n"),
+        },
+      ],
+    },
+    { expanded: false, isPartial: false },
+    theme,
+    {
+      outputPad: 1,
+      isError: false,
+      durationMs: 12,
+      keyHint: (_k, label) => `ctrl+o ${label}`,
+    },
+    () => false,
+  );
+  assert.deepEqual(
+    grepResult.render(90).map((l) => l.trimEnd()),
+    [
+      "   ⎿  3 matches · 12ms",
+      "      kit.json:16  \"theme\": \"vscode-dark-editorial\"",
+      "      C:\\repo\\app.ts:12  const ok = true;",
+      "      time.log:5  12:34 boot",
+    ],
+  );
+  assert.ok(fgCalls.some(([token, text]) => token === "mdLink" && text === "kit.json"));
+  assert.ok(fgCalls.some(([token, text]) => token === "mdLink" && text === "C:\\repo\\app.ts"));
+  assert.ok(fgCalls.some(([token, text]) => token === "mdCode" && text === "5"));
+});
+
+test("uiPolishExtension registerToolRenderer unifies built-in/MCP/plain tools and preserves custom renderers", (t) => {
+  setStubAgentDir(makeTempDir(t));
+  const harness = createMockPi();
+  uiPolishExtension(harness.pi);
+  assert.equal(harness.toolRenderers.length, 1);
+  const resolver = harness.toolRenderers[0];
+
+  const custom = { renderCall: () => ({ render: () => [] }), renderResult: () => ({ render: () => [] }) };
+  assert.equal(resolver("render_widget", () => custom), custom, "custom widget renderer preserved");
+  assert.equal(resolver("subagent", () => custom), custom, "custom subagent renderer preserved");
+
+  const mcpBuiltIn = { renderCall: () => ({ render: () => [] }) };
+  const mcpResolved = resolver("mcp__docs__search", () => mcpBuiltIn);
+  assert.equal(mcpResolved?.renderShell, "self");
+  assert.notEqual(mcpResolved, mcpBuiltIn);
+
+  const plainResolved = resolver("remember", () => undefined);
+  assert.equal(plainResolved?.renderShell, "self");
+
+  let nextCalledForRead = false;
+  const readResolved = resolver("read", () => {
+    nextCalledForRead = true;
+    return custom;
+  });
+  assert.equal(readResolved?.renderShell, "self");
+  assert.equal(nextCalledForRead, false, "built-in sleek tools bypass next()");
+});
+
+test("transformAssistantMarkdown supports extended alerts and active/skipped task markers", () => {
+  const input = [
+    "> [!SUCCESS] All checks green",
+    "> [!DANGER]",
+    "- [>] Working on theme",
+    "- [-] Skipped legacy path",
+    "```md",
+    "> [!SUCCESS] untouched",
+    "- [>] untouched",
+    "```",
+  ].join("\n");
+  const out = transformAssistantMarkdown(input);
+  assert.match(out, /^> \*\*✓ SUCCESS\*\* — All checks green$/m);
+  assert.match(out, /^> \*\*✖ DANGER\*\*$/m);
+  assert.match(out, /^- ▸ Working on theme$/m);
+  assert.match(out, /^- ⊘ Skipped legacy path$/m);
+  assert.match(out, /```md\n> \[!SUCCESS\] untouched\n- \[>\] untouched\n```/);
+});
+
+test("vscode-dark-editorial theme is valid, keeps header/footer tokens, and is default in kit.json", async () => {
+  const { readFileSync } = await import("node:fs");
+  const root = join(import.meta.dirname, "..");
+  const kit = JSON.parse(readFileSync(join(root, "kit.json"), "utf8"));
+  const modern = JSON.parse(readFileSync(join(root, "resources/themes/vscode-dark-modern.json"), "utf8"));
+  const editorial = JSON.parse(readFileSync(join(root, "resources/themes/vscode-dark-editorial.json"), "utf8"));
+
+  assert.equal(kit.settings.theme, "vscode-dark-editorial");
+  assert.equal(modern.name, "vscode-dark-modern", "original theme remains available for /theme A/B switching");
+  assert.equal(editorial.name, "vscode-dark-editorial");
+  assert.equal(editorial.appearance, "dark");
+
+  const resolveColor = (themeObj, key) => {
+    const val = themeObj.colors[key];
+    return typeof val === "string" && themeObj.vars?.[val] ? themeObj.vars[val] : val;
+  };
+
+  // Every color key present in vscode-dark-modern is also defined in vscode-dark-editorial
+  for (const key of Object.keys(modern.colors)) {
+    const resolved = resolveColor(editorial, key);
+    assert.match(String(resolved), /^#[0-9A-Fa-f]{6}$/, `color ${key} resolves to a 6-digit hex color`);
+  }
+
+  // Every declared var is referenced by at least one color token
+  const referencedVars = new Set(Object.values(editorial.colors));
+  for (const varName of Object.keys(editorial.vars)) {
+    assert.ok(referencedVars.has(varName), `theme var "${varName}" should be referenced`);
+  }
+
+  // Header & footer anchor tokens stay aligned with vscode-dark-modern
+  for (const key of ["accent", "border", "borderAccent", "borderMuted", "success", "error", "warning"]) {
+    assert.equal(resolveColor(editorial, key), resolveColor(modern, key), `${key} preserved for header/footer`);
+  }
+
+  // Editorial palette aligned with VS Code semantic colors + whisper lavender headings + ice blue code + whisper pink links
+  assert.equal(resolveColor(editorial, "mdHeading"), "#DEBCFC");
+  assert.equal(resolveColor(editorial, "mdLink"), "#F8CFE4");
+  assert.equal(resolveColor(editorial, "mdCode"), "#B0E3FF");
+  assert.equal(resolveColor(editorial, "mdListBullet"), "#4DD2E3");
+  assert.equal(resolveColor(editorial, "mdQuoteBorder"), "#4EC9B0");
+  assert.equal(resolveColor(editorial, "mdCodeBlockBorder"), "#657790");
+  assert.equal(resolveColor(editorial, "toolPendingBg"), "#202A3A");
+  assert.equal(resolveColor(editorial, "toolSuccessBg"), "#1A2A29");
+  assert.equal(resolveColor(editorial, "toolErrorBg"), "#321F2A");
+  assert.equal(resolveColor(editorial, "toolTitle"), "#B0E3FF");
+  assert.equal(resolveColor(editorial, "dim"), "#8693A8");
+  assert.equal(resolveColor(editorial, "syntaxComment"), "#639A6C");
+  assert.equal(resolveColor(editorial, "syntaxKeyword"), "#DF80DA");
+  assert.equal(resolveColor(editorial, "syntaxFunction"), "#F9E2AF");
+  assert.equal(resolveColor(editorial, "syntaxType"), "#4EC9B0");
+  assert.equal(resolveColor(editorial, "selectedBg"), "#2A3647");
+  assert.equal(resolveColor(editorial, "searchMatchBg"), "#6E3F7D");
+  assert.equal(resolveColor(editorial, "thinkingLow"), "#87FDD6");
+  assert.equal(resolveColor(editorial, "thinkingHigh"), "#DF80DA");
+  assert.equal(resolveColor(editorial, "bashMode"), "#F9E2AF");
+});
+
+
+

@@ -1,41 +1,105 @@
 import { renderDiff, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { describeToolHeader, formatDuration, sanitizeInline, summarizeToolResult } from "../ui-polish.ts";
+import {
+  describeToolHeader,
+  formatDuration,
+  sanitizeInline,
+  shortenToolPath,
+  summarizeToolResult,
+  toolVerbColor,
+} from "../ui-polish.ts";
 
 // Pi 1.10.0 does not re-export ToolRenderContext from its package root.
 type ToolRenderContext = Parameters<NonNullable<ToolDefinition["renderCall"]>>[2];
+type ToolBgToken = "toolPendingBg" | "toolSuccessBg" | "toolErrorBg";
+
+const GREP_SPACED_RE = /^((?:[A-Za-z]:)?[^:\s][^:]*?):(\d+)(?::(\d+))?:\s(.*)$/;
+const GREP_COMPACT_RE = /^((?:[A-Za-z]:)?[^:\s][^:]*?):(\d+):(.*)$/;
+const BG_RESET_RE = /\x1b\[(?:0|49)?m/g;
+
+function normalizeTabs(line: string): string {
+  return line.replaceAll("\t", "   ");
+}
+
+function toolBgToken(isPartial: boolean, isError: boolean): ToolBgToken {
+  if (isPartial) return "toolPendingBg";
+  return isError ? "toolErrorBg" : "toolSuccessBg";
+}
+
+function extractBgOpen(theme: Theme, bgToken: ToolBgToken): string {
+  const probe = theme.bg(bgToken, "");
+  return probe.endsWith("\x1b[49m") ? probe.slice(0, -"\x1b[49m".length) : "";
+}
+
+function paintToolRow(line: string, width: number, theme: Theme, bgToken: ToolBgToken): string {
+  const safeWidth = Math.max(1, width);
+  const clipped = visibleWidth(line) > safeWidth ? truncateToWidth(line, safeWidth, "…") : line;
+  const padNeeded = Math.max(0, safeWidth - visibleWidth(clipped));
+  const bgOpen = extractBgOpen(theme, bgToken);
+  const restored = bgOpen && clipped.includes("\x1b[")
+    ? clipped.replace(BG_RESET_RE, (seq) => `${seq}${bgOpen}`)
+    : clipped;
+  return theme.bg(bgToken, `${restored}${" ".repeat(padNeeded)}`);
+}
 
 class StaticLinesComponent implements Component {
   private readonly renderFn: (width: number) => string[];
+  private readonly cacheKeyFn?: () => string;
   private cachedWidth: number | undefined;
+  private cachedKey: string | undefined;
   private cachedLines: string[] | undefined;
 
-  constructor(renderFn: (width: number) => string[]) {
+  constructor(renderFn: (width: number) => string[], cacheKeyFn?: () => string) {
     this.renderFn = renderFn;
+    this.cacheKeyFn = cacheKeyFn;
   }
 
   invalidate(): void {
     this.cachedWidth = undefined;
+    this.cachedKey = undefined;
     this.cachedLines = undefined;
   }
 
   render(width: number): string[] {
-    if (this.cachedLines && this.cachedWidth === width) {
+    const key = this.cacheKeyFn ? this.cacheKeyFn() : "";
+    if (this.cachedLines && this.cachedWidth === width && this.cachedKey === key) {
       return this.cachedLines;
     }
     this.cachedWidth = width;
+    this.cachedKey = key;
     this.cachedLines = this.renderFn(width);
     return this.cachedLines;
   }
 }
 
-function styledDiffLine(line: string, theme: Theme): string {
+function styledDiffLine(rawLine: string, theme: Theme): string {
+  const line = normalizeTabs(rawLine);
   if (line.startsWith("+") && !line.startsWith("+++")) return theme.fg("toolDiffAdded", line);
   if (line.startsWith("-") && !line.startsWith("---")) return theme.fg("toolDiffRemoved", line);
   if (line.startsWith("@@") || line.startsWith("+++") || line.startsWith("---")) {
     return theme.fg("accent", line);
   }
   return theme.fg("toolDiffContext", line);
+}
+
+function styledGrepPreviewLine(rawLine: string, theme: Theme): string {
+  const clean = sanitizeInline(rawLine);
+  const spaced = GREP_SPACED_RE.exec(clean);
+  if (spaced) {
+    const file = spaced[1]!;
+    const lineNum = spaced[2]!;
+    const col = spaced[3] ? `:${spaced[3]}` : "";
+    const content = spaced[4]!.trimStart();
+    const loc = `${theme.fg("mdLink", file)}${theme.fg("dim", ":")}${theme.fg("mdCode", `${lineNum}${col}`)}`;
+    return content ? `${loc}${theme.fg("dim", "  ")}${theme.fg("muted", content)}` : loc;
+  }
+  const compact = GREP_COMPACT_RE.exec(clean);
+  if (!compact) return theme.fg("dim", clean);
+  const file = compact[1]!;
+  const lineNum = compact[2]!;
+  const content = compact[3]!.trimStart();
+  const loc = `${theme.fg("mdLink", file)}${theme.fg("dim", ":")}${theme.fg("mdCode", lineNum)}`;
+  return content ? `${loc}${theme.fg("dim", "  ")}${theme.fg("muted", content)}` : loc;
 }
 
 function renderFormattedDiffLines(rawDiff: string, fallbackLines: string[], theme: Theme): string[] {
@@ -56,28 +120,42 @@ export function renderSleekToolCall(
 ): Component {
   const header = describeToolHeader(toolName, args, context.cwd);
   const pad = " ".repeat(Math.max(0, context.outputPad));
+  const bgToken = toolBgToken(Boolean(context.isPartial), Boolean(context.isError));
   const statusColor = context.isPartial ? "warning" : context.isError ? "error" : "success";
   const dot = theme.fg(statusColor, context.isPartial ? "◐" : "●");
-  const verbPill = theme.bg("customMessageBg", theme.fg("toolTitle", theme.bold(` ${header.verb} `)));
+  const verbLabel = theme.fg(toolVerbColor(toolName), theme.bold(header.verb));
 
-  return new StaticLinesComponent((width) => {
-    const usable = Math.max(12, width - pad.length);
-    const suffixMeta = header.meta ? ` · ${header.meta}` : "";
-    const runningSuffix = context.isPartial ? ` ${theme.fg("dim", "…")}` : "";
-    const prefixWidth = 2 + visibleWidth(verbPill) + 1; // "● " + pill + " "
-    const parensAndMetaWidth = 2 + visibleWidth(suffixMeta) + (context.isPartial ? 2 : 0);
-    const targetBudget = Math.max(8, usable - prefixWidth - parensAndMetaWidth);
+  return new StaticLinesComponent(
+    (width) => {
+      const safeWidth = Math.max(1, width);
+      const rightPadWidth = safeWidth > pad.length * 2 ? pad.length : 0;
+      const usable = safeWidth - pad.length - rightPadWidth;
+      if (usable <= 0) {
+        return [paintToolRow(truncateToWidth(`${dot} ${verbLabel}`, safeWidth, "…"), safeWidth, theme, bgToken)];
+      }
 
-    const clippedTarget = header.target ? truncateToWidth(header.target, targetBudget, "…") : "";
-    const argPart = clippedTarget
-      ? ` ${theme.fg("dim", "(")}${theme.fg("text", clippedTarget)}${suffixMeta ? theme.fg("dim", suffixMeta) : ""}${theme.fg("dim", ")")}`
-      : suffixMeta
-        ? ` ${theme.fg("dim", `(${header.meta})`)}`
+      const suffixMeta = header.meta ? ` · ${header.meta}` : "";
+      const runningSuffix = context.isPartial ? ` ${theme.fg("dim", "…")}` : "";
+      const prefixWidth = 2 + visibleWidth(verbLabel) + 2; // "● " + verb + "  "
+      const metaAndRunningWidth = visibleWidth(suffixMeta) + (context.isPartial ? 2 : 0);
+      const targetBudget = Math.max(0, usable - prefixWidth - metaAndRunningWidth);
+
+      const clippedTarget = header.target
+        ? targetBudget > 0
+          ? truncateToWidth(header.target, targetBudget, "…")
+          : header.target
         : "";
+      const argPart = clippedTarget
+        ? `  ${theme.fg("text", clippedTarget)}${targetBudget > 0 && suffixMeta ? theme.fg("dim", suffixMeta) : ""}`
+        : header.meta
+          ? `  ${theme.fg("dim", header.meta)}`
+          : "";
 
-    const row = `${dot} ${verbPill}${argPart}${runningSuffix}`;
-    return [`${pad}${truncateToWidth(row, usable, "…")}`];
-  });
+      const row = `${dot} ${verbLabel}${argPart}${runningSuffix}`;
+      return [paintToolRow(`${pad}${truncateToWidth(row, usable, "…")}`, safeWidth, theme, bgToken)];
+    },
+    () => theme.bg(bgToken, ""),
+  );
 }
 
 export function renderSleekToolResult(
@@ -90,21 +168,30 @@ export function renderSleekToolResult(
 ): Component {
   const summary = summarizeToolResult(toolName, result, context.isError);
   const pad = " ".repeat(Math.max(0, context.outputPad));
+  const bgToken = toolBgToken(options.isPartial || Boolean(context.isPartial), Boolean(context.isError));
   const branchGlyph = theme.fg(context.isError ? "error" : "dim", "  ⎿  ");
   const indent = "     ";
   const duration = formatDuration(context.durationMs);
   const durationSuffix = duration ? theme.fg("dim", ` · ${duration}`) : "";
 
+  const formatRow = (text: string, isFirst: boolean, width: number): string => {
+    const safeWidth = Math.max(1, width);
+    const rightPadWidth = safeWidth > pad.length * 2 ? pad.length : 0;
+    const lead = isFirst ? branchGlyph : indent;
+    const inner = safeWidth - pad.length - rightPadWidth - 5;
+    const content = inner <= 0
+      ? truncateToWidth(`${pad}${lead}${text}`, safeWidth, "…")
+      : `${pad}${lead}${truncateToWidth(text, inner, "…")}`;
+    return paintToolRow(content, safeWidth, theme, bgToken);
+  };
+
   if (options.isPartial) {
-    const liveTail = summary.expandedLines.filter((l) => l.trim().length > 0).slice(-2);
+    const liveTail = summary.liveTailLines;
     if (liveTail.length === 0) return new StaticLinesComponent(() => []);
-    return new StaticLinesComponent((width) => {
-      const inner = Math.max(8, width - pad.length - 5);
-      return liveTail.map((line, idx) => {
-        const lead = idx === 0 ? branchGlyph : indent;
-        return `${pad}${lead}${theme.fg("muted", truncateToWidth(sanitizeInline(line), inner, "…"))}`;
-      });
-    });
+    return new StaticLinesComponent(
+      (width) => liveTail.map((line, idx) => formatRow(theme.fg("muted", sanitizeInline(line)), idx === 0, width)),
+      () => theme.bg(bgToken, ""),
+    );
   }
 
   const zen = isZen();
@@ -115,12 +202,9 @@ export function renderSleekToolResult(
   }
 
   return new StaticLinesComponent((width) => {
-    const inner = Math.max(8, width - pad.length - 5);
     const out: string[] = [];
-
     const pushLine = (text: string) => {
-      const lead = out.length === 0 ? branchGlyph : indent;
-      out.push(`${pad}${lead}${truncateToWidth(text, inner, "…")}`);
+      out.push(formatRow(text, out.length === 0, width));
     };
 
     if (options.expanded) {
@@ -141,11 +225,14 @@ export function renderSleekToolResult(
           pushLine(`${theme.fg(context.isError ? "error" : "muted", summary.badge)}${durationSuffix}`);
         }
         for (const line of summary.expandedLines) {
-          pushLine(theme.fg(context.isError ? "error" : "toolOutput", line));
+          pushLine(theme.fg(context.isError ? "error" : "toolOutput", normalizeTabs(line)));
         }
         const remaining = summary.totalLines - summary.expandedLines.length;
         if (remaining > 0) {
           pushLine(theme.fg("dim", `… +${remaining} more lines`));
+        }
+        if (summary.fullOutputPath) {
+          pushLine(theme.fg("dim", `full output: ${shortenToolPath(summary.fullOutputPath, context.cwd)}`));
         }
       }
       return out;
@@ -153,7 +240,10 @@ export function renderSleekToolResult(
 
     // Collapsed normal mode
     if (context.isError) {
-      const hint = summary.totalLines > 2 ? `  ${theme.fg("dim", context.keyHint("app.tools.expand", "output"))}` : "";
+      const hint =
+        summary.totalLines > 2 || summary.truncated
+          ? `  ${theme.fg("dim", context.keyHint("app.tools.expand", "output"))}`
+          : "";
       if (summary.badge) {
         pushLine(`${theme.fg("error", summary.badge)}${durationSuffix}${hint}`);
       }
@@ -162,6 +252,9 @@ export function renderSleekToolResult(
         if (cleanLine && cleanLine !== summary.badge) {
           pushLine(theme.fg("muted", cleanLine));
         }
+      }
+      if (summary.fullOutputPath) {
+        pushLine(theme.fg("dim", `full output: ${shortenToolPath(summary.fullOutputPath, context.cwd)}`));
       }
       return out;
     }
@@ -200,18 +293,31 @@ export function renderSleekToolResult(
         pushLine(`${theme.fg("muted", summary.badge)}${durationSuffix}${hint}`);
       }
       for (const line of summary.previewLines) {
-        pushLine(theme.fg("dim", sanitizeInline(line)));
+        pushLine(styledGrepPreviewLine(line, theme));
       }
       return out;
     }
 
     if (summary.badge) {
+      const isShell = toolName === "bash" || toolName === "powershell";
       const showHint =
-        summary.totalLines > 0 && (toolName === "bash" || toolName === "powershell" || summary.truncated);
+        (summary.totalLines > 0 && (isShell || summary.truncated)) ||
+        summary.previewLines.length > 0;
       const hint = showHint ? `  ${theme.fg("dim", context.keyHint("app.tools.expand", "output"))}` : "";
       pushLine(`${theme.fg("muted", summary.badge)}${durationSuffix}${hint}`);
     }
 
+    for (const line of summary.previewLines.slice(0, 1)) {
+      const cleanLine = sanitizeInline(line);
+      if (cleanLine && cleanLine !== summary.badge) {
+        pushLine(theme.fg("dim", cleanLine));
+      }
+    }
+
+    if (summary.fullOutputPath) {
+      pushLine(theme.fg("dim", `full output: ${shortenToolPath(summary.fullOutputPath, context.cwd)}`));
+    }
+
     return out;
-  });
+  }, () => theme.bg(bgToken, ""));
 }

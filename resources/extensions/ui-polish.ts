@@ -15,6 +15,7 @@ import {
   parseThinkingCommandArgs,
   parseToggleMode,
   saveUiPolishPrefs,
+  shouldUseSleekToolRenderer,
   SLEEK_TOOLS,
   transformAssistantMarkdown,
   type UiPolishPrefs,
@@ -272,9 +273,10 @@ export default function uiPolishExtension(pi: ExtensionAPI) {
     }
   };
 
-  // 1. Sleek Tool Cards (Option A: Tree Bullet with highlighted tool name)
+  // 1. Sleek Tool Cards (Typographic tree rows for built-in, MCP, and plain extension tools)
   pi.registerToolRenderer((toolName, next) => {
-    if (!SLEEK_TOOLS.has(toolName)) return next();
+    const existing = SLEEK_TOOLS.has(toolName) ? undefined : next();
+    if (!shouldUseSleekToolRenderer(toolName, existing)) return existing;
     return {
       renderShell: "self",
       renderCall(args, theme, context) {

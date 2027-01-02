@@ -13,7 +13,7 @@
   },
   "memory": true,
   "settings": {
-    "theme": "vscode-dark-modern",
+    "theme": "vscode-dark-editorial",
     "defaultProvider": "openai-codex",
     "defaultModel": "gpt-6.1-terra",
     "tuiMode": "fullscreen",

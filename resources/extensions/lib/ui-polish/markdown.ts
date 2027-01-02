@@ -1,15 +1,20 @@
 const ALERT_BADGES = new Map([
   ["NOTE", "**ℹ NOTE**"],
+  ["INFO", "**ℹ INFO**"],
   ["TIP", "**✦ TIP**"],
+  ["SUCCESS", "**✓ SUCCESS**"],
   ["IMPORTANT", "**◆ IMPORTANT**"],
   ["WARNING", "**▲ WARNING**"],
   ["CAUTION", "**✖ CAUTION**"],
+  ["DANGER", "**✖ DANGER**"],
 ]);
 
 const FENCE_RE = /^[ \t]{0,3}(`{3,}|~{3,})/;
-const ALERT_RE = /^([ \t]*>[ \t]*)\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(.*)$/i;
+const ALERT_RE = /^([ \t]*>[ \t]*)\[!(NOTE|INFO|TIP|SUCCESS|IMPORTANT|WARNING|CAUTION|DANGER)\][ \t]*(.*)$/i;
 const TASK_UNCHECKED_RE = /^([ \t]*(?:[-*+]|\d+\.)[ \t]+)\[ \]([ \t]+)/;
 const TASK_CHECKED_RE = /^([ \t]*(?:[-*+]|\d+\.)[ \t]+)\[[xX]\]([ \t]+)/;
+const TASK_ACTIVE_RE = /^([ \t]*(?:[-*+]|\d+\.)[ \t]+)\[>\]([ \t]+)/;
+const TASK_SKIPPED_RE = /^([ \t]*(?:[-*+]|\d+\.)[ \t]+)\[-\]([ \t]+)/;
 
 export function transformAssistantMarkdown(markdown: string): string {
   if (!markdown) return markdown;
@@ -62,6 +67,18 @@ export function transformAssistantMarkdown(markdown: string): string {
     if (checkedMatch) {
       changed = true;
       return `${checkedMatch[1]}☑${checkedMatch[2]}${line.slice(checkedMatch[0].length)}`;
+    }
+
+    const activeMatch = line.match(TASK_ACTIVE_RE);
+    if (activeMatch) {
+      changed = true;
+      return `${activeMatch[1]}▸${activeMatch[2]}${line.slice(activeMatch[0].length)}`;
+    }
+
+    const skippedMatch = line.match(TASK_SKIPPED_RE);
+    if (skippedMatch) {
+      changed = true;
+      return `${skippedMatch[1]}⊘${skippedMatch[2]}${line.slice(skippedMatch[0].length)}`;
     }
 
     return line;

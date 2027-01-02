@@ -1,4 +1,5 @@
 import { isAbsolute, relative } from "node:path";
+import type { ThemeColor } from "@earendil-works/pi-coding-agent";
 import { sanitizeInlineText, sanitizeMultilineText } from "../terminal-text.ts";
 
 export const SLEEK_TOOLS = new Set([
@@ -11,6 +12,33 @@ export const SLEEK_TOOLS = new Set([
   "find",
   "ls",
 ]);
+
+export function shouldUseSleekToolRenderer(
+  toolName: string,
+  existing: { renderCall?: unknown; renderResult?: unknown } | undefined,
+): boolean {
+  if (SLEEK_TOOLS.has(toolName)) return true;
+  if (toolName.startsWith("mcp__")) return true;
+  return !(existing?.renderCall || existing?.renderResult);
+}
+
+export function toolVerbColor(toolName: string): ThemeColor {
+  if (toolName === "edit" || toolName === "write") return "syntaxType";
+  if (toolName === "bash" || toolName === "powershell" || toolName === "monitor" || toolName === "monitor_stop") {
+    return "syntaxFunction";
+  }
+  if (
+    toolName === "read" ||
+    toolName === "grep" ||
+    toolName === "find" ||
+    toolName === "ls" ||
+    toolName === "monitor_list" ||
+    toolName.startsWith("lsp_")
+  ) {
+    return "toolTitle";
+  }
+  return "customMessageLabel";
+}
 
 export function formatDuration(ms: number | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "";
@@ -46,6 +74,33 @@ export interface ToolHeaderInfo {
   meta: string;
 }
 
+function pickString(rec: Record<string, unknown>, keys: ReadonlyArray<string>): string {
+  for (const key of keys) {
+    const value = rec[key];
+    if (typeof value === "string") {
+      const cleaned = sanitizeInlineText(value);
+      if (cleaned) return cleaned;
+    }
+  }
+  return "";
+}
+
+function formatFileList(raw: unknown, cwd?: string): string {
+  if (!Array.isArray(raw)) return "";
+  const files = raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  if (files.length === 0) return "";
+  const first = shortenToolPath(files[0], cwd);
+  return files.length > 1 ? `${first} +${files.length - 1}` : first;
+}
+
+function titleWords(raw: string): string {
+  return raw
+    .split(/[_\s-]+/)
+    .filter(Boolean)
+    .map((part) => `${part[0]!.toUpperCase()}${part.slice(1)}`)
+    .join(" ");
+}
+
 export function describeToolHeader(
   toolName: string,
   args: Record<string, unknown> | undefined,
@@ -59,7 +114,9 @@ export function describeToolHeader(
         ? rec.file
         : typeof rec.filePath === "string"
           ? rec.filePath
-          : undefined;
+          : typeof rec.file_path === "string"
+            ? rec.file_path
+            : undefined;
 
   switch (toolName) {
     case "read": {
@@ -107,9 +164,80 @@ export function describeToolHeader(
     case "ls": {
       return { verb: "Ls", target: shortenToolPath(pathArg, cwd) || ".", meta: "" };
     }
+    case "remember": {
+      const note = pickString(rec, ["text", "fact", "note", "memory", "content", "summary", "entry"]);
+      const scope = pickString(rec, ["type", "scope", "category", "kind"]);
+      return { verb: "Remember", target: note, meta: scope };
+    }
+    case "monitor": {
+      const command = pickString(rec, ["command"]);
+      const desc = pickString(rec, ["description", "label"]);
+      return { verb: "Monitor", target: command || desc || "(command)", meta: command && desc ? desc : "" };
+    }
+    case "monitor_list": {
+      return { verb: "Monitors", target: "", meta: "" };
+    }
+    case "monitor_stop": {
+      return { verb: "Monitor Stop", target: pickString(rec, ["id", "monitorId"]), meta: "" };
+    }
+    case "kit_tasks": {
+      const items = Array.isArray(rec.lines) ? rec.lines.length : Array.isArray(rec.tasks) ? rec.tasks.length : 0;
+      const action = pickString(rec, ["action", "mode"]);
+      return {
+        verb: "Tasks",
+        target: action || (items > 0 ? `${items} ${items === 1 ? "item" : "items"}` : "clear"),
+        meta: action && items > 0 ? `${items} items` : "",
+      };
+    }
+    case "kit_worker_status": {
+      return { verb: "Worker", target: "status", meta: "" };
+    }
     default: {
-      const verb = toolName ? `${toolName[0]!.toUpperCase()}${toolName.slice(1)}` : "Tool";
-      return { verb, target: pathArg ? shortenToolPath(pathArg, cwd) : "", meta: "" };
+      const mcpMatch = /^mcp__(.+?)__(.+)$/.exec(toolName);
+      if (mcpMatch) {
+        const argHint =
+          (pathArg ? shortenToolPath(pathArg, cwd) : "") ||
+          pickString(rec, ["query", "pattern", "symbol", "url", "name", "id", "command"]);
+        return { verb: "MCP", target: `${mcpMatch[1]}/${mcpMatch[2]}`, meta: argHint };
+      }
+
+      if (toolName.startsWith("lsp_")) {
+        const action = titleWords(toolName.slice(4));
+        const loc = pathArg ? shortenToolPath(pathArg, cwd) : "";
+        const line = typeof rec.line === "number" ? `:${rec.line}` : "";
+        const query = pickString(rec, ["query", "symbol", "resultId"]);
+        return {
+          verb: `LSP ${action}`,
+          target: loc ? `${loc}${line}` : query,
+          meta: loc && query ? query : "",
+        };
+      }
+
+      if (toolName.startsWith("graphify_")) {
+        const action = titleWords(toolName.slice(9));
+        const from = pickString(rec, ["from", "source"]);
+        const to = pickString(rec, ["to", "target"]);
+        const target =
+          from && to
+            ? `${from} → ${to}`
+            : pickString(rec, ["query", "node", "symbol", "id"]) || (pathArg ? shortenToolPath(pathArg, cwd) : "");
+        return { verb: `Graph ${action}`, target, meta: "" };
+      }
+
+      if (toolName.startsWith("crg_")) {
+        const action = titleWords(toolName.slice(4));
+        const target =
+          pickString(rec, ["symbol", "query", "target", "node"]) ||
+          (pathArg ? shortenToolPath(pathArg, cwd) : "") ||
+          formatFileList(rec.files, cwd);
+        return { verb: `CRG ${action}`, target, meta: "" };
+      }
+
+      const verb = toolName ? titleWords(toolName) : "Tool";
+      const target =
+        (pathArg ? shortenToolPath(pathArg, cwd) : "") ||
+        pickString(rec, ["query", "pattern", "symbol", "command", "url", "name", "id"]);
+      return { verb, target, meta: "" };
     }
   }
 }
@@ -136,10 +264,12 @@ export function parseDiffStats(diff: string): DiffStats {
 export interface ToolResultSummary {
   badge: string;
   previewLines: string[];
+  liveTailLines: string[];
   expandedLines: string[];
   diffStats?: DiffStats;
   totalLines: number;
   truncated?: boolean;
+  fullOutputPath?: string;
   exitCode?: number | null;
 }
 
@@ -169,9 +299,14 @@ export function summarizeToolResult(
   const { text, images } = extractResultTextAndImages(result?.content);
   const details = (result?.details ?? {}) as Record<string, unknown>;
   const truncation = details.truncation as { truncated?: boolean; totalLines?: number } | undefined;
-  const truncated = Boolean(truncation?.truncated);
+  const fullOutputPath =
+    typeof details.fullOutputPath === "string" && details.fullOutputPath.trim().length > 0
+      ? sanitizeInlineText(details.fullOutputPath)
+      : undefined;
+  const truncated = Boolean(truncation?.truncated || fullOutputPath);
   const rawLines = text ? text.split("\n") : [];
   const nonEmptyLines = rawLines.filter((line) => line.trim().length > 0);
+  const liveTailLines = nonEmptyLines.slice(-2);
 
   if (toolName === "edit") {
     const diff = typeof details.diff === "string" ? details.diff : "";
@@ -185,6 +320,7 @@ export function summarizeToolResult(
       return {
         badge: `+${stats.added} -${stats.removed}`,
         previewLines: (changedPreview.length > 0 ? changedPreview : stats.lines).slice(0, 4),
+        liveTailLines,
         expandedLines: stats.lines.slice(0, 80),
         diffStats: stats,
         totalLines: stats.lines.length,
@@ -194,6 +330,7 @@ export function summarizeToolResult(
     return {
       badge: isError ? firstLine : "applied",
       previewLines: isError ? nonEmptyLines.slice(0, 3) : [],
+      liveTailLines,
       expandedLines: rawLines.slice(0, 60),
       totalLines: rawLines.length,
     };
@@ -221,13 +358,18 @@ export function summarizeToolResult(
         : truncated
           ? `${countLabel} (truncated)`
           : countLabel;
-    const previewLines = isError || (exitCode != null && exitCode !== 0) ? nonEmptyLines.slice(-3) : [];
+    const previewLines =
+      isError || (exitCode != null && exitCode !== 0)
+        ? nonEmptyLines.slice(-3)
+        : nonEmptyLines.slice(-1);
     return {
       badge,
       previewLines,
+      liveTailLines,
       expandedLines: rawLines.slice(0, 80),
       totalLines: rawLines.length,
       truncated,
+      fullOutputPath,
       exitCode,
     };
   }
@@ -237,6 +379,7 @@ export function summarizeToolResult(
       return {
         badge: `${images} ${images === 1 ? "image" : "images"}`,
         previewLines: [],
+        liveTailLines,
         expandedLines: [],
         totalLines: 0,
       };
@@ -251,9 +394,11 @@ export function summarizeToolResult(
     return {
       badge,
       previewLines: isError ? nonEmptyLines.slice(0, 2) : [],
+      liveTailLines,
       expandedLines: rawLines.slice(0, 60),
       totalLines: rawLines.length,
       truncated,
+      fullOutputPath,
     };
   }
 
@@ -262,13 +407,16 @@ export function summarizeToolResult(
     return {
       badge,
       previewLines: isError ? nonEmptyLines.slice(0, 2) : [],
+      liveTailLines,
       expandedLines: rawLines.slice(0, 40),
       totalLines: rawLines.length,
     };
   }
 
   if (toolName === "grep") {
-    const matchCount = nonEmptyLines.length;
+    const isNoMatches =
+      !isError && nonEmptyLines.length === 1 && nonEmptyLines[0]!.trim().toLowerCase() === "no matches found";
+    const matchCount = isNoMatches ? 0 : nonEmptyLines.length;
     const badge = isError
       ? nonEmptyLines[0] ?? "Search failed"
       : matchCount === 0
@@ -276,9 +424,10 @@ export function summarizeToolResult(
         : `${matchCount} ${matchCount === 1 ? "match" : "matches"}${truncated ? "+" : ""}`;
     return {
       badge,
-      previewLines: isError ? nonEmptyLines.slice(0, 2) : nonEmptyLines.slice(0, 3),
+      previewLines: isError ? nonEmptyLines.slice(0, 2) : isNoMatches ? [] : nonEmptyLines.slice(0, 3),
+      liveTailLines,
       expandedLines: rawLines.slice(0, 60),
-      totalLines: rawLines.length,
+      totalLines: isNoMatches ? 0 : rawLines.length,
       truncated,
     };
   }
@@ -294,17 +443,38 @@ export function summarizeToolResult(
     return {
       badge,
       previewLines: isError ? nonEmptyLines.slice(0, 2) : [],
+      liveTailLines,
       expandedLines: rawLines.slice(0, 60),
       totalLines: rawLines.length,
       truncated,
     };
   }
 
+  const firstNonEmpty = nonEmptyLines[0] ? sanitizeInlineText(nonEmptyLines[0]) : "";
+  const showVerbatimBadge = !isError && !truncated && nonEmptyLines.length === 1 && firstNonEmpty.length <= 72;
+  const baseBadge = isError
+    ? firstNonEmpty || "Error"
+    : nonEmptyLines.length === 0
+      ? images > 0
+        ? `${images} ${images === 1 ? "image" : "images"}`
+        : "done"
+      : showVerbatimBadge
+        ? firstNonEmpty
+        : `${nonEmptyLines.length} ${nonEmptyLines.length === 1 ? "line" : "lines"}`;
+  const genericBadge = !isError && truncated ? `${baseBadge} (truncated)` : baseBadge;
+  const genericPreview = isError
+    ? nonEmptyLines.slice(0, 2)
+    : !showVerbatimBadge && firstNonEmpty
+      ? [firstNonEmpty]
+      : [];
+
   return {
-    badge: isError ? nonEmptyLines[0] ?? "Error" : `${rawLines.length} lines`,
-    previewLines: isError ? nonEmptyLines.slice(0, 2) : [],
+    badge: genericBadge,
+    previewLines: genericPreview,
+    liveTailLines,
     expandedLines: rawLines.slice(0, 60),
     totalLines: rawLines.length,
     truncated,
+    fullOutputPath,
   };
 }
