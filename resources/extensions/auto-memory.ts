@@ -126,7 +126,10 @@ function compactionInstructions(layers: readonly string[]): string {
     "Memory compaction requested by the user via /memory compact. The original layer files were archived to memory/_archive/ before this turn, so rewriting is safe. The user can interrupt this turn to veto.",
     "Compact these auto-memory layer files, one at a time:",
     ...layers.map(path => `- ${path}`),
-    "Rules: merge duplicate entries; condense stale ones; preserve every user-stated preference (never drop pref/feedback entries — merge or condense them only); keep the tagged format `- [YYYY-MM-DD][type] text` with type one of pref | feedback | project | ref; never store secrets. Read each file, then rewrite it wholly with your normal file tools. Skip any layer file that does not exist.",
+    "Phase 1 (Orient): Read each existing layer file listed above; skip any layer file that does not exist.",
+    "Phase 2 (Consolidate): Merge duplicate and overlapping entries. Convert relative dates (\"yesterday\", \"last week\", \"recently\") to absolute ISO dates (`YYYY-MM-DD`, anchored to each entry's recorded date). Resolve contradictions by updating or deleting superseded or contradicted facts at the source rather than appending caveats.",
+    "Phase 3 (Preserve & Format): Preserve every user-stated preference and correction (`pref`/`feedback` — merge or condense only, never drop). Keep every line concise and strictly in `- [YYYY-MM-DD][type] text` format with type one of `pref | feedback | project | ref`. Never store secrets.",
+    "Phase 4 (Rewrite & Report): Rewrite each existing layer file wholly with your normal file tools, then report a brief summary of what was merged, updated, or pruned.",
   ].join("\n");
 }
 

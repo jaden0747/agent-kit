@@ -441,8 +441,16 @@ test("/memory compact archives existing layers then sends kit-memory-compact fol
   assert.equal(sentMessages[0].message.customType, "kit-memory-compact");
   assert.equal(sentMessages[0].message.display, true);
   assert.deepEqual(sentMessages[0].options, { triggerTurn: true, deliverAs: "followUp" });
-  assert.ok(sentMessages[0].message.content.includes(globalLayerPath(root)));
-  assert.ok(sentMessages[0].message.content.includes(projectLayerPath(root, projectKey("/tmp/project"))));
+  const prompt = sentMessages[0].message.content;
+  assert.ok(prompt.includes(globalLayerPath(root)));
+  assert.ok(prompt.includes(projectLayerPath(root, projectKey("/tmp/project"))));
+  assert.match(prompt, /Phase 1 \(Orient\)/);
+  assert.match(prompt, /relative dates.*absolute ISO dates.*YYYY-MM-DD/i);
+  assert.match(prompt, /contradictions.*updating or deleting superseded/i);
+  assert.match(prompt, /never drop.*pref.*feedback|pref.*feedback.*never drop/i);
+  assert.match(prompt, /- \[YYYY-MM-DD\]\[type\] text/);
+  assert.match(prompt, /pref \| feedback \| project \| ref/);
+  assert.match(prompt, /Phase 4 \(Rewrite & Report\)/);
 
   // Both originals preserved under _archive/<timestamp>/MEMORY.md (decision 9).
   const archiveRoot = join(root, "_archive");
